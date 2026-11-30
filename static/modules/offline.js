@@ -1052,9 +1052,11 @@ function pcLoadPrefs() {
       upscale: PC_UPSCALE_MODES.includes(raw.upscale) ? raw.upscale : "off",
       // 顶栏快进按钮一次跳的秒数（Kazumi buttonSkipTime），默认 80
       skip: Number.isFinite(skip) && skip > 0 ? Math.min(600, skip) : 80,
+      // 按住方向键快进时临时加速到多少倍（Kazumi defaultShortcutForwardPlaySpeed），默认 2
+      holdSpeed: PC_SPEEDS.includes(Number(raw.holdSpeed)) && Number(raw.holdSpeed) > 1 ? Number(raw.holdSpeed) : 2,
     };
   } catch (error) {
-    return { speed: 1, volume: 1, muted: false, resume: true, skip: 80, upscale: "off" };
+    return { speed: 1, volume: 1, muted: false, resume: true, skip: 80, upscale: "off", holdSpeed: 2 };
   }
 }
 
@@ -1126,6 +1128,8 @@ function pcOpenSkipDialog() {
   const input = $("#pcSkipInput");
   if (!dialog || !input) return;
   input.value = String(pcLoadPrefs().skip);
+  const holdSpeed = $("#pcHoldSpeedInput");
+  if (holdSpeed) holdSpeed.value = String(pcLoadPrefs().holdSpeed);
   dialog.showModal();
   input.focus();
   input.select();
@@ -1264,6 +1268,56 @@ function pcSeekBy(delta) {
   if (!video || !Number.isFinite(video.duration)) return;
   video.currentTime = Math.min(video.duration, Math.max(0, video.currentTime + delta));
   pcSync();
+}
+
+// 按住方向键快进：轻点跳一档，按住临时提速，松手还原。
+// 行为对齐 Kazumi 的 player_keyboard_shortcuts：按下记原速 → 连发时提档 → 松开还原；
+// 一直没提到档（只是轻点）就在松开那一刻跳一档。
+const PC_HOLD_DELAY = 220;
+let pcForwardHold = null;
+
+function pcHoldSpeed() {
+  const rate = Number(pcLoadPrefs().holdSpeed);
+  return PC_SPEEDS.includes(rate) && rate > 1 ? rate : 2;
+}
+
+function pcShowHoldHint(active) {
+  const hint = $("#pcHoldHint");
+  if (!hint) return;
+  hint.textContent = active ? `快进中 · ${pcHoldSpeed()}x` : "";
+  hint.dataset.on = active ? "1" : "0";
+}
+
+function pcForwardPress(repeat) {
+  const video = $("#offlineVideo");
+  // 系统连发（repeat）不重新计时，否则一直按也进不了提速档。
+  if (!video || repeat || pcForwardHold) return;
+  pcForwardHold = { previous: video.playbackRate, boosting: false, timer: 0 };
+  pcForwardHold.timer = window.setTimeout(() => {
+    if (!pcForwardHold) return;
+    pcForwardHold.boosting = true;
+    video.playbackRate = pcHoldSpeed();
+    pcSyncSpeed();
+    pcShowHoldHint(true);
+  }, PC_HOLD_DELAY);
+}
+
+function pcForwardRelease() {
+  const hold = pcForwardHold;
+  if (!hold) return;
+  pcForwardHold = null;
+  window.clearTimeout(hold.timer);
+  const video = $("#offlineVideo");
+  if (hold.boosting) {
+    // 提速只是「按住期间」的临时状态，不进偏好，松手必须还原。
+    if (video) {
+      video.playbackRate = hold.previous;
+      pcSyncSpeed();
+    }
+    pcShowHoldHint(false);
+    return;
+  }
+  pcSeekBy(5);
 }
 
 function pcVolumeBy(delta) {
@@ -1773,10 +1827,11 @@ function pcInit() {
   });
   $("#pcSkipSave")?.addEventListener("click", () => {
     const value = Math.min(600, Math.max(1, parseInt($("#pcSkipInput")?.value, 10) || 0));
+    const holdSpeed = Number($("#pcHoldSpeedInput")?.value) || 2;
     if (value) {
-      pcSavePrefs({ skip: value });
+      pcSavePrefs({ skip: value, holdSpeed });
       pcApplySkipUI();
-      toast(`快进秒数已改为 ${value} 秒`);
+      toast(`快进秒数 ${value} 秒，按住加速 ${holdSpeed}x`);
     }
     $("#pcSkipModal")?.close();
   });
@@ -1887,16 +1942,33 @@ function pcInit() {
   // 用户在设置里改/禁用都能生效。
   document.addEventListener("keydown", (event) => {
     if (!$("#offlinePlayer")?.open || document.querySelector("dialog:modal") || pcSeeking) return;
-    if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (event.target.closest?.("input, textarea, select, [contenteditable]")) return;
     const actionId = pcShortcutActionFor(event);
     if (!actionId) return;
+    // 快进键要分辨「轻点」和「按住」，单独走一套，其余动作仍然一次一下。
+    if (actionId === "player_forward") {
+      event.preventDefault();
+      pcForwardPress(event.repeat);
+      pcWake();
+      return;
+    }
+    if (event.repeat) return;
     const handler = PC_SHORTCUT_RUNNERS[actionId];
     if (!handler) return;
     event.preventDefault();
     handler(video);
     pcWake();
   });
+
+  document.addEventListener("keyup", (event) => {
+    if (!$("#offlinePlayer")?.open) return;
+    if (pcShortcutActionFor(event) === "player_forward") pcForwardRelease();
+  });
+  // 松手事件会在窗口失焦后丢失，兜一层，别让倍速卡在加速档上。
+  window.addEventListener("blur", () => pcForwardRelease());
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pcForwardRelease(); });
+  $("#offlinePlayer")?.addEventListener("close", () => pcForwardRelease());
 
   // 控件收起后键盘用户仍能把它叫回来：按 Tab 先唤醒控制栏（visibility:hidden
   // 的控件拿不到焦点，得先让它显形，再按一次 Tab 才能到达）。

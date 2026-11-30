@@ -3,6 +3,44 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-11-30（播放器：按住方向键快进）
+
+### 需求
+播放器的「快进 5 秒」只能一下一下点，按住没有任何反应。Kazumi 是按住临时提速。
+
+### 参考 Kazumi 的实现
+`lib/pages/player/player_keyboard_shortcuts.dart` 把按键分成三种事件：
+KeyDown 触发普通动作并记下「这个键可以长按」，KeyRepeat 反复调 `onRepeat`，
+KeyUp 调 `onRelease`。落到快进上是：
+- `handleShortcutForwardDown`：记下当前速度；
+- `handleShortcutForwardRepeat`：把速度提到 `defaultShortcutForwardPlaySpeed` 并显示 HUD；
+- `handleShortcutForwardUp`：**如果提过速就还原**；没提过速（只是轻点）才跳
+  `arrowKeySkipTime` 秒。
+
+即：**轻点跳一档，按住提速，松手还原**。
+
+### 改法
+`static/modules/offline.js`：
+- 快进键单独走 `pcForwardPress` / `pcForwardRelease`：按下 220ms 后进入提速档，
+  系统连发（`event.repeat`）不重置计时，否则一直按也进不了提速；
+- 松手时若进过提速档就还原倍速并**跳过**跳转，否则按原来的逻辑跳 5 秒；
+- 加速倍率存 `handbook.player.prefs.holdSpeed`（默认 2x），在「跳过秒数」对话框里
+  可选 1.5x / 2x / 3x；
+- 画面顶部新增 `#pcHoldHint` 提示（「快进中 · 2x」），只在提速期间显示；
+- 窗口失焦、切到后台、关闭播放器都会兜底还原倍速，避免松手事件丢失后卡在加速档。
+
+其余播放器动作仍然一次一下，不受影响。
+
+### 验证
+新增 `tests/verify_player_hold_forward.cjs`：
+- 按下 80ms 内不提速；320ms 后到 2x 且提示出现；
+- 系统连发时倍速不抖动；
+- 松手回到 1x、提示消失、且不额外跳转；
+- 轻点只跳 5 秒、不改倍速；
+- 按住期间窗口失焦会还原。
+
+另跑 `frontend_source.cjs`、`verify_app_boot.cjs` 通过；纯前端改动，刷新页面即可生效。
+
 ## 2026-11-30（全局快捷键：在手账界面外也能唤起记录）
 
 ### 需求

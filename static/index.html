@@ -599,6 +599,7 @@
         <h2 id="offlinePlayerTitle">播放</h2>
         <p class="offline-player-source hidden" id="offlinePlayerSource"></p>
         <div class="offline-player-video" id="offlinePlayerVideoWrap">
+          <p class="pc-hold-hint" id="pcHoldHint" data-on="0" aria-live="polite"></p>
           <div class="pc-video-surface" id="pcVideoSurface">
             <video id="offlineVideo" playsinline preload="metadata"></video>
           </div>
@@ -759,8 +760,9 @@
       <form method="dialog" class="modal-frame">
         <p class="eyebrow">PLAYER</p>
         <h2>跳过秒数</h2>
-        <p class="page-subtitle">点顶栏快进按钮时一次跳过多少秒（1–600）。</p>
+        <p class="page-subtitle">点顶栏快进按钮时一次跳过多少秒（1–600）。方向键轻点跳 5 秒，按住则按下面的倍速加速播放，松手恢复。</p>
         <input type="text" id="pcSkipInput" inputmode="numeric" autocomplete="off" maxlength="3" class="pc-skip-input" />
+        <label class="pc-skip-row"><span>按住方向键加速到</span><select id="pcHoldSpeedInput" class="secondary-button"><option value="1.5">1.5x</option><option value="2">2x</option><option value="3">3x</option></select></label>
         <div class="modal-actions">
           <button type="submit" class="secondary-button" value="cancel">取消</button>
           <button type="button" class="primary-button" id="pcSkipSave">确定</button>

@@ -21,7 +21,7 @@ const SHORTCUT_ACTIONS = [
   // （比如 1/2/3 在播放器里是倍速），校验按 scope 分组做。
   {id:"player_play_pause",name:"播放 / 暂停",key:"Space",enabled:true,scope:"player"},
   {id:"player_rewind",name:"快退 5 秒",key:"ArrowLeft",enabled:true,scope:"player"},
-  {id:"player_forward",name:"快进 5 秒",key:"ArrowRight",enabled:true,scope:"player"},
+  {id:"player_forward",name:"快进 5 秒（按住加速播放）",key:"ArrowRight",enabled:true,scope:"player"},
   {id:"player_volume_up",name:"音量加",key:"ArrowUp",enabled:true,scope:"player"},
   {id:"player_volume_down",name:"音量减",key:"ArrowDown",enabled:true,scope:"player"},
   {id:"player_mute",name:"静音",key:"m",enabled:true,scope:"player"},
