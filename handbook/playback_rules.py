@@ -358,15 +358,17 @@ def _text(value, limit=180):
 _CHALLENGE_MESSAGE = "站点要求人机验证：先在浏览器里打开这个站点，通过验证后回来重试"
 # 强信号：只会出现在拦截页上。
 _CHALLENGE_MARKERS = (
-    "cf-browser-verification", "cf_chl_opt", "ddos-guard", "sgcaptcha", "captcha-image",
+    "cf-browser-verification", "cf_chl_opt", "ddos-guard",
     "verify you are human", "checking your browser",
     "请完成安全验证", "人机验证", "滑动验证", "拖动滑块",
 )
 # 弱信号：正常页面也可能带（Cloudflare 会给普通页面注入 challenge-platform 脚本），
 # 只有「页面很小、一看就不是内容页」时才算拦截页，避免把整站误判成要人机验证。
+# sgcaptcha / captcha-image 是登录框里的普通组件 id，AGE 的搜索页就带着它，
+# 放在强信号里会把正常内容页判成拦截页。
 _CHALLENGE_WEAK_MARKERS = (
     "challenge-platform", "/cdn-cgi/challenge", "g-recaptcha", "h-captcha",
-    "recaptcha/api", "geetest",
+    "recaptcha/api", "geetest", "sgcaptcha", "captcha-image",
 )
 _CHALLENGE_TITLE = re.compile(r"<title[^>]*>([^<]{0,160})</title>", re.I)
 _CHALLENGE_TITLE_WORDS = (

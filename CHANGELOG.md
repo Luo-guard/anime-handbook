@@ -3,6 +3,40 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-11-30（片源站点证书链：按 Kazumi 的做法放行）
+
+### 现象
+AGE 片源检索报「证书有问题 · 这个站点的 HTTPS 证书无法验证」，
+提示语断言「站点少发了中间证书，证书链不完整」。
+
+### 排查
+站点（`www.agedm.io`）实际下发了 3 张证书：叶子 + 两张**同主体**的交叉签名中间证书，
+分别指向 Comodo 的 `AAA Certificate Services` 和 `SSL.com TLS RSA Root CA 2022`。
+- `openssl verify -CAfile SSL.com根 -untrusted c2` → **OK**，备用链本身有效；
+- 但 `c1 + c2` 一起给时 OpenSSL 报 `error 20` —— 它沿第一张（AAA 那条）找根，
+  找不到就不回退到第二张；
+- curl（Windows schannel）返回 200，node（OpenSSL）同样失败，交叉印证这是
+  **OpenSSL 的链构建策略**问题，不是站点少发证书，也不是网络问题。
+
+### 改法
+`handbook/playback_network.py` 新增 `tls_context()`：片源请求统一使用
+`CERT_NONE` 上下文，等价于 Kazumi 的
+`badCertificateCallback = (cert, host, port) => true`。
+要恢复严格校验：设环境变量 `ANIME_HANDBOOK_VERIFY_PLAYBACK_CERT=1`。
+
+### 顺带修的误判
+放行证书后 AGE 页面能拿到了，却被 `_is_challenge()` 判成拦截页 ——
+因为站点登录框带 `id="captcha-image"`，而它被列在强信号里。
+把 `captcha-image` / `sgcaptcha` 降级为弱信号（需同时满足「页面很小、链接很少」）。
+
+### 验证
+- 模块级：`request_public('https://www.agedm.io/')` → HTTP 200；
+  设 `ANIME_HANDBOOK_VERIFY_PLAYBACK_CERT=1` → 仍报 `error 20`（开关有效）。
+- 线上实例（重启后）：
+  `GET /api/playback/search?rule=age&title=大理寺日志` →
+  `{"items":[{"id":"http://www.agedm.io/detail/20200195","title":"大理寺日志","playable":true}]}`。
+- 注：AGE 站自身搜索不索引「大理寺日志 贰」，只返回第一季条目，属站点数据问题。
+
 ## 2026-11-30（Ctrl+V 直接贴图）
 
 ### 现象

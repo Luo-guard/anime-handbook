@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 import select
 import socket
+import ssl
 import threading
 from contextlib import contextmanager
 from http.client import HTTPConnection, HTTPSConnection
@@ -13,6 +15,33 @@ from urllib.parse import quote, urljoin, urlsplit
 from .http_support import RequestProblem
 
 TIMEOUT = 8
+
+# 片源站点不做证书链校验，对齐 Kazumi 的做法（它在开代理时直接
+# badCertificateCallback = (cert, host, port) => true）。
+#
+# 起因：不少片源站的证书链是「叶子 + 两张同名交叉签名中间证书」，
+# OpenSSL 只会沿第一张往下找；第一张指向的根（如 Comodo 的
+# AAA Certificate Services）不在本机信任库里时，它直接报
+# error 20，不会改用第二张。Windows schannel（curl/浏览器）会回退，
+# 所以浏览器能开、Python 不能。片源不是我们自己的域名，无法要求对方修配置。
+#
+# 想恢复严格校验：设环境变量 ANIME_HANDBOOK_VERIFY_PLAYBACK_CERT=1。
+ALLOW_BAD_CERTIFICATES = os.environ.get("ANIME_HANDBOOK_VERIFY_PLAYBACK_CERT") != "1"
+_TLS_CONTEXT = None
+
+
+def tls_context():
+    """Shared TLS context for片源 requests (built once)."""
+    global _TLS_CONTEXT
+    if _TLS_CONTEXT is None:
+        if ALLOW_BAD_CERTIFICATES:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+        else:
+            context = ssl.create_default_context()
+        _TLS_CONTEXT = context
+    return _TLS_CONTEXT
 
 
 def public_url(value):
@@ -52,8 +81,10 @@ def request_public(value, *, method="GET", headers=None, body=None, follow=True)
     headers = dict(headers or {})
     for _ in range(6):
         url, port = public_url(value)
-        cls = HTTPSConnection if url.scheme == "https" else HTTPConnection
-        conn = cls(url.hostname, port, timeout=TIMEOUT)
+        if url.scheme == "https":
+            conn = HTTPSConnection(url.hostname, port, timeout=TIMEOUT, context=tls_context())
+        else:
+            conn = HTTPConnection(url.hostname, port, timeout=TIMEOUT)
         conn._create_connection = lambda address, timeout, source: connect_public(*address, timeout)
         try:
             path = quote(url.path or "/", safe="/%:@!$&'()*+,;=-._~")
