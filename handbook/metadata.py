@@ -21,6 +21,11 @@ from .animeschedule import AnimeScheduleService
 from .common import (APP_ROOT, aired_main_episode_count, json_dumps, normalize_episodes, now_iso)
 from .database import HandbookDB
 
+# 封面/头像单张上限：bgm 原图一般 100–800 KB，超过 12 MB 基本是拿回了错误页
+# 或极端尺寸，宁可当失败也不要把这种内容写进缓存。
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+
+
 class SyncService:
     def __init__(self, database: HandbookDB) -> None:
         self.database = database
@@ -664,6 +669,51 @@ class SyncService:
             return None
         return f'W/"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
 
+    @staticmethod
+    def fetch_image(url: str, *, timeout: int = 15) -> tuple[bytes, str] | None:
+        """取回一张图片，代理策略与周表/搜索共用同一条回退链。
+
+        以前这里直接 ``urlopen``，等于永远走直连：bgm 的图片域名在不少网络里
+        直连超时、只能过代理，结果老番封面一直空白——而同一台机器上周表和
+        角色资料却能正常读到，因为它们走的是 ``ScheduleService`` 的代理回退。
+        现在两条路打通：先按已经学到的偏好试，失败再换另一条，学到就记住。
+        """
+        request = urllib.request.Request(
+            url, headers={"User-Agent": "AnimeHandbook/1.0", "Accept": "image/*"}
+        )
+        proxy = ScheduleService._system_proxy()
+        if proxy and ScheduleService._prefer_system_proxy:
+            try:
+                return SyncService._read_image(request, timeout, proxy)
+            except (OSError, urllib.error.URLError):
+                pass
+        try:
+            return SyncService._read_image(request, timeout)
+        except (OSError, urllib.error.URLError):
+            if not proxy:
+                return None
+            try:
+                result = SyncService._read_image(request, timeout, proxy)
+            except (OSError, urllib.error.URLError):
+                return None
+            ScheduleService._prefer_system_proxy = True
+            return result
+
+    @staticmethod
+    def _read_image(request: urllib.request.Request, timeout: int, proxy: str = "") -> tuple[bytes, str]:
+        if proxy:
+            opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({"http": proxy, "https": proxy})
+            )
+            source = opener.open
+        else:
+            source = urllib.request.urlopen
+        with source(request, timeout=timeout) as response:
+            data = response.read(MAX_IMAGE_BYTES + 1)
+            if len(data) > MAX_IMAGE_BYTES:
+                raise ValueError("封面图片异常偏大")
+            return data, response.headers.get_content_type()
+
     def cover(self, anime_id: int) -> tuple[bytes, str] | None:
         anime = self.database.cover_info(anime_id)
         if not anime:
@@ -683,28 +733,23 @@ class SyncService:
         url = str(anime.get("image_url") or "")
         if not url:
             return None
-        try:
-            request = urllib.request.Request(
-                url, headers={"User-Agent": "AnimeHandbook/1.0"}
-            )
-            with urllib.request.urlopen(request, timeout=15) as response:
-                data = response.read()
-                mime = response.headers.get_content_type()
-            if data:
-                with tempfile.NamedTemporaryFile(dir=self.cover_root, suffix=".tmp", delete=False) as staging:
-                    temporary = Path(staging.name)
-                    staging.write(data)
-                try:
-                    os.replace(temporary, cached)
-                finally:
-                    temporary.unlink(missing_ok=True)
-                meta.write_text(
-                    json_dumps({"content_type": mime, "source": url}),
-                    encoding="utf-8",
-                )
-                return data, mime
-        except (OSError, urllib.error.URLError):
+        fetched = self.fetch_image(url)
+        if not fetched:
             return None
+        data, mime = fetched
+        if data:
+            with tempfile.NamedTemporaryFile(dir=self.cover_root, suffix=".tmp", delete=False) as staging:
+                temporary = Path(staging.name)
+                staging.write(data)
+            try:
+                os.replace(temporary, cached)
+            finally:
+                temporary.unlink(missing_ok=True)
+            meta.write_text(
+                json_dumps({"content_type": mime, "source": url}),
+                encoding="utf-8",
+            )
+            return data, mime
         return None
 
     def character_cover(self, anime_id: int, character_id: int) -> tuple[bytes, str] | None:
@@ -729,17 +774,14 @@ class SyncService:
         url = str(character.get("image_url") or "")
         if not url:
             return None
-        try:
-            request = urllib.request.Request(url, headers={"User-Agent": "AnimeHandbook/1.0"})
-            with urllib.request.urlopen(request, timeout=15) as response:
-                data = response.read()
-                mime = response.headers.get_content_type()
-            if data:
-                cached.write_bytes(data)
-                meta.write_text(json_dumps({"content_type": mime, "source": url}), encoding="utf-8")
-                return data, mime
-        except (OSError, urllib.error.URLError):
+        fetched = self.fetch_image(url)
+        if not fetched:
             return None
+        data, mime = fetched
+        if data:
+            cached.write_bytes(data)
+            meta.write_text(json_dumps({"content_type": mime, "source": url}), encoding="utf-8")
+            return data, mime
         return None
 
 
