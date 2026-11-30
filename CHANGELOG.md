@@ -3,6 +3,28 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-11-30（设置项排版：把新加的那行改回常规样式）
+
+### 问题
+新增的「快速写记录的生效范围」自成一派：用 `switch-row` 包了一个 `secondary-button` 的
+`select`（看着像按钮），状态还单独用 `<p>` 起了一行夹在两个设置行之间，
+和上下「启用快捷键」「单集鼠标手势」的节奏完全对不上。
+
+### 改法
+- 改回标准结构：`.setting-row` + `<span><strong>标题</strong><small>说明</small></span>` + 裸 `<select>`
+  （沿用全局 `select` 皮肤），去掉多余包装层和按钮类；
+- 说明文字**不带 id**，交给 `settings-help.js` 收进标题右侧的「?」，行里只剩「标题 + ? + 控件」；
+- 运行时状态单独用一个带 id 的 `<small id="hotkeyStatus" hidden>`，只在「任何地方」时出现，
+  登记失败加 `.is-error` 变红；顺便补了 `.setting-row small[hidden]{display:none}`，
+  否则会被 `.setting-row small{display:block}` 顶掉、隐藏不生效；
+- 交互对齐同类项：选完**立即** `PATCH /api/settings` 并重新登记热键，不再等底部「保存设置」；
+  同时把 `hotkey_scope` 从批量保存 payload 里移除，避免两处写同一个值。
+
+### 验证
+- 截图对比：三个相邻行行高、左对齐、控件右对齐一致；全局模式下多一行灰色状态小字，其余不变。
+- 切换 app / global 后 `/api/hotkey/state` 与页面文案同步，文案为「已登记为全局快捷键：Ctrl + Shift + Enter」。
+- 回归：`verify_app_boot`、`verify_global_hotkey`、`verify_quick_record_window`、`frontend_source` 全过。
+
 ## 2026-11-30（快捷键小窗：置顶卡片，记完自走）
 
 ### 现象

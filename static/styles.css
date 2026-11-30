@@ -1264,6 +1264,11 @@ h1 {
 }
 
 .setting-row.is-disabled { opacity: .7; }
+/* 设置项里的即时状态：只在需要时多一行小字，失败才变色。
+   .setting-row small 是 display:block，会把 hidden 顶掉，得自己声明。 */
+.setting-row small[hidden] { display: none; }
+.setting-row small.is-error { color: #9b3434; }
+#hotkeyScopeInput { flex: 0 0 auto; min-width: 9.5em; }
 .setting-row.is-disabled .switch-row,
 .setting-row.is-disabled select,
 .setting-row.is-disabled button { cursor: not-allowed; }

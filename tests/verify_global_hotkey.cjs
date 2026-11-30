@@ -73,7 +73,7 @@ async function state(page) {
     });
     console.log('设置页下拉值:', ui.value, '| 状态文案:', ui.status);
     assert.equal(ui.value, 'global', '下拉框没有反映当前设置');
-    assert.match(ui.status || '', /已生效/, '状态文案没有显示已生效');
+    assert.match(ui.status || '', /已登记为全局快捷键/, '状态文案没有显示已登记');
 
     assert.deepEqual(errors, [], '页面有未捕获错误: ' + errors.join(' | '));
     console.log('\n全局快捷键验证通过。');

@@ -242,18 +242,42 @@ function hotkeyScopeValue() {
   return state.settings?.hotkey_scope === "global" ? "global" : "app";
 }
 async function refreshHotkeyStatus() {
-  const status = $("#hotkeyStatus");
   const select = $("#hotkeyScopeInput");
+  const status = $("#hotkeyStatus");
   if (select) select.value = hotkeyScopeValue();
   if (!status) return;
-  if (hotkeyScopeValue() !== "global") { status.textContent = ""; return; }
+  // 说明文字会被收进标题右边的问号；带 id 的这一行是运行时状态，必须留在页面上。
+  if (hotkeyScopeValue() !== "global") {
+    status.textContent = "";
+    status.hidden = true;
+    status.classList.remove("is-error");
+    return;
+  }
+  status.hidden = false;
   try {
     const info = await api("/api/hotkey/state");
     status.textContent = info.active
-      ? `全局快捷键已生效：${shortcutLabel(info.key)}`
-      : `全局快捷键未生效：${info.error || "后台没有登记成功"}`;
+      ? `已登记为全局快捷键：${shortcutLabel(info.key)}`
+      : `没能登记：${info.error || "后台没有登记成功"}，换一个组合键再试`;
+    status.classList.toggle("is-error", !info.active);
   } catch (error) {
-    status.textContent = "查不到全局快捷键状态，请确认后台已更新并重启过。";
+    status.textContent = "查不到全局快捷键状态，请确认后台已更新并重启过";
+    status.classList.add("is-error");
+  }
+}
+async function saveHotkeyScope(value) {
+  const select = $("#hotkeyScopeInput");
+  try {
+    const payload = await api("/api/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ hotkey_scope: value }),
+    });
+    state.settings = payload.settings;
+    applyHotkeyScope();
+    await refreshHotkeyStatus();
+  } catch (error) {
+    if (select) select.value = hotkeyScopeValue();
+    toast(error.message, "error");
   }
 }
 function applyHotkeyScope() {
@@ -300,7 +324,8 @@ function renderKeyboardSettings(value = keyboardPreferences()) {
     scope.value = hotkeyScopeValue();
     if (!scope.dataset.bound) {
       scope.dataset.bound = "1";
-      scope.addEventListener("change", () => refreshHotkeyStatus());
+      // 和「在线播放默认规则」那类选项一致：选完就生效，不用再去点保存。
+      scope.addEventListener("change", () => saveHotkeyScope(scope.value === "global" ? "global" : "app"));
     }
   }
   refreshHotkeyStatus();

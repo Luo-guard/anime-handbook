@@ -86,7 +86,6 @@ const HandbookSettings = (() => {
         method: "PATCH",
         body: JSON.stringify({
           ...(keyboardChanged ? { keyboard_shortcuts: keyboardSettings } : {}),
-          hotkey_scope: $("#hotkeyScopeInput")?.value === "global" ? "global" : "app",
           ...(gestureSettings ? { episode_gestures: gestureSettings } : {}),
           day_start_hour: Number($("#dayStartInput").value),
           show_episode_balance: $("#showEpisodeBalanceInput").checked,
