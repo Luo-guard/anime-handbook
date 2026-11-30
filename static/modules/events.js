@@ -394,6 +394,64 @@ async function insertRecordImages(input, textarea, options) {
   await insertRecordImageFiles(files, textarea, options);
 }
 
+// 剪贴板里图片的统一命名。浏览器给粘贴图片的 name 常常是 image.png 或者空，
+// 全部同名会导致插入后分不清是哪张图，所以带时间戳和序号。
+function pastedImageName(blob, index, total) {
+  const stamp = new Date();
+  const pad = value => String(value).padStart(2, "0");
+  const base = `粘贴图片-${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}-`
+    + `${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}`;
+  const extension = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" }[blob.type] || "";
+  const suffix = total > 1 ? `-${index + 1}` : "";
+  return `${base}${suffix}${extension ? `.${extension}` : ""}`;
+}
+
+// 从粘贴事件里挑出图片并补齐文件名。截图工具（QQ、微信、Snipaste）放到剪贴板上
+// 的是没有名字的 Blob，直接交给上传函数会得到一个没有扩展名、后端也认不出的文件。
+function clipboardImageFiles(event, onError) {
+  const data = event.clipboardData;
+  if (!data) return [];
+  const files = [];
+  for (const item of [...(data.items || [])]) {
+    if (item.kind !== "file" || !String(item.type || "").startsWith("image/")) continue;
+    const blob = item.getAsFile();
+    if (blob) files.push(blob);
+  }
+  if (!files.length) {
+    // 少数输入法或旧浏览器只填 files，不回填 items。
+    files.push(...[...(data.files || [])].filter(file => String(file.type || "").startsWith("image/")));
+  }
+  if (!files.length) return [];
+  const allowed = new Set(["image/png", "image/jpeg", "image/webp"]);
+  const usable = [];
+  for (const [index, blob] of files.entries()) {
+    if (!allowed.has(blob.type)) {
+      onError?.(`只支持 PNG、JPEG、WebP 图片${blob.type ? `，这张是 ${blob.type}` : ""}`);
+      continue;
+    }
+    const keepName = Boolean(blob.name) && blob.name !== "image.png";
+    if (keepName) usable.push(blob);
+    else usable.push(new File([blob], pastedImageName(blob, index, files.length), { type: blob.type }));
+  }
+  return usable;
+}
+
+// Ctrl+V 直接贴图。剪贴板里没有图片就不拦，纯文字粘贴仍走浏览器默认行为；
+// 图文同时存在时先把文字补到光标处，再插入图片。
+function bindRecordImagePaste(textarea, { onProgress, onError, onSuccess } = {}) {
+  if (!textarea) return;
+  textarea.addEventListener("paste", async event => {
+    const files = clipboardImageFiles(event, onError);
+    if (!files.length) return;
+    event.preventDefault();
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const plain = String(event.clipboardData?.getData("text/plain") || "");
+    if (plain) textarea.setRangeText(plain, start, end, "end");
+    await insertRecordImageFiles(files, textarea, { onProgress, onError, onSuccess });
+  });
+}
+
 async function insertRecordImageFiles(files, textarea, {onError = message => toast(message, "error"), ...uploadOptions} = {}) {
   if (!files.length) return;
   if (files.length > 9) {
@@ -620,6 +678,11 @@ async function openRecordImageFolder(animeId, textarea, browse, afterInsert) {
 
 bindRecordImageInput($("#noteImageInput"), $("#noteContent"),
   () => newRecordDefaultsToOther() ? null : $("#noteAnime").value);
+bindRecordImagePaste($("#noteContent"), {
+  onError: message => toast(message, "error"),
+  onProgress: message => toast(message),
+  onSuccess: () => saveNoteDraft(),
+});
 
 noteComposer.addEventListener("submit", async (event) => {
   event.preventDefault();

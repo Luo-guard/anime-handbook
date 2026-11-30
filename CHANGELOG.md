@@ -3,6 +3,81 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-11-30（Ctrl+V 直接贴图）
+
+### 现象
+记录输入框只能点「插入图片」按钮选文件，从截图工具复制的图没法直接粘。
+后端 `/api/record-images`（PNG/JPEG/WebP，8 MB 上限）和前端
+`insertRecordImageFiles()` 早就有了，缺的只是「把剪贴板里的图捞出来交给上传」这一环。
+
+### 改法
+`static/modules/events.js` 纯新增 63 行、零删除零修改：
+
+- `pastedImageName(blob, index, total)`：截图工具给的是无名 Blob（`name` 为空或
+  `image.png`），补成 `粘贴图片-MMDD-HHMMSS[-N].png`，多张带序号，避免插入后分不清；
+- `clipboardImageFiles(event, onError)`：从 `clipboardData.items` 里取
+  `kind === 'file'` 且 `type` 为 `image/*` 的项；`items` 为空时回退读
+  `clipboardData.files`（少数输入法只填 files）。非 PNG/JPEG/WebP 的跳过并提示；
+- `bindRecordImagePaste(textarea, {...})`：绑 `paste`。**没有图片就直接 return、
+  不 preventDefault**，纯文字粘贴仍走浏览器默认行为；有图时拦截，若剪贴板同时带
+  `text/plain`，先把文字 `setRangeText` 补到光标处再插图。
+
+挂载在 `#noteContent` 上，紧跟原有的 `bindRecordImageInput(...)`。
+
+### 验证
+- 新增 `tests/verify_record_paste.cjs`（Playwright 真实整页 + 存根后端），4 项断言全过：
+  粘贴 PNG 被接管、发起上传、markdown 图片语法正确插入；纯文字粘贴
+  `defaultPrevented === false`；GIF 不上传不插图但出现「只支持」提示。
+  期间修正过一处错误断言：GIF 被过滤成空集合后不拦截才是对的行为
+  （图文混排时文字部分才能正常粘贴），原断言写反了。
+- 真实实例 `127.0.0.1:43127` 探针：线上下发 events.js 53799 字节含新函数，
+  写作框文字粘贴未被误拦截，页面零未捕获错误。
+- 回归：`tests/verify_app_boot.cjs` 整页冒烟通过；
+  `pytest tests/test_app.py`（隔离数据目录）67 passed。
+- 直接跑 `pytest tests/` 会因真实实例占用数据库报
+  `attempt to write a readonly database`，属既有 K1 现象，
+  用 `ANIME_HANDBOOK_DATA_DIR=$(mktemp -d)` 隔离即可。
+
+### 范围
+只有 `#noteContent`（快速记录）挂了粘贴。`#animeCommentContent`（番剧评论）和
+`#recordShareText`（分享文字）本身没有图片上传入口，若也要支持需另接后端。
+
+## 2026-11-27（封面一直空白：取图没走代理）
+
+### 现象
+老番的封面一直是空白，新番却有图。本地 `data/covers/` 里 530 部番只有 400 张缓存，
+缺的几乎全是早期入的番（CLANNAD、银魂、攻壳、进击的巨人这些）。
+
+### 查到的事实
+- 530 部番在库里**都有** `image_url`，全部指向 `lain.bgm.tv` / `api.bgm.tv`，
+  所以不是「没有地址」的问题；
+- 这些图片**本身都还在**：用系统代理（`127.0.0.1:17891`）直取，
+  238 攻壳、247 银魂、51 CLANNAD 全部 200 + 正常 jpeg；
+- 但真实实例拿不到——因为 `SyncService.cover()` 里是裸 `urllib.request.urlopen`，
+  **只走直连，不读系统代理**。bgm 的图片域名在很多网络里直连超时；
+- 对比之下周表、番剧资料、角色信息一直是好的，因为它们走
+  `ScheduleService.fetch()` 的「直连 ⇄ 系统代理」回退链。
+  同一个站点的数据，两套传输，这才是最别扭的地方。
+
+### 改法
+把图片取回也接到同一条回退链上：
+
+- 新增 `SyncService.fetch_image(url)` + `_read_image(request, timeout, proxy)`；
+  先按已学到的偏好试（`ScheduleService._prefer_system_proxy`），失败换另一条，
+  成功就记住，下次省掉必然失败的那次；
+- `cover()` 与 `character_cover()` 都改成调它，删掉原来的裸 `urlopen`；
+- 加 `MAX_IMAGE_BYTES = 12 MB` 上限，超过当失败，不把错误页/超大文件写进缓存。
+
+### 验证
+- **实测修复**：238（首访 30.8s，先探直连失败再换代理）、247 / 51（0.4s，已记住偏好
+  且已落盘）全部 200；随后把剩下的 125 张一次性补齐，缓存从 400 → 525；
+- 仅剩 398965、332655 两张拿不到，是 **bgm 侧真 404**（图片已被删），与代码无关；
+- 新增 `tests/test_cover_transport.py` 9 例：直连成功不碰代理、直连失败回落代理并记住偏好、
+  学过之后不再浪费直连、代理挂了回退直连、无代理时返回 None 不抛、超大响应拒绝、
+  `cover()` 失败返回 None 供路由 404、成功才写缓存、角色头像共用同一条传输；
+- 相关回归 107 例，1 例失败是 `test_hardening` 里 120 并发 + 0.3s 超时的既有 K1 现象，
+  单独跑通过，与本次改动无关。
+
 ## 2026-11-27（重启后排队中的集：立即报错，不再静默等 15 分钟）
 
 ### 原来的行为
