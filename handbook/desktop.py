@@ -166,13 +166,15 @@ def quick_record_binding(settings):
 
 
 def trigger_quick_record() -> None:
-    """全局快捷键按下：先把浏览器叫到前面，再通知页面弹记录框；没页面就开小窗。"""
+    """全局快捷键按下：页面开着就复用它，没开才弹独立小窗。"""
     from .global_hotkey import HUB, bring_browsers_to_front, open_quick_record_window
-    bring_browsers_to_front()
-    HUB.publish()
-    # 一个页面都没连上（手账页没开着），只能新开一个只带记录框的窗口。
-    if HUB.clients() == 0:
-        open_quick_record_window(f"http://localhost:{PORT}/#quick-record")
+    # SSE 每 25 秒断一次再重连，空档里 clients() 会是 0；seen_recently() 兜住这段时间，
+    # 否则正好在那 1-2 秒里按键就会莫名多开一个窗口。
+    if HUB.clients() > 0 or HUB.seen_recently():
+        bring_browsers_to_front()
+        HUB.publish()
+        return
+    open_quick_record_window(f"http://localhost:{PORT}/#quick-record")
 
 
 def refresh_hotkey_scope() -> None:

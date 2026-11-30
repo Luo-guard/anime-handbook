@@ -194,20 +194,33 @@ class EventHub:
     def __init__(self):
         self._lock = threading.Lock()
         self._listeners: set[queue.Queue] = set()
+        self._last_client_at = 0.0
 
     def listen(self) -> queue.Queue:
         listener: queue.Queue = queue.Queue()
         with self._lock:
             self._listeners.add(listener)
+            self._last_client_at = time.monotonic()
         return listener
 
     def drop(self, listener: queue.Queue) -> None:
         with self._lock:
             self._listeners.discard(listener)
+            if not self._listeners:
+                self._last_client_at = time.monotonic()
 
     def clients(self) -> int:
         with self._lock:
             return len(self._listeners)
+
+    def seen_recently(self, seconds: float = 4.0) -> bool:
+        """刚刚还有页面连着。
+
+        SSE 每 25 秒主动断开一次，EventSource 重连有 1-2 秒空档；只按当前连接数
+        判断的话，正好在那段空档里按键就会误开一个新窗口。
+        """
+        with self._lock:
+            return bool(self._last_client_at) and (time.monotonic() - self._last_client_at) < seconds
 
     def publish(self) -> None:
         with self._lock:
@@ -304,16 +317,120 @@ def _browser_executable() -> str:
     return ""
 
 
-def open_quick_record_window(url: str) -> bool:
-    """没有已打开的手账页面时，开一个只有记录框的小窗口。"""
+GWL_EXSTYLE = -20
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_APPWINDOW = 0x00040000
+HWND_TOPMOST = -1
+SWP_SHOWWINDOW = 0x0040
+SPI_GETWORKAREA = 0x0030
+
+
+class _RECT(ctypes.Structure):
+    _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG),
+                ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
+
+
+class _POINT(ctypes.Structure):
+    _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+
+def _work_area():
+    rect = _RECT()
+    try:
+        if _user32().SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0):
+            return rect.left, rect.top, rect.right, rect.bottom
+    except Exception:
+        pass
+    return 0, 0, 1920, 1080
+
+
+def _cursor_anchor(width: int, height: int) -> tuple[int, int]:
+    """把窗口摆在鼠标附近，再夹进工作区，别让它跑到屏幕外面。"""
+    point = _POINT()
+    try:
+        _user32().GetCursorPos(ctypes.byref(point))
+    except Exception:
+        point.x, point.y = 200, 200
+    left, top, right, bottom = _work_area()
+    x = point.x - width // 2
+    y = point.y - height // 3
+    x = max(left + 8, min(x, right - width - 8))
+    y = max(top + 8, min(y, bottom - height - 8))
+    return int(x), int(y)
+
+
+def _dress_window(hwnd, width: int, height: int) -> bool:
+    """让这个小窗浮在最上面、不占任务栏、落在鼠标旁边。"""
+    user32 = _user32()
+    try:
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetWindowLongW.restype = wintypes.LONG
+        user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LONG]
+        user32.SetWindowLongW.restype = wintypes.LONG
+        user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int,
+                                        ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        user32.SetWindowPos.restype = wintypes.BOOL
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.SetForegroundWindow.restype = wintypes.BOOL
+        style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE) or 0
+        # WS_EX_TOOLWINDOW：不进任务栏、不参与 Alt+Tab。
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, (style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW)
+        x, y = _cursor_anchor(width, height)
+        # HWND_TOPMOST 是 -1，传给 c_void_p 必须按指针宽度写全，否则 ctypes 会拒绝。
+        user32.SetWindowPos(hwnd, ctypes.c_void_p(0xFFFFFFFFFFFFFFFF),
+                            x, y, width, height, SWP_SHOWWINDOW)
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:
+        return False
+
+
+def _dress_when_ready(existing: set, width: int, height: int) -> None:
+    """等窗口出现再收拾它。
+
+    --app 交给已经在运行的浏览器时，新窗口由**别的进程**创建，子进程 PID 靠不住，
+    所以按「启动之后新出现的浏览器窗口」来认。Chrome 建窗后还会自己摆一次位置，
+    刚出现时改的属性会被它盖掉，所以隔一会儿再补两遍。
+    """
+    hwnd = None
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and hwnd is None:
+        time.sleep(0.12)
+        try:
+            for candidate, pid, _title in _top_windows():
+                if candidate in existing:
+                    continue
+                if _process_name(pid) in _BROWSERS:
+                    hwnd = candidate
+                    break
+        except Exception:
+            return
+    if hwnd is None:
+        return
+    for delay in (0.0, 0.35, 0.9):
+        if delay:
+            time.sleep(delay)
+        _dress_window(hwnd, width, height)
+
+
+def open_quick_record_window(url: str, width: int = 880, height: int = 480) -> bool:
+    """没有已打开的手账页面时，弹一个只有记录框的置顶小窗。"""
     executable = _browser_executable() if ON_WINDOWS else ""
     if executable:
         try:
+            existing = {hwnd for hwnd, _, _ in _top_windows()} if ON_WINDOWS else set()
             subprocess.Popen(
-                [executable, f"--app={url}", "--window-size=620,520"],
+                [executable, f"--app={url}", f"--window-size={width},{height}"],
                 close_fds=True,
                 creationflags=0x08000000 if ON_WINDOWS else 0,
             )
+            if ON_WINDOWS:
+                threading.Thread(
+                    target=_dress_when_ready,
+                    args=(existing, width, height),
+                    name="handbook-quick-window",
+                    daemon=True,
+                ).start()
             return True
         except Exception:
             pass

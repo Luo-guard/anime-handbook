@@ -273,9 +273,19 @@ function applyHotkeyScope() {
   }
 }
 // 后台在「没有已打开页面」时会开一个带 #quick-record 的小窗，落地即弹记录框。
+let quickRecordStandalone = false;
 function openQuickRecordFromLocation() {
   if (location.hash !== "#quick-record") return;
   history.replaceState(null, "", location.pathname + location.search);
+  quickRecordStandalone = true;
+  // 这是为快捷键单独弹出来的置顶小窗：记完（或按 Esc 取消）就自己退场，
+  // 不用用户再去关一次窗口。
+  document.querySelector("#quickRecordDialog")?.addEventListener("close", () => {
+    if (!quickRecordStandalone) return;
+    window.setTimeout(() => {
+      try { window.close(); } catch (error) { /* 浏览器不让关就留着 */ }
+    }, 120);
+  });
   const attempt = (tries) => {
     if (typeof openQuickRecord === "function" && document.querySelector("#quickRecordDialog")) openQuickRecord();
     else if (tries < 40) setTimeout(() => attempt(tries + 1), 150);
