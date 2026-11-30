@@ -86,6 +86,7 @@ const HandbookSettings = (() => {
         method: "PATCH",
         body: JSON.stringify({
           ...(keyboardChanged ? { keyboard_shortcuts: keyboardSettings } : {}),
+          hotkey_scope: $("#hotkeyScopeInput")?.value === "global" ? "global" : "app",
           ...(gestureSettings ? { episode_gestures: gestureSettings } : {}),
           day_start_hour: Number($("#dayStartInput").value),
           show_episode_balance: $("#showEpisodeBalanceInput").checked,
@@ -201,6 +202,8 @@ const HandbookSettings = (() => {
       if (playbackSettings) applyPlaybackSettings(playbackSettings);
       ThemeSettingsSession.finish(true);
       state.settings = payload.settings;
+      if (typeof applyHotkeyScope === "function") applyHotkeyScope();
+      if (typeof refreshHotkeyStatus === "function") refreshHotkeyStatus();
       state.stats = payload.stats || state.stats;
       commitAnimes(payload.animes || state.animes, { render: false });
       state.custom_collections = payload.custom_collections || state.custom_collections;

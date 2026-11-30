@@ -3,6 +3,42 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-11-30（全局快捷键：在手账界面外也能唤起记录）
+
+### 需求
+快速写记录原先只在手账页面有焦点时生效。希望后台开着就能在任何地方按，
+并且能选「只在手账页面」还是「任何地方」。
+
+### 改法
+后端新增 `handbook/global_hotkey.py`：
+- 用 `RegisterHotKey` 登记组合键（ctypes，零依赖），独立线程跑消息循环；
+- 触发时先 `bring_browsers_to_front()` 把浏览器窗口叫到前面，再通过 `HUB`
+  把 `quick-record` 推给已连接页面；一个页面都没连上时用 `chrome --app=`
+  开一个只带记录框的小窗；
+- 键位解析支持 Ctrl/Alt/Shift/Win + 字母/数字/F1–F12/Enter/Space 等；
+  不带修饰键直接拒绝（否则会把该键从所有程序手里抢走），并用
+  `MOD_NOREPEAT` 防连发。
+
+推送通道：`GET /api/hotkey/events`（SSE，25 秒主动断开、靠 EventSource 重连，
+避免非 daemon 线程卡住关后台）；`GET /api/hotkey/state` 返回登记状态与错误原因。
+
+设置项 `hotkey_scope`（`app` / `global`）：设置页「快捷键」下加了下拉框与状态行，
+保存后由 `desktop.refresh_hotkey_scope()` 重新登记或撤销。多个绑定键只登记第一个。
+
+前端 `applyHotkeyScope()` 在启动和设置保存后挂/摘 SSE；带 `#quick-record`
+落地会直接弹记录框（小窗兜底用）。
+
+### 已知限制（系统层面，无解）
+前台是管理员权限窗口时不投递（UIPI 隔离）；UAC 提示与锁屏不投递；
+独占全屏游戏可能吞键；组合键被别的软件占用时登记失败，状态行会显示原因。
+
+### 验证
+- 新增 `tests/verify_global_hotkey.cjs`：页面**不聚焦**时注入 Ctrl+Shift+Enter →
+  记录框自动弹出；设置页下拉显示「任何地方」，状态行「全局快捷键已生效」。
+- 切回「只在手账页面」：后台 `active=false`，全局注入按键无反应，
+  页面内按 Ctrl+Shift+Enter 仍能弹出。
+- 回归：`verify_app_boot.cjs` 通过；`pytest tests/test_app.py` 67 passed。
+
 ## 2026-11-30（片源站点证书链：按 Kazumi 的做法放行）
 
 ### 现象

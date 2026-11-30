@@ -236,8 +236,64 @@ function buildShortcutRow(action, item) {
   paintShortcutKeys(row, action, item.keys);
   return row;
 }
+// ===== 全局快捷键：由后台向 Windows 登记，页面只负责接收「弹出来」的通知 =====
+let hotkeyChannel = null;
+function hotkeyScopeValue() {
+  return state.settings?.hotkey_scope === "global" ? "global" : "app";
+}
+async function refreshHotkeyStatus() {
+  const status = $("#hotkeyStatus");
+  const select = $("#hotkeyScopeInput");
+  if (select) select.value = hotkeyScopeValue();
+  if (!status) return;
+  if (hotkeyScopeValue() !== "global") { status.textContent = ""; return; }
+  try {
+    const info = await api("/api/hotkey/state");
+    status.textContent = info.active
+      ? `全局快捷键已生效：${shortcutLabel(info.key)}`
+      : `全局快捷键未生效：${info.error || "后台没有登记成功"}`;
+  } catch (error) {
+    status.textContent = "查不到全局快捷键状态，请确认后台已更新并重启过。";
+  }
+}
+function applyHotkeyScope() {
+  if (hotkeyScopeValue() !== "global") {
+    if (hotkeyChannel) hotkeyChannel.close();
+    hotkeyChannel = null;
+    return;
+  }
+  if (hotkeyChannel) return;
+  try {
+    hotkeyChannel = new EventSource("/api/hotkey/events");
+    hotkeyChannel.onmessage = (event) => {
+      if (event.data === "quick-record" && typeof openQuickRecord === "function") openQuickRecord();
+    };
+  } catch (error) {
+    hotkeyChannel = null;
+  }
+}
+// 后台在「没有已打开页面」时会开一个带 #quick-record 的小窗，落地即弹记录框。
+function openQuickRecordFromLocation() {
+  if (location.hash !== "#quick-record") return;
+  history.replaceState(null, "", location.pathname + location.search);
+  const attempt = (tries) => {
+    if (typeof openQuickRecord === "function" && document.querySelector("#quickRecordDialog")) openQuickRecord();
+    else if (tries < 40) setTimeout(() => attempt(tries + 1), 150);
+  };
+  attempt(0);
+}
+
 function renderKeyboardSettings(value = keyboardPreferences()) {
   $("#keyboardEnabledInput").checked = value.enabled;
+  const scope = $("#hotkeyScopeInput");
+  if (scope) {
+    scope.value = hotkeyScopeValue();
+    if (!scope.dataset.bound) {
+      scope.dataset.bound = "1";
+      scope.addEventListener("change", () => refreshHotkeyStatus());
+    }
+  }
+  refreshHotkeyStatus();
   $("#keyboardStatus").textContent = "";
   const list = $("#keyboardBindings");
   list.replaceChildren();

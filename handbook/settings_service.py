@@ -109,6 +109,7 @@ def _normalize_settings(body, settings):
     body = copy.deepcopy(body)
     allowed = {
         "keyboard_shortcuts",
+        "hotkey_scope",
         "episode_gestures",
         "day_start_hour",
         "show_episode_balance",
@@ -333,6 +334,9 @@ def _normalize_settings(body, settings):
                 value = min(100, max(0, int(value)))
             elif key == "keyboard_shortcuts":
                 value = normalize_shortcuts(value)
+            elif key == "hotkey_scope":
+                # 只有「只在手账页面」和「任何地方」两种；写错值按保守的那个处理。
+                value = "global" if str(value) == "global" else "app"
             elif key == "episode_gestures":
                 value = normalize_episode_gestures(value)
             elif key == "statistics_default_theme":
@@ -603,6 +607,14 @@ def _save_settings_values(self, body, effects):
             # Never alter the computer's launcher for a profile bound to
             # another Kazumi database.
             self.database.set_setting("autostart_active", False)
+    if "hotkey_scope" in body or "keyboard_shortcuts" in body:
+        # 生效范围或键位变了就要重新去系统登记一遍（失败也只是页内快捷键继续用）。
+        try:
+            from .desktop import refresh_hotkey_scope
+            refresh_hotkey_scope()
+        except Exception as error:
+            from .observability import record_failure
+            record_failure("hotkey_refresh", error)
     return {
         "ok": True,
         "settings": self.database.get_settings(),

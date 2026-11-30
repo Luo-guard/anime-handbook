@@ -72,12 +72,53 @@ class ReadRoutes:
             # 用户拖动进度条会主动断开旧请求，属于正常现象。
             pass
 
+    def _serve_hotkey_events(self) -> None:
+        """把全局快捷键的触发推给页面（SSE）。
+
+        连接只挂 25 秒就主动结束，让 EventSource 自己重连：这样既不用维护
+        长连接的存活，也不会在关后台时卡住那些非 daemon 的请求线程。
+        """
+        import queue as queue_module
+        import time as time_module
+
+        from .global_hotkey import HUB
+
+        listener = HUB.listen()
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b"retry: 1500\n\n")
+            self.wfile.flush()
+            deadline = time_module.monotonic() + 25
+            while time_module.monotonic() < deadline:
+                try:
+                    event = listener.get(timeout=1.0)
+                except queue_module.Empty:
+                    self.wfile.write(b": keep-alive\n\n")
+                    self.wfile.flush()
+                    continue
+                self.wfile.write(f"data: {event}\n\n".encode())
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            HUB.drop(listener)
+
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = parsed.path
         query = parse_qs(parsed.query)
         try:
-            if path.startswith(xifan_preview.PREFIX):
+            if path == "/api/hotkey/events":
+                self._serve_hotkey_events()
+            elif path == "/api/hotkey/state":
+                from .global_hotkey import HUB, SERVICE
+                self.send_json({**SERVICE.status(), "clients": HUB.clients()})
+            elif path.startswith(xifan_preview.PREFIX):
                 xifan_preview.serve(self, path, query)
             elif path.startswith(playback_rules.PREFIX):
                 playback_rules.serve(self, path, query)

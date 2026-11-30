@@ -17,7 +17,7 @@ UNLOCKED_WRITES = {'/api/webdav/sync', '/api/collection-status', '/api/link-rule
 class DesktopRequestHandler(RequestHandler):
     def do_GET(self):
         if urlparse(self.path).path == '/api/health':
-            features = {'schedule_sorting': 2, 'keyboard_shortcuts': 1, 'desktop_shutdown': 1}
+            features = {'schedule_sorting': 2, 'keyboard_shortcuts': 1, 'desktop_shutdown': 1, 'global_hotkey': 1}
             if self.server.isolated_regression:
                 features['isolated_regression'] = 1
             return self.send_json({'ok': True, 'features': features, 'shutdown_token': self.server.shutdown_token})

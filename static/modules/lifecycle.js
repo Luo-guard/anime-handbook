@@ -229,6 +229,9 @@ async function bootstrap() {
     renderSeasonFilter();
     populateAnimeSelect();
     openVideoCaptureFromLocation();
+    // 设成「任何地方」时，页面要挂一条后台推送通道；带 #quick-record 落地则直接弹记录框。
+    if (typeof applyHotkeyScope === "function") applyHotkeyScope();
+    if (typeof openQuickRecordFromLocation === "function") openQuickRecordFromLocation();
     if (window.handbookOnline) {
       window.handbookOnline.start();
     } else if (state.sync.running) {

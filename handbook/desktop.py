@@ -153,6 +153,43 @@ def _startup_repairs(database: HandbookDB, sync: SyncService) -> None:
         record_failure("startup_repair", error)
 
 
+def quick_record_binding(settings):
+    """取「快速写记录」当前绑定的第一个按键；关掉开关就当没绑定。"""
+    shortcuts = settings.get("keyboard_shortcuts") or {}
+    if shortcuts.get("enabled") is False:
+        return ""
+    binding = (shortcuts.get("bindings") or {}).get("quick_record") or {}
+    if binding.get("enabled") is False:
+        return ""
+    keys = binding.get("keys") or ["Ctrl+Shift+Enter"]
+    return keys[0] if keys else ""
+
+
+def trigger_quick_record() -> None:
+    """全局快捷键按下：先把浏览器叫到前面，再通知页面弹记录框；没页面就开小窗。"""
+    from .global_hotkey import HUB, bring_browsers_to_front, open_quick_record_window
+    bring_browsers_to_front()
+    HUB.publish()
+    # 一个页面都没连上（手账页没开着），只能新开一个只带记录框的窗口。
+    if HUB.clients() == 0:
+        open_quick_record_window(f"http://localhost:{PORT}/#quick-record")
+
+
+def refresh_hotkey_scope() -> None:
+    """按设置登记 / 撤销全局快捷键。设置页保存后会重新调用。"""
+    from .global_hotkey import SERVICE
+    try:
+        settings = DATABASE.get_settings()
+    except Exception as error:
+        record_failure("hotkey_settings", error)
+        return
+    key = quick_record_binding(settings) if str(settings.get("hotkey_scope") or "app") == "global" else ""
+    if not key:
+        SERVICE.stop()
+        return
+    SERVICE.start(key, trigger_quick_record)
+
+
 def main(*, open_browser: bool = True) -> None:
     configure_logging(DATA_ROOT)
     # 给浏览器用 localhost 而不是 127.0.0.1：Edge 157 起禁止扩展往 IP 字面量源注入脚本，
@@ -187,6 +224,9 @@ def main(*, open_browser: bool = True) -> None:
         WEBDAV.start_background(lambda: DATABASE, profile_gate=PROFILE_GATE)
     else:
         print("沙箱模式：Kazumi 写回与 WebDAV 自动同步已禁用（ANIME_HANDBOOK_SANDBOX=1）")
+    # 全局快捷键要抢用户的一个组合键，沙箱里不登记，免得测试实例把正式实例的键顶掉。
+    if not sandbox:
+        refresh_hotkey_scope()
     # The window must come up first; repairs and asset sweeps run behind it.
     threading.Thread(
         target=_startup_repairs,
@@ -204,6 +244,11 @@ def main(*, open_browser: bool = True) -> None:
     finally:
         writeback_stop.set()
         offline_stop.set()
+        try:
+            from .global_hotkey import SERVICE as _hotkey_service
+            _hotkey_service.stop()
+        except Exception:
+            pass
         # Stop periodic writers before waiting for outstanding requests/tasks.
         WEBDAV._stop.set()
         WEBDAV._wake.set()
