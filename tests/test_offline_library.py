@@ -33,12 +33,13 @@ class LibraryTest(unittest.TestCase):
                  json.dumps(watched), json.dumps(episodes or []), 1, "2026-01-01T00:00:00", "2026-01-01T00:00:00"),
             )
 
-    def _make_file(self, anime_id: int, key: str, name: str, *, size: int = 100, resume: int = 0, duration: int = 0):
+    def _make_file(self, anime_id: int, key: str, name: str, *, size: int = 100, resume: int = 0,
+                   duration: int = 0, media_id: int = 0):
         target = self.media / name
         target.write_bytes(b"x" * size)
         self.service.store.replace_file(
             anime_id=anime_id, episode_key=key, file_path=str(target),
-            file_size=size, duration_ms=duration,
+            file_size=size, duration_ms=duration, media_id=media_id,
         )
         if resume:
             self.service.store.set_resume(anime_id, key, resume)
@@ -151,6 +152,26 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual([item["episode_key"] for item in data["failed"]], ["0:9"], "没有记录的集报失败")
         self.assertEqual(self.service.store.files_for_anime(7), [])
         self.assertFalse((self.media / "a1.mp4").exists(), "文件要真的从磁盘删掉")
+
+    def test_deleting_the_last_file_settles_the_ready_job(self):
+        """删掉文件后必须把任务一起收掉，别再留「已完成却没有文件」的幽灵任务。
+
+        老代码只删文件行和磁盘文件，任务行原样保持 ready，于是每删一次就多一条
+        空壳（库里曾累积 15 条）。
+        """
+        self._make_anime(8, "幽灵番", watched=[])
+        job = self.service.store.create_job(
+            anime_id=8, source_kind="web", torrent_name="网站资源 · 第 01 集",
+            episode_key="0:1", status="downloading",
+        )
+        self.service.store.set_status(int(job["id"]), "ready", progress=100)
+        self._make_file(8, "0:1", "g1.mp4", media_id=int(job["id"]))
+
+        self.service.delete_episode_file(8, "0:1")
+        self.assertIsNone(
+            self.service.store.job(int(job["id"])),
+            "文件删光后，那条 ready 任务不该留在库里",
+        )
 
     def test_batch_delete_needs_a_selection(self):
         with self.assertRaises(Exception):
