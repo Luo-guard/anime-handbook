@@ -29,6 +29,23 @@ class OfflineError(RuntimeError):
     """离线功能里的可读错误；消息直接给用户看。"""
 
 
+class ArchiveAlreadyInLibrary(OfflineError):
+    """这一集已经在媒体库里了。
+
+    归档前的「别重复写」守卫会碰到它：文件行可能挂在别的任务号下（重下、换种子），
+    这时正确的结果是「本任务也完成」，不是失败——以前这里抛普通错误，被当成
+    归档失败自动重试 5 次，媒体库里明明能播，界面却挂着「1 集失败」。
+    """
+
+    def __init__(
+        self, message: str, *, file_id: int = 0, file_path: str = "", owner_media_id: int = 0,
+    ) -> None:
+        super().__init__(message)
+        self.file_id = int(file_id or 0)
+        self.file_path = str(file_path or "")
+        self.owner_media_id = int(owner_media_id or 0)
+
+
 # qB 的状态名不少，这里只关心它对「进度」的意义。
 _DONE_STATES = {
     "uploading",
@@ -92,6 +109,17 @@ CHECK_INTERVAL_SECONDS = 6 * 3600
 # 归档失败的自动重试上限：文件晚就绪、qB 慢半拍这类临时问题几次内就能恢复；
 # 真正坏掉的（文件缺失、名字认不出）重试再多次也没用，到顶后停下来等手动重试。
 MAX_ARCHIVE_RETRIES = 5
+# 这些归档错误重试也不会变好：文件已在库里、目标被占、名字认不出集数、封装失败。
+# 早先它们也进自动重试，5 次空转后才把「已入库」这种成功状态显示成失败。
+# 「这一集已入库」不在这里：它现在会被识别成成功（ArchiveAlreadyInLibrary），
+# 重试一次就会把任务收干净，老库里那些历史失败行也靠这一次自愈。
+_ARCHIVE_ERRORS_NO_RETRY = (
+    "归档失败：归档冲突",
+    "归档失败：归档目录",
+    "归档失败：媒体库里有多",
+    "归档失败：这些文件名里认不出集数",
+    "归档失败：1 个文件封装失败",
+)
 
 # 后台心跳的间隔：下载进度 5 秒刷新一次足够顺滑，qB 的压力也可忽略。
 WORKER_INTERVAL_SECONDS = 5.0
@@ -809,10 +837,38 @@ class OfflineService:
         # 归档失败以前会让任务永远停在 failed，刷新也不再处理。给一个限频的自动重试，
         # 文件晚一点就绪、或 qB 当时还没写好 content_path 都能自己恢复；
         # 重试到上限就停，免得一个真坏掉的任务每 30 秒空转一次，按钮始终可用。
+        # 任务状态和文件表会打架：任务写着失败，文件其实早就躺在媒体库里了
+        # （归档被排两次、重下同一集换了任务号）。有文件就以文件为准，把任务收成完成，
+        # 否则界面会一边列着能播的第 01 集、一边挂「1 集失败」。
+        archived_ids = set()
+        if jobs:
+            try:
+                archived_ids = {
+                    int(row.get("media_id") or 0)
+                    for row in self.store.files_for_anime(int(jobs[0]["anime_id"]))
+                    if Path(str(row.get("file_path") or "")).is_file()
+                }
+            except Exception:  # noqa: BLE001 - 读库失败不该连累状态同步
+                archived_ids = set()
         for job in jobs:
             if (
                 job.get("status") == "failed"
+                and "这一集已入库" in str(job.get("error") or "")
+                and int(job["id"]) not in archived_ids
+            ):
+                # 文件已经由别的任务入库，这条是重复任务：收掉，别在界面上留一行「失败」。
+                self.store.delete_job(int(job["id"]))
+                continue
+            if job.get("status") == "failed" and int(job["id"]) in archived_ids:
+                self.store.set_status(
+                    job["id"], "ready", progress=100, error="", archive_retries=0,
+                    allow_from=("failed",),
+                )
+                continue
+            if (
+                job.get("status") == "failed"
                 and str(job.get("error") or "").startswith("归档失败")
+                and not str(job.get("error") or "").startswith(_ARCHIVE_ERRORS_NO_RETRY)
                 and _seconds_stale(job.get("updated_at") or "") > 30
             ):
                 attempts = int(job.get("archive_retries") or 0)
@@ -1073,7 +1129,12 @@ class OfflineService:
     def _check_archive_targets(self, anime_id: int, key: str, video: Path, subtitle: Path) -> None:
         existing = self.store.file_for(anime_id, key)
         if existing and Path(existing["file_path"]).is_file():
-            raise OfflineError(f"这一集已入库，已保留原文件：{existing['file_path']}")
+            raise ArchiveAlreadyInLibrary(
+                f"这一集已入库，已保留原文件：{existing['file_path']}",
+                file_id=int(existing.get("id") or 0),
+                file_path=str(existing.get("file_path") or ""),
+                owner_media_id=int(existing.get("media_id") or 0),
+            )
         for target in (video, subtitle):
             if os.path.lexists(target):
                 raise OfflineError(f"归档冲突，已保留原文件：{target}")
@@ -1290,6 +1351,19 @@ class OfflineService:
                     self._ingest_episode(
                         source, target_dir, label, anime_id, key, media_id, extract_fonts=not fonts_done,
                     )
+                except ArchiveAlreadyInLibrary as error:
+                    # 这一集已经在库里了。分两种情况：
+                    # 1) 文件行还挂在另一条「活着的」任务上 —— 本条是重复任务（重下同一集），
+                    #    收掉自己就行，绝不能把文件行抢过来，否则原来那条的卡片会失去文件；
+                    # 2) 文件行没有归属（或归属的任务已经没了）—— 接回本条，计成已入库。
+                    owner = int(error.owner_media_id or 0)
+                    if owner and owner != media_id and self.store.job(owner) is not None:
+                        self.store.delete_job(media_id)
+                        return
+                    if error.file_id:
+                        self.store.relink_file(error.file_id, media_id)
+                    already += 1
+                    continue
                 except media_tools.MediaError:
                     # 单个文件坏掉不该让整季任务失败，剩下的继续处理；但数量要记下来，
                     # 全是封装失败时不能报成「认不出集数」，那会把人引到错误的方向。
@@ -1609,7 +1683,27 @@ class OfflineService:
                     )
                 except Exception:  # noqa: BLE001 - 任务已被删掉就只停归档
                     pass
+        self._settle_job_after_removal(media_id)
         return {"ok": True, "deleted": removed}
+
+    def _settle_job_after_removal(self, media_id: int) -> None:
+        """文件删掉后，别让任务还挂着「已完成」。
+
+        以前只删文件行和文件，任务行原样留着 ready，于是库里攒下一批
+        「已完成但没有任何文件」的幽灵任务（检查时发现 15 条）。
+        """
+        if not media_id:
+            return
+        job = self.store.job(int(media_id))
+        if not job or str(job.get("status") or "") != "ready":
+            return
+        remaining = [
+            row for row in self.store.files_for_anime(int(job["anime_id"]))
+            if int(row.get("media_id") or 0) == int(media_id)
+        ]
+        if remaining:
+            return
+        self.store.delete_job(int(media_id))
 
     def delete_episode_files(self, anime_id: int, episode_keys: list[str]) -> dict[str, Any]:
         """批量删除本地文件。

@@ -308,6 +308,18 @@ class OfflineStore:
                 (max(0, int(resume_ms)), now_iso(), int(anime_id), str(episode_key or "")),
             )
 
+    def relink_file(self, file_id: int, media_id: int) -> None:
+        """把已入库的文件行挂到当前任务号下。
+
+        同一集重下、或换了任务号再归档时会走到这里：文件本来就是这一集的，
+        把归属改过来就行，不用再封装一遍，也不该报成失败。
+        """
+        with self.db.connect() as db:
+            db.execute(
+                "UPDATE local_files SET media_id = ?, updated_at = ? WHERE id = ?",
+                (int(media_id), now_iso(), int(file_id)),
+            )
+
     def delete_file(self, anime_id: int, episode_key: str) -> bool:
         with self.db.connect() as db:
             cursor = db.execute(

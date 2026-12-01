@@ -98,10 +98,10 @@ class ArchiveTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def make_job(self, content_path: str, name: str = "测试番") -> dict:
+    def make_job(self, content_path: str, name: str = "测试番", torrent_hash: str = "abc123") -> dict:
         return self.store.create_job(
             anime_id=99,
-            torrent_hash="abc123",
+            torrent_hash=torrent_hash,
             torrent_name=name,
             source_title="[LoliHouse] 测试番 [1080p]",
             save_path=content_path,
@@ -244,9 +244,39 @@ class ArchiveTest(unittest.TestCase):
             "handbook.offline_service.time.sleep"
         ):
             service._archive_job(job["id"])
-        self.assertIn("这一集已入库", self.store.job(job["id"])["error"])
+        # 已经有可播的文件就是「已入库」= 成功：不再抛失败、也不再自动重试 5 次。
+        settled = self.store.job(job["id"])
+        self.assertEqual(settled["status"], "ready")
+        self.assertEqual(settled["error"], "")
         self.assertEqual(self.store.file_for(99, "0:1")["file_path"], str(legacy))
         self.assertEqual(legacy.read_bytes(), b"legacy episode")
+
+    def test_duplicate_archive_job_is_dropped_instead_of_stealing_the_file(self):
+        """同一天重复下同一集：第二条任务不能把文件行抢走，只能自己退场。"""
+        source = next(self.source_dir.glob("* - 01 *.mkv"))
+        first = self.make_job(str(source))
+        service = OfflineService(self.db)
+        with patch.object(OfflineService, "client", return_value=FakeClient(str(source))), patch(
+            "handbook.offline_service.time.sleep"
+        ):
+            service._archive_job(first["id"])
+        self.assertEqual(self.store.job(first["id"])["status"], "ready")
+        kept = self.store.file_for(99, "0:1")
+
+        # 不同 infohash：create_job 对同一 hash 是去重的，那样就构造不出「第两条任务」
+        duplicate = self.make_job(str(source), torrent_hash="dup999")
+        self.store.set_status(
+            duplicate["id"], "failed",
+            error="归档失败：这一集已入库，已保留原文件：x",
+        )
+        with patch.object(OfflineService, "client", return_value=FakeClient(str(source))), patch(
+            "handbook.offline_service.time.sleep"
+        ):
+            service._archive_job(duplicate["id"])
+        self.assertIsNone(self.store.job(duplicate["id"]), "重复任务应当被收掉")
+        self.assertEqual(self.store.file_for(99, "0:1")["media_id"], first["id"],
+                         "文件行必须留在原来那条任务上")
+        self.assertEqual(self.store.file_for(99, "0:1")["file_path"], kept["file_path"])
 
     def test_archive_registration_failure_allows_retry(self):
         source = next(self.source_dir.glob("* - 01 *.mkv"))
