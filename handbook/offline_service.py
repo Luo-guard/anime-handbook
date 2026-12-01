@@ -397,8 +397,15 @@ class OfflineService:
             ),
             None,
         )
-        if existing and str(existing.get("status") or "") in ("queued", "downloading", "processing", "ready"):
+        if existing and str(existing.get("status") or "") in ("queued", "downloading", "processing"):
             return existing, False
+        if existing and str(existing.get("status") or "") == "ready":
+            # 「已完成」必须有文件撑腰：任务行可能是删掉文件后留下的空壳，
+            # 这种任务一旦被复用，用户点了下载却什么都不发生，只得到一句
+            # 「已经下载或已入库」。空壳就当没完成，走下面的重下分支。
+            row = self.store.file_for(int(anime_id), key)
+            if row and Path(str(row.get("file_path") or "")).is_file():
+                return existing, False
         if existing:
             job = self.store.update_job(
                 int(existing["id"]),

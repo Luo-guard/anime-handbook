@@ -63,6 +63,31 @@ class OfflineStateMissingTest(unittest.TestCase):
         self.assertTrue(fresh, "失败后同集要能重新排队")
         self.assertEqual(int(again["id"]), int(job["id"]))
 
+    def test_ready_job_without_a_file_does_not_block_a_redownload(self):
+        """删掉文件后留下的空壳任务（ready 但没文件）不能挡住重新下载。
+
+        以前 _web_job_for 见到 ready 就复用并跳过，用户点下载只会得到
+        「选中的集都已经在下载或已入库了」，可实际一个文件都没有。
+        """
+        job = self.make_queued_web_job("0:3")
+        self.store.set_status(int(job["id"]), "ready", progress=100)
+        again, fresh = self.service._web_job_for(
+            11, "0:3", "第 3 集", "测试字幕组", status="queued", ref={"episode": "ep-3"},
+        )
+        self.assertEqual(int(again["id"]), int(job["id"]))
+        self.assertTrue(fresh, "没有文件的 ready 任务必须允许重新下载")
+
+    def test_ready_job_with_a_real_file_still_skips(self):
+        """真有文件的 ready 任务照旧跳过，不要重复下载。"""
+        job = self.make_queued_web_job("0:4")
+        self.store.set_status(int(job["id"]), "ready", progress=100)
+        self.make_file("0:4", name="第 04 集.mp4", media_id=int(job["id"]))
+        again, fresh = self.service._web_job_for(
+            11, "0:4", "第 4 集", "测试字幕组", status="queued", ref={"episode": "ep-4"},
+        )
+        self.assertEqual(int(again["id"]), int(job["id"]))
+        self.assertFalse(fresh, "有文件的 ready 任务不该重新下载")
+
     def make_file(self, key: str, *, name: str, subtitle: str = "", media_id: int = 0) -> dict:
         path = self.media / name
         path.write_bytes(b"x" * 32)
