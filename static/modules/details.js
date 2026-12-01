@@ -6,6 +6,82 @@ function applyCharacterTabVisibility() {
   }
 }
 
+// ===== 「记录」分栏：这一部番的全部记录 =====
+function applyRecordsTabVisibility() {
+  const enabled = state.settings?.detail_records_tab !== false;
+  const tab = $("#recordsDetailTab");
+  if (!tab) return;
+  tab.classList.toggle("hidden", !enabled);
+  if (!enabled && !$("#recordsDetailPanel").classList.contains("hidden")) {
+    switchDetailTab("overview");
+  }
+}
+
+function resetDetailRecords() {
+  const panel = $("#recordsDetailPanel");
+  if (!panel) return;
+  panel.dataset.loaded = "";
+  panel.dataset.animeId = "";
+  panel.innerHTML = "";
+  const badge = $("#recordsDetailCount");
+  badge.textContent = "";
+  badge.classList.add("hidden");
+}
+
+// 记录列表里的时间：详情不分天分组，只给「时刻」的话同一天之外就分不清了，
+// 所以左边固定两行（月-日 / 时:分），跨年再加年份。
+function detailRecordStamp(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return { day: "", clock: "" };
+  const pad = (value) => String(value).padStart(2, "0");
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return {
+    day: `${sameYear ? "" : `${date.getFullYear()}-`}${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
+    clock: `${pad(date.getHours())}:${pad(date.getMinutes())}`,
+  };
+}
+
+function detailRecordCard(event) {
+  const parts = eventRecordParts(event);
+  const themes = parts.themes?.length ? parts.themes : [eventTheme({ theme: event.theme })];
+  const color = themes[0]?.color || "#7c8790";
+  const stamp = detailRecordStamp(event.created_at);
+  // 集数由 renderRecordContent 统一渲染成 pill，这里不再重复一遍。
+  return `<article class="detail-record" style="--record-theme:${escapeHtml(color)}">
+    <time class="detail-record-time"><span>${escapeHtml(stamp.day)}</span><span>${escapeHtml(stamp.clock)}</span></time>
+    <div class="detail-record-body">
+      <div class="detail-record-head">
+        ${themes.map((theme) => `<span class="record-theme-chip" style="--record-theme:${escapeHtml(theme.color)}">${escapeHtml(theme.name)}</span>`).join("")}
+      </div>
+      <div class="detail-record-text">${renderRecordContent(event, parts)}</div>
+    </div>
+  </article>`;
+}
+
+async function loadDetailRecords(force = false) {
+  const anime = state.progressAnime;
+  const panel = $("#recordsDetailPanel");
+  if (!anime || !panel) return;
+  if (!force && panel.dataset.loaded === "1" && panel.dataset.animeId === String(anime.id)) return;
+  panel.dataset.animeId = String(anime.id);
+  panel.dataset.loaded = "";
+  panel.innerHTML = '<p class="detail-records-hint">正在读取记录…</p>';
+  try {
+    const { items } = await api(`/api/anime/records?anime=${anime.id}`);
+    // 期间用户可能已经换了一部番，别把上一部的记录画进新面板。
+    if (panel.dataset.animeId !== String(anime.id)) return;
+    panel.dataset.loaded = "1";
+    const badge = $("#recordsDetailCount");
+    badge.textContent = items.length ? String(items.length) : "";
+    badge.classList.toggle("hidden", !items.length);
+    panel.innerHTML = items.length
+      ? `<div class="detail-records">${items.map(detailRecordCard).join("")}</div>`
+      : '<div class="empty-state"><p>这部番还没有记录。看完一集或写下第一条感想后，会出现在这里。</p></div>';
+  } catch (error) {
+    panel.innerHTML = `<p class="detail-records-hint">读不到记录：${escapeHtml(error.message || error)}</p>`;
+  }
+}
+
 const WEEKDAY_NAMES = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
 function beijingAiringSlot(timestamp) {
@@ -453,7 +529,11 @@ function openProgress(animeId) {
   $("#openAgeRelated").classList.toggle("hidden", !showAgeRelatedButton());
   $("#openDetailWallpaper").classList.toggle("hidden", Boolean(state.user?.read_only));
   applyCharacterTabVisibility();
+  applyRecordsTabVisibility();
+  resetDetailRecords();
   switchDetailTab("overview");
+  // 记录条数显示在分栏上，先悄悄取一次，不用等用户点进来。
+  if (state.settings?.detail_records_tab !== false) loadDetailRecords();
   $("#ageRelatedSection").classList.add("hidden");
   $("#ageRelatedGrid").innerHTML = "";
   $("#ageRelatedMeta").textContent = "";
@@ -516,6 +596,7 @@ function switchDetailTab(tab) {
     button.tabIndex = active ? 0 : -1;
     document.getElementById(button.getAttribute("aria-controls")).classList.toggle("hidden", !active);
   });
+  if (tab === "records") loadDetailRecords();
 }
 
 function renderCharacters(characters, animeId) {

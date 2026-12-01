@@ -225,6 +225,7 @@ function renderSettingsPanels() {
   $("#detailRecordOnChangeInput").checked = state.settings.detail_record_on_change === true;
   const commentTypes = detailCommentTypes();
   $("#detailCommentsTabInput").checked = state.settings.detail_comments_tab === true;
+  $("#detailRecordsTabInput").checked = state.settings.detail_records_tab !== false;
   $$("#detailCommentTypesInput input").forEach(input => { input.checked = commentTypes.includes(input.value); });
   $("#episodePlaybackSourceInput").value = episodeGestureConfig().playbackSource;
   if (!window.handbookOnline) renderPlaybackSettings();

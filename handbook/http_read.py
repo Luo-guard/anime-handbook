@@ -425,6 +425,24 @@ class ReadRoutes:
                     self.send_json({"anime": self._with_progress([anime], detail=True)[0]})
                 else:
                     self.send_error_json(404, "动漫不存在")
+            elif path == "/api/anime/records":
+                # 番剧详情「记录」分栏：只要这一部的事件（观看 / 感想 / 评论），按时间倒序。
+                try:
+                    anime_id = int(query.get("anime", ["0"])[0])
+                except ValueError:
+                    anime_id = 0
+                if anime_id <= 0:
+                    self.send_error_json(400, "缺少动漫编号")
+                else:
+                    settings = self.database.get_settings()
+                    self.send_json({
+                        "items": self.database.timeline(
+                            show_watch=bool(settings["show_watch_events"]),
+                            show_notes=bool(settings["show_note_events"]),
+                            show_comments=bool(settings["show_comment_events"]),
+                            anime_id=anime_id,
+                        )
+                    })
             elif path == "/api/timeline":
                 if "limit" in query:
                     self.send_json(self.database.timeline_page(

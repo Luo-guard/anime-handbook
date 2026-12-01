@@ -836,6 +836,7 @@
         <div class="detail-tabs" role="tablist" aria-label="番剧详情分栏">
           <button type="button" class="detail-tab active" data-detail-tab="overview" id="overviewDetailTab" role="tab" aria-selected="true" aria-controls="overviewDetailPanel">概览</button>
           <button type="button" class="detail-tab" data-detail-tab="characters" id="charactersDetailTab" role="tab" aria-selected="false" aria-controls="charactersDetailPanel">人物</button>
+          <button type="button" class="detail-tab" data-detail-tab="records" id="recordsDetailTab" role="tab" aria-selected="false" aria-controls="recordsDetailPanel" tabindex="-1">记录<span class="detail-tab-count hidden" id="recordsDetailCount"></span></button>
           <button type="button" class="detail-tab hidden" data-detail-tab="comments" id="commentsDetailTab" role="tab" aria-selected="false" aria-controls="commentsDetailPanel" tabindex="-1">评论</button>
         </div>
         <section class="detail-panel" id="overviewDetailPanel" role="tabpanel" aria-labelledby="overviewDetailTab">
@@ -869,6 +870,7 @@
           <div class="character-grid" id="characterGrid"></div>
           <div class="empty-state hidden" id="charactersEmpty"><p>点击人物分栏后加载角色资料。</p></div>
         </section>
+        <section class="detail-panel hidden" id="recordsDetailPanel" role="tabpanel" aria-labelledby="recordsDetailTab"></section>
         <section class="detail-panel hidden" id="commentsDetailPanel" role="tabpanel" aria-labelledby="commentsDetailTab"></section>
         <div class="modal-actions" id="detailRecordFooter">
           <div class="detail-credit-actions hidden" id="detailCreditActions" role="group" aria-label="片头与片尾"></div>
@@ -1154,6 +1156,7 @@
           <label class="setting-row"><span><strong>有修改时才启用确认记录</strong><small>开启后，有修改时「确认记录」可用，并显示「取消」。</small></span><span class="switch-row compact"><input type="checkbox" id="detailRecordOnChangeInput" /><span class="switch"></span></span></label>
           <label class="setting-row"><span><strong>用勾选框显示 OP／ED</strong><small>开启后，片头和片尾移到记录按钮旁勾选。关闭时按剧集方块显示。</small></span><span class="switch-row compact"><input type="checkbox" id="detailCompactCreditsInput" /><span class="switch"></span></span></label>
           <label class="setting-row"><span><strong>评论使用独立分栏</strong><small>开启后在「人物」右侧显示「评论」。关闭时，评论显示在概览的集数下方。</small></span><span class="switch-row compact"><input type="checkbox" id="detailCommentsTabInput" /><span class="switch"></span></span></label>
+          <label class="setting-row"><span><strong>显示「记录」分栏</strong><small>在番剧详情里把这一部番的所有记录（观看、感想、评论）集中到「记录」分栏，并在分栏上显示条数。关闭后分栏隐藏，记录仍可在「看番记录」里查看。</small></span><span class="switch-row compact"><input type="checkbox" id="detailRecordsTabInput" /><span class="switch"></span></span></label>
           <div class="setting-row stacked">
             <span><strong id="detailCommentTypesLabel">番剧评论区显示内容</strong><small>可多选，取消全部勾选可隐藏记录列表。写评论和评分入口仍可使用。</small></span>
             <div id="detailCommentTypesInput" class="schedule-status-options" role="group" aria-labelledby="detailCommentTypesLabel">

@@ -76,6 +76,7 @@ const HandbookSettings = (() => {
         detail_compact_credits: $("#detailCompactCreditsInput").checked,
         detail_record_on_change: $("#detailRecordOnChangeInput").checked,
         detail_comments_tab: $("#detailCommentsTabInput").checked,
+        detail_records_tab: $("#detailRecordsTabInput").checked,
         detail_wheel_style: $("#detailWheelStyleInput").value,
       };
       const commentTypes = $$("#detailCommentTypesInput input:checked").map(input => input.value);
@@ -201,6 +202,7 @@ const HandbookSettings = (() => {
       if (playbackSettings) applyPlaybackSettings(playbackSettings);
       ThemeSettingsSession.finish(true);
       state.settings = payload.settings;
+      if (typeof applyRecordsTabVisibility === "function") applyRecordsTabVisibility();
       if (typeof applyHotkeyScope === "function") applyHotkeyScope();
       if (typeof refreshHotkeyStatus === "function") refreshHotkeyStatus();
       state.stats = payload.stats || state.stats;

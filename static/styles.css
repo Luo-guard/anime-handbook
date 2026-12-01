@@ -2108,6 +2108,68 @@ input[type="number"] {
 .detail-tab.active::after { content: ""; position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; border-radius: 2px; background: var(--accent); }
 .detail-panel { min-height: 250px; }
 
+/* 「记录」分栏：左侧日期、右侧卡片，配色跟着主题走，三种详情布局共用一套。 */
+.detail-tab-count {
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+.detail-records { display: grid; gap: 10px; margin-top: 16px; }
+.detail-record { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 12px; align-items: start; }
+.detail-record-time {
+  display: grid;
+  gap: 1px;
+  padding-top: 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.detail-record-time span:last-child { font-size: 10.5px; opacity: .78; }
+.detail-record-body {
+  position: relative;
+  padding: 10px 13px;
+  border: 1px solid color-mix(in srgb, var(--accent) 14%, var(--line));
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--surface) 96%, var(--accent));
+}
+.detail-record-body::before {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 0;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--record-theme, var(--accent));
+  content: "";
+}
+.detail-record-head { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 4px; }
+.detail-record-ep {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.detail-record-text { color: var(--ink); font-size: 13px; line-height: 1.62; overflow-wrap: anywhere; }
+.detail-record-text p { margin: 0; }
+.detail-record-text p + .episode-pills, .detail-record-text .episode-pills + p { margin-top: 6px; }
+/* 立绘布局里 --surface 是半透明的纸色，卡片会透出背景图，文字读不清；
+   这里压一层更实的底，再加一点模糊。 */
+[data-detail-background="artwork"] .detail-record-body {
+  background: color-mix(in srgb, var(--surface) 82%, #17161f);
+  backdrop-filter: blur(5px);
+}
+.detail-records-hint { margin: 14px 0 0; color: var(--muted); font-size: 12.5px; }
+@media (max-width: 560px) {
+  .detail-record { grid-template-columns: 1fr; gap: 4px; }
+  .detail-record-time { padding-top: 0; text-align: left; }
+}
+
 .characters-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin: 18px 0 12px; }
 .characters-heading h3 { margin: 0; font-size: 17px; }
 .characters-heading p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }

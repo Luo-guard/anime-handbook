@@ -799,6 +799,7 @@ class HandbookDB:
         settings.setdefault("detail_comment_types", list(DETAIL_COMMENT_DEFAULTS))
         settings.setdefault("hotkey_scope", "app")
         settings.setdefault("detail_comments_tab", False)
+        settings.setdefault("detail_records_tab", True)
         settings.setdefault("detail_wheel_style", settings.get(f"detail_{old_layout}_wheel_style", old_layout))
         settings.setdefault("detail_compact_credits", modern and settings.get("detail_modern_compact_credits", True))
         return settings
@@ -2438,6 +2439,7 @@ class HandbookDB:
         show_comments: bool = True,
         search: str = "",
         event_ids: list[int] | None = None,
+        anime_id: int | None = None,
     ) -> list[dict[str, Any]]:
         if not show_watch and not show_notes and not show_comments:
             return []
@@ -2470,6 +2472,10 @@ class HandbookDB:
             """
             keyword = f"%{search}%"
             params.extend([keyword, keyword, keyword])
+        if anime_id is not None:
+            # 番剧详情里的「记录」分栏：只要这一部的，别的番剧一条都不带出来。
+            sql += " AND e.anime_id = ?"
+            params.append(int(anime_id))
         # Cloud records may use either a UTC `Z` suffix (mobile) or a local
         # offset (desktop).  Text ordering puts 15:47Z before 16:10+08:00 even
         # though it is actually 23:47 in Beijing, so order by real instants.
