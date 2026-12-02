@@ -56,6 +56,20 @@ async function main() {
     assert.deepEqual(qzone, {before:{editor:true,occupied:false,entry:false}, result:{ok:true,images:1}, serialized:"第一行\n\n第三行", uploaded:"截图.jpg"});
     await page.evaluate(() => document.querySelector("[contenteditable]").textContent = "说点儿什么吧，这是我自己的草稿。");
     assert.equal(await page.evaluate(async () => (await interactWithShareEditor("qzone", "locate")).occupied), true);
+    await page.setContent('<textarea style="width:600px" placeholder="写评论"></textarea><div contenteditable="true" aria-label="说点儿什么吧"></div>');
+    const qzoneFill = () => page.evaluate(() => interactWithShareEditor("qzone", "fill", {text:"两行\n正文",files:[]}));
+    assert.deepEqual(await qzoneFill(), {ok:true,images:0});
+    assert.deepEqual(await page.evaluate(() => [
+      document.querySelector("textarea").value, document.querySelector("[contenteditable]").innerText,
+    ]), ["","两行\n正文"]);
+    await page.evaluate(() => {
+      const body = document.querySelector("[contenteditable]");
+      body.replaceChildren();
+      body.oninput = () => setTimeout(() => body.replaceChildren(), 30);
+    });
+    assert.deepEqual(await qzoneFill(), {ok:false});
+    await page.setContent('<textarea style="width:600px" placeholder="写评论"></textarea>');
+    assert.deepEqual(await qzoneFill(), {ok:false});
     await page.setContent('<section class="bili-dyn-publishing"><input class="bili-dyn-publishing__title__input" value="我的标题"><div class="bili-rich-textarea__inner" contenteditable="true">&#8203;</div></section>');
     const bili = await page.evaluate(async () => {
       const publisher = document.querySelector(".bili-dyn-publishing");

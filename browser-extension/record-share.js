@@ -291,6 +291,19 @@ async function interactWithShareEditor(platform, action, payload, retry = true) 
   const known = heyboxEditorPage ? heyboxBodies : bilibiliBody?.length ? bilibiliBody : candidates.filter(({node,root})=>
     isComposerText(node) || (platform !== "heybox" && candidates.length===1 && root.tagName!=="FORM"));
   let editor = known.length===1 ? known[0] : null;
+  if (platform === "qzone" && !editor) {
+    const prompt = /^(?:说点(?:儿)?什么|分享你的(?:想法|心情)|写说说|发表说说)/;
+    const matches = [...document.querySelectorAll(editorSelector)].filter(node => {
+      if (!visible(node) || node.closest('[aria-hidden="true"],[inert]')) return false;
+      const hints = ["placeholder","data-placeholder","aria-label"].map(name => node.getAttribute(name));
+      hints.push(node.querySelector("[data-placeholder]")?.getAttribute("data-placeholder"));
+      return hints.some(hint => prompt.test(hint?.trim() || ""));
+    });
+    if (matches.length === 1) {
+      const node = matches[0];
+      editor = {node,root:node.closest("form,section") || node.parentElement};
+    }
+  }
   if (platform === "bilibili" && editor) {
     const publisher = editor.node.closest(".bili-dyn-publishing") || editor.root;
     const component = publisher.__vue__;
@@ -346,7 +359,19 @@ async function interactWithShareEditor(platform, action, payload, retry = true) 
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(node,payload.text);
       node.dispatchEvent(new Event("input",{bubbles:true}));
       node.dispatchEvent(new Event("change",{bubbles:true}));
-    } else if (platform === "qzone" || platform === "bilibili") {
+    } else if (platform === "qzone") {
+      const text = payload.text.replace(/\r\n?/g,"\n");
+      node.style.whiteSpace = "pre-wrap";
+      const selection = document.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const inserted = text.split("\n").every((line, index) =>
+        (!index || document.execCommand("insertLineBreak")) &&
+        (!line || document.execCommand("insertText", false, line)));
+      if (!inserted) return {ok:false};
+    } else if (platform === "bilibili") {
       // Preserve newlines without editor-generated markup or empty markers.
       node.style.whiteSpace = "pre-wrap";
       node.textContent = payload.text.replace(/\r\n?/g,"\n");
@@ -367,6 +392,10 @@ async function interactWithShareEditor(platform, action, payload, retry = true) 
       }
     }
     if (payload.text && !editorText(node)) return {ok:false};
+    if (platform === "qzone" && payload.text) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      if (!node.isConnected || editorText(node) !== payload.text.replace(/\r\n?/g,"\n").trim()) return {ok:false};
+    }
   }
   if (!payload.files.length) return {ok:true,images:0};
   if (heyboxImageText || platform === "bilibili") return {ok:true,images:0,nativePicker:true,editorText:editorText(node)};
