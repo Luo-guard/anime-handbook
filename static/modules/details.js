@@ -531,6 +531,8 @@ function openProgress(animeId) {
   applyCharacterTabVisibility();
   applyRecordsTabVisibility();
   resetDetailRecords();
+  // 换了一部番：先把上一部锁定的高度清掉，重新按这一部概览的高度来。
+  resetDetailPanelHeight();
   switchDetailTab("overview");
   // 记录条数显示在分栏上，先悄悄取一次，不用等用户点进来。
   if (state.settings?.detail_records_tab !== false) loadDetailRecords();
@@ -586,9 +588,45 @@ function openProgress(animeId) {
   if (typeof syncEpisodeDownloadMarks === "function") syncEpisodeDownloadMarks();
 }
 
+// 详情弹窗的高度要稳住：切到「记录」「评论」这种内容少的栏时，卡片不能缩下去。
+// 做法是拿打开时「概览」那一下的**整个弹窗高度**当固定值，任何一个栏变矮都不收、
+// 变高就在卡片内部滚动（弹窗本身就是滚动容器）。
+// 注意别去锁分栏本身：集数少的番概览只有一百来像素，锁在面板上会把记录塞进一条缝里。
+function lockDetailPanelHeight() {
+  const modal = $("#progressModal");
+  if (!modal || modal.style.height) return;
+  const panel = document.querySelector(".detail-panel:not(.hidden)");
+  if (!panel || panel.id !== "overviewDetailPanel") return;
+  // 概览面板本身太矮（集数很少的番）就别锁：那种情况切栏是变高不是缩，
+  // 硬锁会把内容挤进一条缝，反而难用。
+  if (Math.round(panel.getBoundingClientRect().height) < 200) return;
+  const height = Math.round(modal.getBoundingClientRect().height);
+  if (height < 240) return;   // 还没渲染完就先不锁，下次切换再量
+  modal.style.height = `${height}px`;
+  modal.classList.add("is-height-fixed");
+}
+
+function resetDetailPanelHeight() {
+  const modal = $("#progressModal");
+  if (!modal) return;
+  modal.style.height = "";
+  modal.classList.remove("is-height-fixed");
+}
+
+// 窗口尺寸变了，之前那把“固定高度”就不合适了：放开它。
+// 不强行切回概览（那样会打断用户），下一次从概览切栏时会重新量。
+window.addEventListener("resize", () => {
+  const modal = $("#progressModal");
+  if (!modal || !modal.style.height) return;
+  modal.style.height = "";
+  modal.classList.remove("is-height-fixed");
+});
+
 function switchDetailTab(tab) {
   const tabs = $$("[data-detail-tab]");
   if (!tabs.some(button => button.dataset.detailTab === tab && !button.classList.contains("hidden"))) tab = "overview";
+  // 切走之前先记下当前栏的高度（首次切换时它就是概览），当作后面所有栏的下限。
+  lockDetailPanelHeight();
   tabs.forEach((button) => {
     const active = button.dataset.detailTab === tab;
     button.classList.toggle("active", active);

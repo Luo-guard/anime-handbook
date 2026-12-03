@@ -2108,6 +2108,23 @@ input[type="number"] {
 .detail-tab.active::after { content: ""; position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; border-radius: 2px; background: var(--accent); }
 .detail-panel { min-height: 250px; }
 
+/* 详情弹窗被锁定高度后（切分栏不缩），内容区自己滚，底部按钮固定在卡片里。 */
+#progressModal.is-height-fixed #progressForm {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+}
+#progressModal.is-height-fixed .progress-hero { flex: 0 0 auto; }
+#progressModal.is-height-fixed .detail-tabs { flex: 0 0 auto; }
+#progressModal.is-height-fixed .detail-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+#progressModal.is-height-fixed .modal-actions { flex: 0 0 auto; }
+
 /* 「记录」分栏：左侧日期、右侧卡片，配色跟着主题走，三种详情布局共用一套。 */
 .detail-tab-count {
   margin-left: 5px;
