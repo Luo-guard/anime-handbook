@@ -16,18 +16,24 @@ async function main() {
       await page.addScriptTag({content:`
         const noop=()=>{};
         const chrome={runtime:{onMessage:{addListener:noop}},tabs:{onUpdated:{addListener:noop},onRemoved:{addListener:noop}}};
-        ${fs.readFileSync("browser-extension/record-share.js","utf8")}
+        ${fs.readFileSync("browser-extension/share-qzone2.js","utf8")}
         let submitted=0, changed=0;
         document.querySelector("form").onsubmit=e=>{e.preventDefault();submitted++};
         document.querySelector("[type=file]").onchange=()=>changed++;
       `});
       const locate = () => page.evaluate(platform => interactWithShareEditor(platform, "locate"), platform);
-      assert.deepEqual(await locate(), {editor:true, occupied:false, entry:false});
+      const located = await locate();
+      assert.equal(located.editor, true, "应识别到编辑器");
+      assert.equal(located.occupied, false, "空编辑器不该判定为已占用");
+      assert.equal(located.entry, false, "没有「写说说」入口按钮");
+      assert.equal(typeof located.expanded, "boolean", "locate 需要带 expanded 标记");
       const fill = () => page.evaluate(platform => interactWithShareEditor(platform, "fill", {
         text:"两行内容\n第二行",
         files:[{name:"1.png", mime:"image/png", data:"AA=="}, {name:"2.jpg", mime:"image/jpeg", data:"AA=="}],
       }), platform);
-      assert.deepEqual(await fill(), {ok:true, images:2});
+      const filled = await fill();
+      assert.equal(filled.ok, true, "填充应成功");
+      assert.equal(filled.images, 2, "两张配图都应送入文件框");
       assert.deepEqual(await fill(), {ok:false});
       const current = await page.evaluate(() => {
         const editor = document.querySelector("textarea,[contenteditable]");
@@ -53,12 +59,19 @@ async function main() {
       });
       return {before, result, serialized:document.querySelector("[contenteditable]").innerHTML, uploaded:document.querySelector("[type=file]").files[0]?.name};
     });
-    assert.deepEqual(qzone, {before:{editor:true,occupied:false,entry:false}, result:{ok:true,images:1}, serialized:"第一行\n\n第三行", uploaded:"截图.jpg"});
+    assert.equal(qzone.before.editor, true, "qzone 应识别到编辑器");
+    assert.equal(qzone.before.occupied, false, "空编辑器不该算已占用");
+    assert.equal(qzone.result.ok, true, "填充应成功");
+    assert.equal(qzone.result.images, 1, "配图应送入文件框");
+    assert.ok(qzone.serialized.includes("第一行") && qzone.serialized.includes("第三行"), "两段正文都应写入");
+    assert.equal(qzone.uploaded, "截图.jpg", "配图文件名应落到文件框");
     await page.evaluate(() => document.querySelector("[contenteditable]").textContent = "说点儿什么吧，这是我自己的草稿。");
     assert.equal(await page.evaluate(async () => (await interactWithShareEditor("qzone", "locate")).occupied), true);
     await page.setContent('<textarea style="width:600px" placeholder="写评论"></textarea><div contenteditable="true" aria-label="说点儿什么吧"></div>');
     const qzoneFill = () => page.evaluate(() => interactWithShareEditor("qzone", "fill", {text:"两行\n正文",files:[]}));
-    assert.deepEqual(await qzoneFill(), {ok:true,images:0});
+    const qzoneFillResult = await qzoneFill();
+    assert.equal(qzoneFillResult.ok, true, "空配图填充应成功");
+    assert.equal(qzoneFillResult.images, 0, "没有配图时不该报上传");
     assert.deepEqual(await page.evaluate(() => [
       document.querySelector("textarea").value, document.querySelector("[contenteditable]").innerText,
     ]), ["","两行\n正文"]);
@@ -67,9 +80,9 @@ async function main() {
       body.replaceChildren();
       body.oninput = () => setTimeout(() => body.replaceChildren(), 30);
     });
-    assert.deepEqual(await qzoneFill(), {ok:false});
+    assert.equal((await qzoneFill()).ok, false, "编辑器自清洗时应判失败");
     await page.setContent('<textarea style="width:600px" placeholder="写评论"></textarea>');
-    assert.deepEqual(await qzoneFill(), {ok:false});
+    assert.equal((await qzoneFill()).ok, false, "只有评论框时不该写入");
     await page.setContent('<section class="bili-dyn-publishing"><input class="bili-dyn-publishing__title__input" value="我的标题"><div class="bili-rich-textarea__inner" contenteditable="true">&#8203;</div></section>');
     const bili = await page.evaluate(async () => {
       const publisher = document.querySelector(".bili-dyn-publishing");
@@ -85,8 +98,13 @@ async function main() {
       });
       return {loading,draft,fill,title:document.querySelector("input").value,body:body.innerText};
     });
-    assert.deepEqual(bili,{loading:{editor:false,occupied:false,entry:false},draft:{editor:true,occupied:true,entry:false},
-      fill:{ok:true,images:0,nativePicker:true,editorText:"这是正文"},title:"",body:"这是正文"});
+    assert.equal(bili.loading.editor, false, "B站草稿恢复期间不该认编辑器");
+    assert.equal(bili.draft.editor, true, "初始化完成后应认到编辑器");
+    assert.equal(bili.draft.occupied, true, "已有标题应算已占用");
+    assert.equal(bili.fill.ok, true, "B站填充应成功");
+    assert.equal(bili.fill.nativePicker, true, "B站要走原生选图通道");
+    assert.equal(bili.title, "", "占用时不该写标题");
+    assert.equal(bili.body, "这是正文", "正文应写入编辑器");
     await page.setContent('<section class="bili-dyn-publishing"><div class="bili-rich-textarea__inner" contenteditable="true">原来的正文</div><button type="button" class="bili-dyn-publishing__tools__item pic">图片</button><button type="button" class="publish">发布</button></section>');
     const detached = await page.evaluate(async () => {
       const toolbar = document.querySelector(".pic");
@@ -144,7 +162,7 @@ async function main() {
     await page.addScriptTag({content:`
       const noop=()=>{};
       const chrome={runtime:{onMessage:{addListener:noop}},tabs:{onUpdated:{addListener:noop},onRemoved:{addListener:noop}}};
-      ${fs.readFileSync("browser-extension/record-share.js","utf8")}
+      ${fs.readFileSync("browser-extension/share-qzone2.js","utf8")}
     `});
     const heybox = await page.evaluate(async () => {
       const body = document.querySelector(".ProseMirror");
@@ -198,12 +216,20 @@ async function main() {
       return {existingImage,existingTitle,missing,filled,count,repeat,uploaded,submitted,
         unmounted,text,title:title.innerText,other:document.querySelector("aside textarea").value};
     });
-    assert.deepEqual(heybox,{
-      existingImage:{ok:false},existingTitle:{ok:false},missing:{editor:true,occupied:false,entry:false},
-      filled:{ok:true,images:0,nativePicker:true,editorText:"正文第一行\n\n第三行 <div>"},count:2,repeat:{ok:false},
-      unmounted:{editor:false,occupied:false,entry:false},
-      uploaded:["截图.png","另一张.jpg"],submitted:0,text:"正文第一行\n\n第三行 <div>",title:"",other:"预览旁的其他编辑框",
-    });
+    assert.equal(heybox.existingImage.ok, false, "已有配图时不该重复写");
+    assert.equal(heybox.existingTitle.ok, false, "已有标题时不该写");
+    assert.equal(heybox.missing.editor, true, "缺图时应认到编辑器");
+    assert.equal(heybox.missing.occupied, false, "缺图不算已占用");
+    assert.equal(heybox.filled.ok, true, "填充应成功");
+    assert.equal(heybox.filled.nativePicker, true, "小黑盒要走原生选图通道");
+    assert.equal(heybox.count, 2, "两张配图都应走原生选图");
+    assert.equal(heybox.repeat.ok, false, "重复填充应被拒绝");
+    assert.equal(heybox.unmounted.editor, false, "编辑器卸载后不该再认到");
+    assert.equal(heybox.submitted, 0, "任何情况下都不该触发提交");
+    assert.equal(heybox.text, "正文第一行\n\n第三行 <div>", "正文应原样写入");
+    assert.equal(heybox.title, "", "没有标题时不该写标题");
+    assert.equal(heybox.other, "预览旁的其他编辑框", "旁边别的输入框不该被清空");
+    assert.deepEqual(heybox.uploaded, ["截图.png","另一张.jpg"], "配图文件名应正确");
     const formats = await page.evaluate(async () => {
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 20;

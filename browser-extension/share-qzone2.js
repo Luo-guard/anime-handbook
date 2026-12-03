@@ -75,6 +75,80 @@ async function loadShareImages(draft) {
   return files;
 }
 
+// ---------- QQ 空间：真实按键输入 ----------
+// 为什么要用调试协议：实测 QQ 空间的发布框只认带 keydown 的真实输入。
+// 脚本改 DOM、execCommand、CDP insertText 都会被它重渲染抹掉，只有逐字发送
+// 键盘事件能留下——这是唯一能穿透「非真实输入」检测的办法。
+async function qzoneComposerPoint(tabId) {
+  const [found] = await chrome.scripting.executeScript({
+    target:{tabId},
+    func:() => {
+      const visible = node => node.getClientRects().length && getComputedStyle(node).visibility !== "hidden";
+      const publishNear = node => {
+        let el = node.parentElement;
+        for (let depth = 0; depth < 8 && el; depth++, el = el.parentElement) {
+          for (const item of el.querySelectorAll("button,a,[role='button'],span,div")) {
+            if (!item.children.length && /^(发表|发布|发送)$/.test((item.textContent || "").trim())) return true;
+          }
+        }
+        return false;
+      };
+      const list = [...document.querySelectorAll('div[contenteditable="true"],[contenteditable="plaintext-only"],textarea:not([readonly]):not([disabled])')]
+        .filter(node => visible(node) && !node.closest('[aria-hidden="true"],[inert]'))
+        .map(node => ({node, box:node.getBoundingClientRect()}))
+        .filter(item => item.box.width >= 240 && item.box.height >= 20)
+        .sort((a,b) => Number(publishNear(b.node)) - Number(publishNear(a.node))
+          || b.box.width * b.box.height - a.box.width * a.box.height);
+      const top = list[0];
+      if (!top) return null;
+      return {
+        x:Math.round(top.box.left + Math.min(30, top.box.width / 2)),
+        y:Math.round(top.box.top + Math.min(14, Math.max(8, top.box.height / 2))),
+      };
+    },
+  }).catch(() => []);
+  return found?.result || null;
+}
+
+async function typeIntoQzone(tabId, text) {
+  const target = {tabId};
+  try {
+    await chrome.debugger.attach(target, "1.3");
+  } catch (error) {
+    return {ok:false, error:"扩展需要「调试」权限：请在扩展页面点重新加载后重试"};
+  }
+  try {
+    const point = await qzoneComposerPoint(tabId);
+    if (!point) return {ok:false, error:"没找到发布框，请先手动点开"}; 
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent",
+        {type, x:point.x, y:point.y, button:"left", clickCount:1});
+    }
+    await new Promise(resolve => setTimeout(resolve, 220));
+    for (const ch of String(text)) {
+      if (ch === "\n") {
+        // 回车必须带 text:"\r"，否则浏览器只当作「提交/确认」，不会真的换行。
+        // 之前正文被拼成一整行就是这个原因。
+        const key = {
+          key:"Enter", code:"Enter", windowsVirtualKeyCode:13, nativeVirtualKeyCode:13,
+          text:"\r", unmodifiedText:"\r",
+        };
+        await chrome.debugger.sendCommand(target, "Input.dispatchKeyEvent", {type:"keyDown", ...key});
+        await chrome.debugger.sendCommand(target, "Input.dispatchKeyEvent", {type:"keyUp", ...key, text:undefined, unmodifiedText:undefined});
+        continue;
+      }
+      await chrome.debugger.sendCommand(target, "Input.dispatchKeyEvent",
+        {type:"keyDown", text:ch, unmodifiedText:ch, key:ch});
+      await chrome.debugger.sendCommand(target, "Input.dispatchKeyEvent", {type:"keyUp", key:ch});
+    }
+    return {ok:true};
+  } catch (error) {
+    return {ok:false, error:String(error?.message || error)};
+  } finally {
+    await chrome.debugger.detach(target).catch(() => {});
+  }
+}
+
 async function fillShareTab(tabId, url) {
   if (activeShareTabs.has(tabId)) return;
   activeShareTabs.add(tabId);
@@ -94,11 +168,33 @@ async function fillShareTab(tabId, url) {
     let editor;
     let opened = false;
     const locate = [draft.platform,"locate",draft.text];
+    let activated = false;
     for (let attempt=0; attempt<10; attempt++) {
       const frames = draft.platform === "qzone" ? {allFrames:true} : {};
       const results = await run(frames,locate).catch(() => run({},locate));
-      editor = results.find(frame=>frame.result?.editor);
-      if (editor) break;
+      // QQ 空间可能同时在多个 frame 里各有一个「可编辑区」（评论区那种），
+      // 优先取「展开状态、旁边有发表按钮」的那一个——那才是发布框。
+      const expandedHit = results.find(frame=>frame.result?.editor && frame.result.expanded);
+      const hit = expandedHit || results.find(frame=>frame.result?.editor);
+      if (hit) {
+        // 收起状态的输入框只是个「壳」：点一下才展开成真正的编辑器。
+        // 往壳里写的字，一展开就被前端按自己的状态重渲染掉——所以先点开再写。
+        if (draft.platform === "qzone" && !hit.result.expanded) {
+          if (attempt < 6) {
+            if (!activated) {
+              activated = true;
+              await run(hit.documentId ? {documentIds:[hit.documentId]} : {frameIds:[hit.frameId]}, [draft.platform,"activate"]);
+            }
+            await new Promise(resolve=>setTimeout(resolve,700));
+            continue;
+          }
+          // 点不开就别硬写：写进壳里只会得到一次假成功。
+          await run({},[draft.platform,"notice","QQ 空间发布框没有展开（模拟点击被页面忽略了）。请先手动点一下发布框，再点下方重试。",true]);
+          return;
+        }
+        editor = hit;
+        break;
+      }
       const entry = results.find(frame=>frame.result?.entry);
       if (entry && !opened) {
         opened = true;
@@ -116,11 +212,48 @@ async function fillShareTab(tabId, url) {
       return;
     }
     const files = await loadShareImages(draft);
+    // QQ 空间走真实按键：实测（Playwright 对照实验）它只认带 keydown 的输入，
+    // 脚本改 DOM 或 CDP insertText 都会被前端重渲染抹掉，只有逐字发送键盘事件能留下。
+    if (draft.platform === "qzone" && draft.text) {
+      const typed = await typeIntoQzone(tabId, draft.text).catch(error => ({ok:false, error:String(error?.message || error)}));
+      if (!typed.ok) {
+        await run({},[draft.platform,"notice",`正文没能输入：${typed.error || "未知原因"}。\n\n可用「复制正文」后手动粘贴。`]);
+        return;
+      }
+      const checks = await run({allFrames:true}, [draft.platform,"verify", draft.text]).catch(()=>[]);
+      const landed = checks.some(item => item.result?.ok);
+      const rows = [...new Set(checks.flatMap(item => item.result?.candidates || []))].slice(0, 6);
+      if (!landed) {
+        const detail = rows.length ? rows.map((line,index)=>`${index + 1}. ${line}`).join("\n") : "页面上没有可见的编辑区";
+        await run({},[draft.platform,"notice",`按键发出去了，但正文没落在发布框里。\n\n【诊断】可见编辑区：\n${detail}`,true]);
+        return;
+      }
+      await run({},[draft.platform,"notice",
+        files.length
+          ? `正文已用真实按键输入。${files.length} 张配图需要在编辑器里手动选择（配图已保存在手账）。`
+          : "正文已输入，请检查后点「发表」。", false]);
+      return;
+    }
     const target = editor.documentId ? {documentIds:[editor.documentId]} : {frameIds:[editor.frameId]};
     const [result] = await run(target,[draft.platform,"fill",{text:draft.text,files}]);
     if (!result?.result?.ok) {
-      await run({},[draft.platform,"notice","编辑器发生变化，手账未写入。请打开空白编辑器后重试。"]);
+      const detail = result.result.detail ? `（写到 ${result.result.detail}，内容没留住）` : "";
+      const text = result.result.mismatch
+        ? `手账找到了编辑器，但正文没留在里面${detail}。刷新页面再试一次；还不行请把这句反馈给开发者。`
+        : "编辑器发生变化，手账未写入。请打开空白编辑器后重试。";
+      await run({},[draft.platform,"notice",text]);
       return;
+    }
+    // QQ 空间：写完必须回头确认字真的留在「有发表按钮」的发布框里。
+    // 之前的假成功就出在这里——只验了自己写的那个节点，它随后被前端换掉了。
+    if (draft.platform === "qzone" && draft.text) {
+      const checks = await run({allFrames:true}, [draft.platform,"verify", draft.text]).catch(()=>[]);
+      if (!checks.some(item => item.result?.ok)) {
+        const rows = [...new Set(checks.flatMap(item => item.result?.candidates || []))].slice(0, 6);
+        const detail = rows.length ? rows.map((line,index)=>`${index + 1}. ${line}`).join("\n") : "页面上没有可见的编辑区";
+        await run({},[draft.platform,"notice",`正文没有留在发布框里。\n\n【诊断】可见编辑区：\n${detail}`,true]);
+        return;
+      }
     }
     let sent = result.result.images;
     if (result.result.nativePicker && files.length) {
@@ -136,7 +269,7 @@ async function fillShareTab(tabId, url) {
     }
     await chrome.storage.session.remove(key);
     const unread = draft.totalImages - files.length;
-    const message = unread
+    const base = unread
       ? ["草稿已准备。", `${unread} 张配图未能从手账读取。`,
         files.length ? "已填入的配图请检查编辑器预览。" : ""].join("")
       : sent === files.length && files.length
@@ -144,6 +277,11 @@ async function fillShareTab(tabId, url) {
         : files.length
           ? `正文已填入。${files.length} 张配图没有自动上传，请在编辑器里点图片图标手动选择文件（配图就是这些文件）。`
           : "正文已填入，请在平台检查并发布。";
+    // QQ 空间这一路一直「提示成功但页面是空的」，先把页面上真实可见的编辑区列出来，
+    // 用一次实测数据判断：是选错了节点，还是节点被前端拦下了。
+    const message = draft.platform === "qzone" && Array.isArray(result.result.candidates) && result.result.candidates.length
+      ? `${base}\n\n【诊断】页面可见编辑区 ${result.result.candidates.length} 个：\n${result.result.candidates.map((line, index) => `${index + 1}. ${line}`).join("\n")}`
+      : base;
     await run({},[draft.platform,"notice",message,false]);
   } catch {
     await run({},[null,"notice","手账暂时无法访问编辑器。请检查扩展权限，或回到手账复制正文和保存配图。"]).catch(()=>{});
@@ -240,8 +378,17 @@ async function interactWithShareEditor(platform, action, payload, retry = true) 
     const notice = document.createElement("aside");
     notice.id = "handbook-share-status";
     notice.setAttribute("role","status");
-    notice.style.cssText = "position:fixed;right:14px;bottom:14px;z-index:2147483647;max-width:min(340px,calc(100vw - 28px));padding:12px 14px;border-radius:12px;background:#263443;color:white;font:14px/1.55 system-ui;box-shadow:0 8px 24px #0004";
+    notice.style.cssText = "position:fixed;right:14px;bottom:14px;z-index:2147483647;max-width:min(340px,calc(100vw - 28px));padding:12px 14px;border-radius:12px;background:#263443;color:white;font:14px/1.55 system-ui;white-space:pre-line;box-shadow:0 8px 24px #0004";
+    // 带上版本号：一眼就能看出跑的是新代码还是浏览器里缓存的旧代码。
+    let version = "";
+    try { version = chrome.runtime.getManifest().version; } catch {}
     notice.append(payload);
+    if (version) {
+      const tag = document.createElement("div");
+      tag.textContent = `扩展 v${version} · 按键版`;
+      tag.style.cssText = "margin-top:6px;font-size:11px;opacity:.62";
+      notice.append(tag);
+    }
     const button = label => {
       const item = document.createElement("button");
       item.type = "button";
@@ -275,7 +422,31 @@ async function interactWithShareEditor(platform, action, payload, retry = true) 
   const adapter = adapters[platform];
   if (!adapter) return;
   const visible = node => node.getClientRects().length && getComputedStyle(node).visibility !== "hidden";
+  // 发布框最稳的特征：往上几层能找到一个「发表 / 发布 / 发送」按钮。
+  // 收起状态的输入框没有这个按钮，展开后才出现——正好用来判断要不要先点开。
+  const publishNear = node => {
+    let el = node?.parentElement;
+    for (let depth = 0; depth < 8 && el; depth++, el = el.parentElement) {
+      const buttons = el.querySelectorAll("button,a,[role='button'],span,div");
+      for (const item of buttons) {
+        if (item.children.length) continue;
+        if (/^(发表|发布|发送)$/.test((item.textContent || "").trim())) return true;
+      }
+    }
+    return false;
+  };
   const editorSelector = 'textarea:not([readonly]):not([disabled]),[contenteditable="true"],[contenteditable="plaintext-only"]';
+  // 列出页面上所有「看得见」的编辑区。诊断与事后查验共用，mark 用来标出我们写的那个。
+  const editorsReport = (mark) => [...document.querySelectorAll(editorSelector)]
+    .filter(item => visible(item) && !item.closest('[aria-hidden="true"],[inert]'))
+    .slice(0, 6)
+    .map(item => {
+      const box = item.getBoundingClientRect();
+      const cls = (typeof item.className === "string" ? item.className : "").split(/\s+/).filter(Boolean).slice(0, 2).join(".");
+      const hint = (item.getAttribute("placeholder") || "").slice(0, 14);
+      const where = window.top === window ? "" : "iframe ";
+      return `${where}${item.tagName.toLowerCase()}${cls ? "." + cls : ""} ${Math.round(box.width)}×${Math.round(box.height)} 字${editorText(item).length}${publishNear(item) ? " 有发表" : ""}${hint ? ` 「${hint}」` : ""}${item === mark ? " ←写入处" : ""}`;
+    });
   const editors = [...document.querySelectorAll(adapter.root)].flatMap(root =>
     [...root.querySelectorAll(editorSelector)].filter(node=>visible(node) && !node.closest('[aria-hidden="true"]')).map(node=>({root,node})));
   const candidates = [...new Map(editors.map(item=>[item.node,item])).values()];
@@ -291,6 +462,50 @@ async function interactWithShareEditor(platform, action, payload, retry = true) 
   const known = heyboxEditorPage ? heyboxBodies : bilibiliBody?.length ? bilibiliBody : candidates.filter(({node,root})=>
     isComposerText(node) || (platform !== "heybox" && candidates.length===1 && root.tagName!=="FORM"));
   let editor = known.length===1 ? known[0] : null;
+  // QQ 空间 2026 版换了前端，root 里那些 #tgb / #emotion_publisher 已经是历史包袱。
+  // 认不出容器时退一步：找「旁边有『发表』按钮」的那个可见编辑器——这是发布框最稳的特征，
+  // 比按宽度猜靠谱（说说框只有 390px 左右，宽阈值会把它排除掉）。
+  if (platform === "qzone" && !editor) {
+    const area = node => { const box = node.getBoundingClientRect(); return box.width * box.height; };
+    const hintOf = node => [
+      node.getAttribute("placeholder"), node.getAttribute("data-placeholder"),
+      node.getAttribute("aria-label"), node.querySelector?.("[data-placeholder]")?.getAttribute("data-placeholder"),
+    ].filter(Boolean).join(" ");
+    // 收起状态的壳没有「发表」按钮，但它通常带 publish / editor / post / mood 这类 class/id，
+    // 而且位于首屏上半部分——这两条用来兜住「还没展开」的那一版，先认出来再点开。
+    const classHint = node => {
+      let el = node;
+      for (let depth = 0; depth < 6 && el; depth++, el = el.parentElement) {
+        const signature = `${el.className || ""} ${el.id || ""}`;
+        if (/publish|editor|post|mood|shuoshuo|composer|emotion/i.test(signature)) return true;
+      }
+      return false;
+    };
+    const fallback = [...document.querySelectorAll('textarea:not([readonly]):not([disabled]),[contenteditable="true"],[contenteditable="plaintext-only"]')]
+      .filter(node => visible(node) && !node.closest('[aria-hidden="true"],[inert]'))
+      .map(node => {
+        const box = node.getBoundingClientRect();
+        const hint = hintOf(node);
+        return {
+          node, box, hint, publish: publishNear(node), classy: classHint(node),
+          // 占位文案真的像“说说/分享正文”的，优先级要高于“又宽又在上面”这种弱信号，
+          // 否则页面上的评论框会被当成发布框。
+          hintMatch: /说点|说说|分享|正文/.test(hint),
+          commentLike: /评论|回复|搜索/.test(hint),
+          topHalf: box.top < innerHeight * 0.7,
+          root: node.closest("form,section,article") || node.parentElement || document.body,
+        };
+      })
+      .filter(({box,hint,publish,classy,topHalf,hintMatch,commentLike}) => box.width >= 240 && box.height >= 20 &&
+        // 评论/回复/搜索框：除非旁边真有「发表」按钮，否则不当作发布框。
+        (publish || classy || hintMatch || (topHalf && box.width >= 320 && !commentLike)))
+      .sort((a,b) => Number(b.publish) - Number(a.publish)
+        || Number(b.hintMatch) - Number(a.hintMatch)
+        || Number(a.commentLike) - Number(b.commentLike)
+        || Number(b.classy) - Number(a.classy)
+        || area(b.node) - area(a.node));
+    if (fallback.length) editor = {node:fallback[0].node, root:fallback[0].root};
+  }
   if (platform === "qzone" && !editor) {
     const prompt = /^(?:说点(?:儿)?什么|分享你的(?:想法|心情)|写说说|发表说说)/;
     const matches = [...document.querySelectorAll(editorSelector)].filter(node => {
@@ -335,8 +550,42 @@ async function interactWithShareEditor(platform, action, payload, retry = true) 
     hasBilibiliDraftDetails(root) || hasHeyboxDraftDetails(root);
   if (action === "locate") return {
     editor:Boolean(editor),occupied:editor ? occupied(editor) : false,entry:Boolean(entry),
+    expanded:editor ? publishNear(editor.node) : false,
     ...(editor && canAddImages(editor,payload || "") ? {sameText:true} : {}),
   };
+  if (action === "verify") {
+    // 写完再回头查一次：字必须落在「有发表按钮」的那个框里才算数。
+    // 之前的假成功就是因为只验了自己写的那个节点——它可能随后被前端替换掉。
+    // 比对时忽略空白差异：换行可能被编辑器转成 <div>，innerText 的换行位置
+    // 和原文不一定一致，按空白规整后比对才不会误判失败。
+    const squash = value => String(value || "").replace(/\s+/g, "");
+    const want = squash(String(payload || "")).slice(0, 16);
+    const list = [...document.querySelectorAll(editorSelector)]
+      .filter(item => visible(item) && !item.closest('[aria-hidden="true"],[inert]'));
+    const holder = want ? list.find(item => squash(editorText(item)).includes(want)) : null;
+    return {
+      ok: Boolean(holder && publishNear(holder)),
+      candidates: platform === "qzone" ? editorsReport(holder) : [],
+    };
+  }
+  if (action === "activate" && editor) {
+    // 点一下收起状态的输入框，让它展开成真正的编辑器。只点编辑器本身，
+    // 不碰任何提交/发表按钮。
+    const {node} = editor;
+    const box = node.getBoundingClientRect();
+    const at = {
+      bubbles:true, cancelable:true, view:window,
+      clientX:box.left + Math.min(12, Math.max(4, box.width / 2)),
+      clientY:box.top + Math.min(12, Math.max(4, box.height / 2)),
+    };
+    node.dispatchEvent(new PointerEvent("pointerdown", at));
+    node.dispatchEvent(new MouseEvent("mousedown", at));
+    node.dispatchEvent(new PointerEvent("pointerup", at));
+    node.dispatchEvent(new MouseEvent("mouseup", at));
+    node.dispatchEvent(new MouseEvent("click", at));
+    try { node.focus(); } catch {}
+    return {ok:true};
+  }
   if (action === "open" && !editor) {
     // Use only listed composer-entry labels. Never invoke form submission.
     if (entry && !entry.closest("form") && entry.getAttribute("type") !== "submit") entry.click();
@@ -374,8 +623,23 @@ async function interactWithShareEditor(platform, action, payload, retry = true) 
     } else if (platform === "bilibili") {
       // Preserve newlines without editor-generated markup or empty markers.
       node.style.whiteSpace = "pre-wrap";
-      node.textContent = payload.text.replace(/\r\n?/g,"\n");
-      node.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:node.textContent}));
+      const text = payload.text.replace(/\r\n?/g,"\n");
+      // React 系编辑器只认「真的在框里敲进去的字」，直接改 textContent 它会把值丢掉：
+      // 页面上看着还是空的，我们却报了一句「正文已填入」。先全选再 execCommand 插入，
+      // 实在不行才退回改 DOM。
+      let typed = false;
+      try {
+        const selection = getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        typed = document.execCommand("insertText", false, text);
+      } catch {}
+      if (!typed || editorText(node) !== text.trim()) {
+        node.textContent = text;
+        node.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:text}));
+      }
     } else {
       const lines = payload.text.replace(/\r\n?/g,"\n").split("\n");
       if (heyboxImageText) {
@@ -391,13 +655,34 @@ async function interactWithShareEditor(platform, action, payload, retry = true) 
         node.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:payload.text}));
       }
     }
+    if (platform === "qzone" && payload.text) {
+      // QQ 空间展开状态的编辑器在「失焦」之前不重绘：字其实已经进去了，
+      // 但焦点还在框里时它画的是自己的空图层，直到你点别处才把内容显出来。
+      // 所以这里主动把焦点挪走，再回读验证——不然又是一次「看着是空的」。
+      try {
+        node.blur();
+        node.dispatchEvent(new FocusEvent("focusout", {bubbles:true}));
+        document.body?.focus?.();
+      } catch {}
+      await new Promise(resolve=>setTimeout(resolve,180));
+    }
     if (payload.text && !editorText(node)) return {ok:false};
+    // 回读校验：QQ 空间新版是 React 编辑器，写进去也可能被它丢掉。
+    // 这时候必须报失败并带上「我们写的是哪个框」，否则界面会一直假成功。
+    if (platform === "qzone" && payload.text && editorText(node) !== payload.text.trim()) {
+      const box = node.getBoundingClientRect();
+      const hint = node.getAttribute("placeholder") || node.getAttribute("data-placeholder") || "";
+      return {
+        ok:false, mismatch:true,
+        detail:`${node.tagName.toLowerCase()}${hint ? ` · ${hint}` : ""} · ${Math.round(box.width)}×${Math.round(box.height)}`,
+      };
+    }
     if (platform === "qzone" && payload.text) {
       await new Promise(resolve => setTimeout(resolve, 250));
       if (!node.isConnected || editorText(node) !== payload.text.replace(/\r\n?/g,"\n").trim()) return {ok:false};
     }
   }
-  if (!payload.files.length) return {ok:true,images:0};
+  if (!payload.files.length) return {ok:true,images:0,candidates:platform === "qzone" ? editorsReport(node) : undefined};
   if (heyboxImageText || platform === "bilibili") return {ok:true,images:0,nativePicker:true,editorText:editorText(node)};
   input = imageInput();
   if (!input && platform === "qzone") {
