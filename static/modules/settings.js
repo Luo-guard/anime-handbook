@@ -1489,6 +1489,26 @@ function applySearchHighlight(root, tokens) {
   }
 }
 
+// 跳到某个匹配时不能用 scrollIntoView({block:"center"})：
+// 一是顶部有粘性标题+搜索框，居中会把行顶到它下面藏起来；
+// 二是居中要求上下都有余量，靠近底部的行会滚不动。
+// 这里手算：让行首正好落在粘性头部下方，行太高也至少露出开头。
+function scrollMatchIntoView(row) {
+  const modal = $("#settingsModal");
+  if (!modal || !row) return;
+  const head = document.querySelector(".settings-sticky-head");
+  const headHeight = head ? Math.round(head.getBoundingClientRect().height) : 0;
+  const modalBox = modal.getBoundingClientRect();
+  const rowBox = row.getBoundingClientRect();
+  const gap = 14;
+  const delta = rowBox.top - modalBox.top - headHeight - gap;
+  // 已经完整落在可视区（头部下方到底边之间）就别动，免得连续按“下一个”时画面乱晃。
+  const fullyVisible = rowBox.top >= modalBox.top + headHeight + gap - 1
+    && rowBox.bottom <= modalBox.bottom - 12;
+  if (fullyVisible) return;
+  modal.scrollTop += delta;
+}
+
 function gotoSearchMatch(step) {
   const matches = settingsSearchState.matches;
   if (!matches.length) return;
@@ -1497,7 +1517,7 @@ function gotoSearchMatch(step) {
   settingsSearchState.current = next;
   const row = matches[next];
   row.classList.add("settings-search-current");
-  row.scrollIntoView({ block: "center" });
+  scrollMatchIntoView(row);
   const count = $("#settingsSearchCount");
   if (count) count.textContent = `${next + 1} / ${matches.length}`;
 }

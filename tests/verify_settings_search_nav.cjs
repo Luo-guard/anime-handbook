@@ -97,10 +97,37 @@ const assert = require('node:assert/strict');
     hits: [...document.querySelectorAll('#settingsSearchResults .offline-field > span')].map((n) => n.textContent.trim()),
   }));
   assert.ok(media.sections.some((t) => t.startsWith('媒体库 ·')), `搜索要能命中媒体库分类：${media.sections}`);
-  assert.ok(media.hits.includes('截图保存目录') && media.hits.includes('截图命名格式'), `要列出截图两项：${media.hits}`);
+  // 命中行里除了标题还带着说明文字，用前缀匹配即可，别写成全等那么脆。
+  assert.ok(media.hits.some((t) => t.startsWith('截图保存目录'))
+    && media.hits.some((t) => t.startsWith('截图命名格式')), `要列出截图两项：${media.hits}`);
+  await input.fill('');
+  await page.waitForTimeout(300);
+
+  // 搜索框必须固定在卡片顶部：以前点「下一个」跳到第 5 个时，
+  // 整块标题连同搜索框被一起滚走，人就找不到「下一个」了。
+  await input.fill('6');
+  await page.waitForTimeout(500);
+  const navTotal = Number((await page.locator('#settingsSearchCount').textContent()).split('/')[1]?.trim());
+  assert.ok(navTotal >= 3, `搜索“6”只命中 ${navTotal} 项，样本不足以验证跳转`);
+  for (let step = 1; step < navTotal; step++) {
+    await page.locator('#settingsSearchNext').click();
+    await page.waitForTimeout(300);
+    const state = await page.evaluate(() => {
+      const modal = document.querySelector('#settingsModal').getBoundingClientRect();
+      const head = document.querySelector('.settings-sticky-head').getBoundingClientRect();
+      const box = document.querySelector('#settingsSearch').getBoundingClientRect();
+      const current = document.querySelector('.settings-search-current')?.getBoundingClientRect();
+      return {
+        inputVisible: box.top >= modal.top - 1 && box.bottom <= modal.bottom + 1,
+        matchVisible: current ? (current.bottom > head.bottom + 1 && current.top < modal.bottom - 1) : false,
+      };
+    });
+    assert.equal(state.inputVisible, true, `第 ${step + 1} 个匹配时搜索框滚出了可视区`);
+    assert.equal(state.matchVisible, true, `第 ${step + 1} 个匹配没有露出来`);
+  }
   await input.fill('');
   await page.waitForTimeout(300);
 
   await browser.close();
-  console.log('PASS 设置搜索导航：高亮/计数/遍历/循环/清空还原全部通过');
+  console.log('PASS 设置搜索导航：高亮/计数/遍历/循环/清空还原/粘性搜索框全部通过');
 })().catch((error) => { console.error(error); process.exit(1); });

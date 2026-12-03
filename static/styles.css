@@ -3089,6 +3089,22 @@ dialog::backdrop {
 
 .settings-modal .settings-layout { flex: 1 0 auto; }
 
+/* 设置页的标题和搜索框固定在卡片顶部：滚到下面的设置项时，
+   搜索框和「下一个匹配」按钮都不能跟着滚走。 */
+.settings-sticky-head {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  margin-inline: calc(-1 * clamp(22px, 4vw, 36px));
+  padding: 2px clamp(22px, 4vw, 36px) 10px;
+  background: #fbfcf9;
+}
+.settings-sticky-head > .modal-close {
+  top: 0;
+  right: 0;
+  z-index: 7;
+}
+
 .settings-modal > .modal-frame > .modal-actions {
   position: sticky;
   bottom: 16px;
