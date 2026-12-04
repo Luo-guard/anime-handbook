@@ -645,8 +645,9 @@ function renderScheduleSourceSettings() {
   renderScheduleHiddenSettings();
 }
 
-// 筛选弹窗里的小字说明收进问号（和设置页同一套 interaction）：标题旁的问号讲
-// 三套周表互相独立 + 会被记住；「排列方式」「显示地区」各有自己的说明。
+// 筛选弹窗里的小字说明收进问号（和设置页同一套 interaction）：
+// 标题旁的问号只讲「这些选项会被记住」——三套周表互相独立那句统一放在
+// 设置 → 周表 → 配置哪一套周表 里，不在弹窗重复。
 function setupScheduleFilterHelp() {
   if (typeof appendSettingHelp !== "function") return;
   const dialog = $("#scheduleFilterModal");
