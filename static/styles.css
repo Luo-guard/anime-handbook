@@ -2123,6 +2123,8 @@ input[type="number"] {
   overflow-y: auto;
   scrollbar-width: thin;
 }
+/* 定高后分栏内容贴右缘，窗口矮的时候会滚动，右侧同样留出滚动条的位置。 */
+#progressModal.is-height-fixed .detail-panel { padding-right: 16px; }
 #progressModal.is-height-fixed .modal-actions { flex: 0 0 auto; }
 
 /* 「记录」分栏：左侧日期、右侧卡片，配色跟着主题走，三种详情布局共用一套。 */
@@ -2875,7 +2877,10 @@ dialog::backdrop {
   gap: 15px;
   max-height: 320px;
   overflow-y: auto;
-  padding: 3px;
+  /* 集数多时这里要滚动，而格子原本贴到右缘（只留 3px），
+     覆盖式滚动条一出现就压住最右一列。右边留够一条滚动条的宽度，
+     不依赖 ::-webkit-scrollbar 是否生效，哪种内核都不会被盖住。 */
+  padding: 3px 16px 3px 3px;
 }
 
 .episode-group {
