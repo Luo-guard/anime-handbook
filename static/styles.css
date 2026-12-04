@@ -7507,14 +7507,18 @@ body.schedule-picking [data-floating-view="schedule"] {
   --detail-cinema-ink: #f3f1ef;
   --detail-cinema-muted: #c8c6d0;
   --detail-cinema-line: rgb(255 255 255 / .16);
-  --detail-cinema-accent: #e9d5ff;
+  /* 强调色跟着主题走：以前这里写死 #e9d5ff（浅紫），换任何主题都还是紫的，
+     保存按钮、当前集数、页签下划线全被它带跑。深色底上要浅一档，所以按主题色
+     往白色混，既保留色相又够显眼。 */
+  --detail-cinema-accent: color-mix(in srgb, var(--green-500) 58%, #ffffff);
   --detail-hero: transparent;
   --detail-hero-muted: #e0ddd9;
   --detail-hero-emphasis: #f6e5b1;
   --detail-close-paper: rgb(12 11 20 / .55);
-  --detail-play-ink: #362450;
+  /* 继续播放按钮的文字压在奶油色底上，同样不能写死紫色。 */
+  --detail-play-ink: color-mix(in srgb, var(--green-900) 84%, #1a1310);
   --detail-play-edge: transparent;
-  --detail-play-hover: #fff4ff;
+  --detail-play-hover: color-mix(in srgb, var(--green-100) 84%, var(--green-500));
   color: var(--detail-cinema-ink);
   background: var(--detail-cinema-base);
 }
@@ -7577,7 +7581,8 @@ body.schedule-picking [data-floating-view="schedule"] {
   padding-inline: 1em;
   font-weight: 700;
 }
-[data-detail-background="artwork"] #detailOnlinePlay { background: #f1e4ff; }
+/* 又是写死的淡紫：换主题后「继续播放」还是紫底。改成跟随主题的浅色。 */
+[data-detail-background="artwork"] #detailOnlinePlay { background: color-mix(in srgb, var(--green-100) 88%, #ffffff); }
 [data-detail-size="large"] #detailOnlinePlay::before { font-size: .8em; }
 [data-detail-size="large"] .modern-detail-menu > summary {
   min-width: var(--detail-action-height);
