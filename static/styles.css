@@ -3355,7 +3355,11 @@ dialog::backdrop {
   width: 100%;
 }
 .bgm-source-card .theme-card-main { flex: 1; gap: 5px; padding: 13px; width: 100%; }
-.bgm-source-card .theme-card-main:hover { background: var(--green-50); }
+/* 悬停要染整张卡：以前只给上半截的按钮加了底色，下半截「编辑」那行还是白的，
+   看着像只亮了一半。改成整卡响应，内部按钮保持透明。 */
+.bgm-source-card { transition: background-color .15s ease, border-color .15s ease; }
+.bgm-source-card:hover { background: var(--green-50); }
+.bgm-source-card .theme-card-main:hover { background: transparent; }
 .bgm-source-card-title {
   display: flex;
   align-items: baseline;
