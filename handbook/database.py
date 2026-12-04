@@ -799,6 +799,7 @@ class HandbookDB:
         settings.setdefault("detail_comment_types", list(DETAIL_COMMENT_DEFAULTS))
         settings.setdefault("hotkey_scope", "app")
         settings.setdefault("detail_comments_tab", False)
+        settings.setdefault("detail_comments_visible", True)
         settings.setdefault("detail_records_tab", True)
         settings.setdefault("detail_wheel_style", settings.get(f"detail_{old_layout}_wheel_style", old_layout))
         settings.setdefault("detail_compact_credits", modern and settings.get("detail_modern_compact_credits", True))

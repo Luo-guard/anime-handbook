@@ -3,6 +3,31 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-12-04（详情分栏开关补齐：评论也能彻底隐藏）
+
+详情标签栏有「人物 / 记录 / 评论」三个分栏。原来「人物」「记录」各自有开关，但「评论」只有
+「评论使用独立分栏」——关掉只是把评论挪回概览集数下方，没法真正隐藏。
+
+### 改法
+新增设置项 **设置 › 番剧详情 › 显示评论**（`detail_comments_visible`，默认开）：
+
+- 关闭时，「评论」分栏和概览里的评论区一起收起，已写的评论数据不动；
+- 分栏本身的开关仍然由「评论使用独立分栏」控制，两个条件同时满足才出现分栏；
+- 后端 `settings_service` 允许字段与布尔校验、`database.py` 默认值同步加上。
+
+### 验证
+新增 `tests/verify_detail_tab_visibility.cjs`：把人物 / 记录 / 评论三个开关一起关掉，
+断言三个分栏和概览评论区都隐藏；再全部打开，确认恢复。实测三段状态：
+
+```
+初始  {"characters":false,"records":false,"comments":false,"commentsSection":false}
+全关  {"characters":true, "records":true, "comments":true, "commentsSection":true}
+恢复  {"characters":false,"records":false,"comments":false,"commentsSection":false}
+```
+
+顺带说明：`tests/test_hardening.py` 里的并发写测试当前是失败的（12 线程打 120 次帖子，
+sqlite `OperationalError`）。把本次后端改动临时回退后它照样失败，属于既有问题，与这次无关。
+
 ## 2026-12-04（设置说明去掉免责句与废话）
 
 继续清理「说了等于没说」的说明文字，这轮删的是免责声明和显而易见的补充：

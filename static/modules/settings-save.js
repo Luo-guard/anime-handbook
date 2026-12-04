@@ -76,6 +76,7 @@ const HandbookSettings = (() => {
         detail_compact_credits: $("#detailCompactCreditsInput").checked,
         detail_record_on_change: $("#detailRecordOnChangeInput").checked,
         detail_comments_tab: $("#detailCommentsTabInput").checked,
+        detail_comments_visible: $("#detailCommentsVisibleInput").checked,
         detail_records_tab: $("#detailRecordsTabInput").checked,
         detail_wheel_style: $("#detailWheelStyleInput").value,
       };

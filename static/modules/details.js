@@ -330,9 +330,13 @@ function applyDetailAppearance() {
   dialog.classList.toggle("detail-compact-credits", state.settings.detail_compact_credits === true);
   $("#modernDetailMenu").open = false;
   const activeTab = $("[data-detail-tab].active", dialog)?.dataset.detailTab;
-  const commentsSeparate = state.settings.detail_comments_tab === true;
+  // 评论有两个独立开关：是否显示（彻底隐藏），以及是否单独占一个分栏。
+  // 关掉「显示评论」时，分栏和概览里的评论区一起收起，稿件不动。
+  const commentsVisible = state.settings.detail_comments_visible !== false;
+  const commentsSeparate = state.settings.detail_comments_tab === true && commentsVisible;
   $("#commentsDetailTab").classList.toggle("hidden", !commentsSeparate);
   const comments = $("#detailComments");
+  comments.classList.toggle("hidden", !commentsVisible);
   const commentsHost = $(commentsSeparate ? "#commentsDetailPanel" : "#overviewDetailPanel");
   if (comments.parentElement !== commentsHost) commentsHost.append(comments);
   switchDetailTab(activeTab || "overview");
