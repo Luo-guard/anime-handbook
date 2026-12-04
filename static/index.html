@@ -930,7 +930,7 @@
 <label class="setting-row">
             <span>
               <strong>打开时随机主题</strong>
-              <small>每次打开手账或刷新页面，都从上面的方案里随机抽一套显示，各有各的配色和背景；方案本身的内容不会被改动。只有一套方案时就是它。开启周计划后，随机主题会暂停。</small>
+              <small>每次打开手账或刷新页面，从上面的方案里随机抽一套显示。开启周计划后暂停。</small>
             </span>
             <span class="switch-row compact">
               <input type="checkbox" id="themeRandomOnOpenInput" />
@@ -986,7 +986,7 @@
           <label class="setting-row">
             <span>
               <strong>开机自启手账</strong>
-              <small>登录 Windows 时静默启动手账后台，省去每次手动双击。只对绑定本机 Kazumi 路径的账号生效，其他账号不会改动这台电脑的启动项；首次开启时会绑定当前本机路径。</small>
+              <small>登录 Windows 时静默启动手账后台，不用每次手动双击。</small>
               <small id="launchAtLoginHint" class="setting-status">正在检查本机绑定…</small>
             </span>
             <span class="switch-row compact">
@@ -995,7 +995,7 @@
             </span>
           </label>
           <label class="setting-row desktop-only">
-            <span><strong>显示关闭后台按钮</strong><small>控制左下角的关闭后台入口，包括侧边栏收起时的悬浮按钮；设置中的关闭按钮始终保留。</small></span>
+            <span><strong>显示关闭后台按钮</strong><small>控制左下角的关闭后台入口，包括侧边栏收起时的悬浮按钮。</small></span>
             <span class="switch-row compact">
               <input type="checkbox" id="showShutdownButtonInput" />
               <span class="switch"></span>
@@ -1179,7 +1179,7 @@
             <select id="collectionAiringSourceInput"><option value="bgm">BGM / Bangumi</option><option value="as">AS / AnimeSchedule</option></select>
           </label>
           <label class="setting-row">
-            <span><strong>隐藏放送数据缺失提示</strong><small>开启时收起 BGM、長門番堂和 AS 的缺失提示。关闭后可看到具体来源和缺少哪项数据。已知的播出状态、更新时间和已播集数仍会显示。</small></span>
+            <span><strong>隐藏放送数据缺失提示</strong><small>开启后收起 BGM、長門番堂和 AS 的缺失提示；关闭后能看到具体缺少哪项数据。</small></span>
             <span class="switch-row compact"><input type="checkbox" id="hideMissingAsScheduleInput" checked /><span class="switch"></span></span>
           </label>
           <h3 class="settings-subsection-title">评分与资料</h3>
@@ -1852,7 +1852,7 @@
         <button type="button" class="modal-close" id="linkRulesClose" aria-label="关闭">×</button>
         <p class="eyebrow">KAZUMI RULES</p>
         <h2>从规则仓库添加链接</h2>
-        <p class="page-subtitle">读取 Kazumi 规则仓库里的站点名与搜索地址，生成「去该站搜索这部番」的链接。只做跳转，不使用规则里的解析配置，也不下载任何内容。</p>
+        <p class="page-subtitle">读取 Kazumi 规则仓库里的站点名与搜索地址，生成「去该站搜索这部番」的链接。</p>
         <div class="rules-toolbar">
           <input type="search" id="linkRulesSearch" placeholder="搜索站点名或域名" aria-label="搜索规则" autocomplete="off" />
           <button type="button" class="secondary-button compact-button" id="linkRulesRefresh">刷新规则</button>
