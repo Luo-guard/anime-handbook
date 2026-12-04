@@ -1171,11 +1171,11 @@
           </div>
           <h3 class="settings-subsection-title" id="detailAiringSettingsHeading" tabindex="-1">放送信息</h3>
           <label class="setting-row">
-            <span><strong>播出状态与更新时间来源</strong><small>决定详情顶部的播出状态和更新时间。長門番堂方案结合 Bangumi 的日期资料，AS 使用 AnimeSchedule 的状态和排期。</small></span>
+            <span><strong>播出状态与更新时间来源</strong><small>長門番堂按 Bangumi 的放送日期算，AS 按 AnimeSchedule 的排期算；拿不准就保持默认。</small></span>
             <select id="detailAirtimeSourceInput"><option value="yuc">長門番堂 / Bangumi</option><option value="as">AnimeSchedule（AS）</option></select>
           </label>
           <label class="setting-row">
-            <span><strong>已播集数来源</strong><small>决定详情「本篇」右侧的已播集数。顶部播出状态和周表卡片的已播集数分别设置，个人已看进度来自你的观看记录。</small></span>
+            <span><strong>已播集数来源</strong><small>按这里选的来源算「本篇」右侧的已播集数；你自己看到第几集另算。</small></span>
             <select id="collectionAiringSourceInput"><option value="bgm">BGM / Bangumi</option><option value="as">AS / AnimeSchedule</option></select>
           </label>
           <label class="setting-row">
@@ -1301,7 +1301,7 @@
             <span class="switch-row compact"><input type="checkbox" id="showSavedVideoListInput" /><span class="switch"></span></span>
           </label>
           <label class="setting-row">
-            <span><strong>默认视频置顶</strong><small>开启时标记为“默认”的视频排在列表最前；关闭后它留在原来加入的位置，其余视频顺序不变。</small></span>
+            <span><strong>默认视频置顶</strong><small>在视频卡片上点过「设为默认」的那条，会排在详情列表最前。</small></span>
             <span class="switch-row compact"><input type="checkbox" id="videoDefaultPinnedInput" /><span class="switch"></span></span>
           </label>
           <div class="settings-section-title" data-settings-section="playback">播放设置</div>
