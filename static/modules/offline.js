@@ -1302,7 +1302,7 @@ function pcForwardPress(repeat) {
   }, PC_HOLD_DELAY);
 }
 
-function pcForwardRelease() {
+function pcForwardRelease(canceled = false) {
   const hold = pcForwardHold;
   if (!hold) return;
   pcForwardHold = null;
@@ -1314,6 +1314,12 @@ function pcForwardRelease() {
       video.playbackRate = hold.previous;
       pcSyncSpeed();
     }
+    pcShowHoldHint(false);
+    return;
+  }
+  // 失焦、隐藏标签页、关播放器都会走到这里，但它们不是「轻点」——
+  // 按住不到 220ms 就切走的，不能顺手跳 5 秒（实测会莫名跳 5.36 秒）。
+  if (canceled) {
     pcShowHoldHint(false);
     return;
   }
@@ -1966,9 +1972,10 @@ function pcInit() {
     if (pcShortcutActionFor(event) === "player_forward") pcForwardRelease();
   });
   // 松手事件会在窗口失焦后丢失，兜一层，别让倍速卡在加速档上。
-  window.addEventListener("blur", () => pcForwardRelease());
-  document.addEventListener("visibilitychange", () => { if (document.hidden) pcForwardRelease(); });
-  $("#offlinePlayer")?.addEventListener("close", () => pcForwardRelease());
+  // 这几个入口都按「取消」处理：只还原倍速，不当成轻点去跳 5 秒。
+  window.addEventListener("blur", () => pcForwardRelease(true));
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pcForwardRelease(true); });
+  $("#offlinePlayer")?.addEventListener("close", () => pcForwardRelease(true));
 
   // 控件收起后键盘用户仍能把它叫回来：按 Tab 先唤醒控制栏（visibility:hidden
   // 的控件拿不到焦点，得先让它显形，再按一次 Tab 才能到达）。

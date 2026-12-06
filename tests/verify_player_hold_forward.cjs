@@ -87,6 +87,33 @@ const press = (type, repeat = false) => `
     const blurred = await page.evaluate(() => document.querySelector('#offlineVideo').playbackRate);
     assert.equal(blurred, 1, `失焦后应还原 1x，实际 ${blurred}`);
 
+    // 7) 按住不足 220ms 就失焦：不能当成「轻点」去跳 5 秒
+    //    （真实场景：按下方向键的瞬间切窗口/点别的应用）
+    await page.evaluate(() => { window.__seeks = []; });
+    await page.evaluate(press('keydown'));
+    await page.waitForTimeout(80);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.waitForTimeout(280);
+    const earlyBlur = await page.evaluate(() => ({
+      seeks: window.__seeks,
+      rate: document.querySelector('#offlineVideo').playbackRate,
+    }));
+    assert.deepEqual(earlyBlur.seeks, [], `早失焦不应触发跳转，实际 ${JSON.stringify(earlyBlur.seeks)}`);
+    assert.equal(earlyBlur.rate, 1, `早失焦不应改倍速，实际 ${earlyBlur.rate}`);
+
+    // 8) 按住提速中失焦：还原倍速且不跳转
+    await page.evaluate(() => { window.__seeks = []; });
+    await page.evaluate(press('keydown'));
+    await page.waitForTimeout(320);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.waitForTimeout(120);
+    const boostBlur = await page.evaluate(() => ({
+      seeks: window.__seeks,
+      rate: document.querySelector('#offlineVideo').playbackRate,
+    }));
+    assert.deepEqual(boostBlur.seeks, [], '提速中失焦也不该跳转');
+    assert.equal(boostBlur.rate, 1, '提速中失焦应还原倍速');
+
     assert.deepEqual(errors, [], '页面有未捕获错误: ' + errors.join(' | '));
     console.log('\n按住快进验证通过。');
   } finally {

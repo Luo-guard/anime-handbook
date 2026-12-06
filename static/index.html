@@ -759,10 +759,16 @@
     <dialog class="modal pc-skip-modal" id="pcSkipModal">
       <form method="dialog" class="modal-frame">
         <p class="eyebrow">PLAYER</p>
-        <h2>跳过秒数</h2>
-        <p class="page-subtitle">点顶栏快进按钮时一次跳过多少秒（1–600）。方向键轻点跳 5 秒，按住则按下面的倍速加速播放，松手恢复。</p>
-        <input type="text" id="pcSkipInput" inputmode="numeric" autocomplete="off" maxlength="3" class="pc-skip-input" />
-        <label class="pc-skip-row"><span>按住方向键加速到</span><select id="pcHoldSpeedInput" class="secondary-button"><option value="1.5">1.5x</option><option value="2">2x</option><option value="3">3x</option></select></label>
+        <h2>快进与加速</h2>
+        <p class="page-subtitle">顶栏快进按钮一次跳过的秒数。方向键 → 轻点同样跳 5 秒；按住不放会按下面的倍速加速，松手恢复。</p>
+        <div class="pc-skip-field">
+          <label for="pcSkipInput">一次跳过</label>
+          <span class="pc-skip-control"><input type="text" id="pcSkipInput" inputmode="numeric" autocomplete="off" maxlength="3" class="pc-skip-input" /><em>秒</em></span>
+        </div>
+        <div class="pc-skip-field">
+          <label for="pcHoldSpeedInput">按住方向键加速到</label>
+          <select id="pcHoldSpeedInput"><option value="1.5">1.5x</option><option value="2">2x</option><option value="3">3x</option></select>
+        </div>
         <div class="modal-actions">
           <button type="submit" class="secondary-button" value="cancel">取消</button>
           <button type="button" class="primary-button" id="pcSkipSave">确定</button>
