@@ -1027,6 +1027,8 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("#offlineVideo")?.addEventListener("ended", () => {
     saveOfflineResume();
+    // 播完接着播播放列表的下一集（设置里可关）。没有下一集就停在原地。
+    pcAutoAdvance();
   });
 });
 
@@ -1370,6 +1372,20 @@ function pcStep(direction) {
   if (index < 0) return;
   const target = files[index + direction];
   if (target) pcSelectEpisode(target.id);
+}
+
+// 自动连播：播完一集就顺着播放列表往下走。本地文件缺失的不连贯，
+// 就不硬跳（否则会弹「文件找不到了」）；最后一集自然停住。
+function pcAutoAdvance() {
+  if (!$("#offlinePlayer")?.open) return false;
+  if (state.settings?.player_autoplay_next === false) return false;
+  const { files, index } = pcPlaylist();
+  if (index < 0) return false;
+  const next = files[index + 1];
+  if (!next) return false;
+  if (!window.onlinePlayback?.current && next.exists === false) return false;
+  pcSelectEpisode(next.id);
+  return true;
 }
 
 function pcPlaylist() {

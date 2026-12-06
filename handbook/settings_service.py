@@ -166,6 +166,7 @@ def _normalize_settings(body, settings):
         "video_default_pinned",
         "merge_bilibili_links",
         "show_episode_titles_on_hover",
+        "player_autoplay_next",
         "show_episode_review_record",
         "show_episode_review_rating_marks",
         "show_oped_record",
@@ -415,6 +416,7 @@ def _normalize_settings(body, settings):
             elif key == "active_bgm_source":
                 value = str(value or "").strip()
             elif key in {
+                "player_autoplay_next",
                 "show_episode_review_record",
                 "show_oped_record",
                 "show_episode_rating_record",

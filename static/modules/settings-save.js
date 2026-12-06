@@ -77,6 +77,7 @@ const HandbookSettings = (() => {
         detail_record_on_change: $("#detailRecordOnChangeInput").checked,
         detail_comments_tab: $("#detailCommentsTabInput").checked,
         detail_comments_visible: $("#detailCommentsVisibleInput").checked,
+        player_autoplay_next: $("#playbackAutoNextInput").checked,
         detail_records_tab: $("#detailRecordsTabInput").checked,
         detail_wheel_style: $("#detailWheelStyleInput").value,
       };

@@ -3132,6 +3132,19 @@ dialog::backdrop {
 .settings-side-nav { display:grid; gap:5px; position:sticky; top:0; padding:7px; border:1px solid var(--line); border-radius:13px; background:rgb(255 255 255 / .7); }
 .settings-side-nav button { padding:9px 10px; border:0; border-radius:8px; color:var(--muted); background:transparent; cursor:pointer; font-size:12px; font-weight:700; text-align:left; }
 .settings-side-nav button.active { color:var(--green-800); background:var(--green-100); }
+/* 窄窗口（手机/小窗）下左侧分类栏还占 145px，右侧设置项只剩一百来像素，
+   「自动连播」这种一行字加开关根本排不开。原来的响应式断点写在 380px，
+   381–560 这段完全没覆盖到；这里单独补一段，只动设置页，不牵连别的弹窗。 */
+@media (max-width: 560px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-side-nav {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    position: static;
+    overflow: auto;
+  }
+  .settings-side-nav button { padding: 8px 6px; font-size: 11px; text-align: center; white-space: nowrap; }
+  .settings-guide-link { grid-column: 1 / -1; }
+}
 .settings-guide-link {
   display: flex;
   align-items: center;
