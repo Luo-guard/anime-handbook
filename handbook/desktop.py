@@ -220,6 +220,12 @@ def main(*, open_browser: bool = True) -> None:
         start_worker(writeback_stop)
     from .offline_service import start_background_worker as start_offline_worker
     offline_stop = start_offline_worker(lambda: DATABASE)
+    # 手机看图：另开一个只读端口监听局域网，主服务仍然只听 127.0.0.1。
+    try:
+        from . import mobile_gallery
+        mobile_gallery.start(lambda: str(DATABASE.asset_root))
+    except Exception:  # noqa: BLE001 - 端口被占/没有网卡时不该影响主程序启动
+        pass
     SYNC.start_background()
     SHARING.start_resident_refresh()
     if not sandbox:
@@ -256,6 +262,11 @@ def main(*, open_browser: bool = True) -> None:
         WEBDAV._wake.set()
         SHARING._stop.set()
         server.server_close()
+        try:
+            from . import mobile_gallery as _mobile_gallery
+            _mobile_gallery.stop()
+        except Exception:  # noqa: BLE001
+            pass
         if WEBDAV._thread:
             WEBDAV._thread.join()
         if SHARING._thread:

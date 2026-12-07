@@ -6491,6 +6491,16 @@ dialog.offline-player:focus, dialog.offline-player:focus-visible { outline: none
 }
 
 /* ===== 图片库：多选与批量删除 ===== */
+/* 手机看图弹窗：地址要能整段选中复制，长链接折行不撑破卡片。 */
+.mobile-share-modal { --modal-width: 520px; }
+.mobile-share-url {
+  margin: 14px 0 4px; padding: 12px 14px; border-radius: 12px;
+  background: var(--green-50); color: var(--green-900, #1f3a2b);
+  font: 600 15px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  word-break: break-all; user-select: all;
+}
+.mobile-share-note { margin: 10px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+
 .lib-text-button {
   height: 36px; padding: 0 13px; flex: 0 0 auto;
   border: 1px solid var(--line); border-radius: 11px;

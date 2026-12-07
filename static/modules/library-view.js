@@ -959,6 +959,7 @@ function switchLibraryKind(kind) {
   $("#libImageRefresh")?.classList.toggle("hidden", !isImage);
   $("#libraryDetailPanel")?.classList.toggle("hidden", isImage || !librarySidebar.detail);
   $("#libImageSelect")?.classList.toggle("hidden", !isImage);
+  $("#libMobileShare")?.classList.toggle("hidden", !isImage);
   if (!isImage && librarySidebar.imageSelecting) setImageSelecting(false);
   if (isImage) loadLibraryImages();
 }
@@ -1295,6 +1296,34 @@ function initLibraryView() {
     if (librarySidebar.imageSelecting) { toggleImageSelected(index); return; }
     openLibraryImage(index);
   });
+  $("#libMobileShare")?.addEventListener("click", async () => {
+    const dialog = $("#mobileShareModal");
+    const urlNode = $("#mobileShareUrl");
+    const copy = $("#mobileShareCopy");
+    urlNode.textContent = "读取中…";
+    if (copy) copy.disabled = true;
+    dialog?.showModal();
+    try {
+      const data = await api("/api/offline/mobile-link");
+      urlNode.textContent = data.ok ? data.url : (data.message || "没有可用地址");
+      if (copy) copy.disabled = !data.ok;
+    } catch (error) {
+      urlNode.textContent = error.message || "读取失败";
+    }
+  });
+  $("#mobileShareCopy")?.addEventListener("click", async (event) => {
+    const text = $("#mobileShareUrl")?.textContent?.trim() || "";
+    if (!text || text === "读取中…") return;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("链接已复制，发到手机上打开");
+      event.currentTarget.textContent = "已复制";
+      window.setTimeout(() => { event.currentTarget.textContent = "复制链接"; }, 1600);
+    } catch (error) {
+      toast("复制失败，长按地址手动复制", "error");
+    }
+  });
+  $("#mobileShareDone")?.addEventListener("click", () => $("#mobileShareModal")?.close());
   $("#libImageSelect")?.addEventListener("click", () => setImageSelecting(!librarySidebar.imageSelecting));
   $("#libImageCancelSelect")?.addEventListener("click", () => setImageSelecting(false));
   $("#libImageSelectAll")?.addEventListener("click", () => {

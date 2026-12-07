@@ -244,6 +244,18 @@ class ReadRoutes:
                         anime = db.execute("SELECT name_cn, name FROM anime WHERE id = ?", (int(raw),)).fetchone()
                     names = tuple(anime) if anime else ()
                 self.send_json({"ok": True, **screenshot_tools.list_library(self.database.asset_root, anime_names=names)})
+            elif path == "/api/offline/mobile-link":
+                # 手机看图：只读端口的访问地址（带随机口令）。没起来就说明原因。
+                from . import mobile_gallery
+
+                if not mobile_gallery.running():
+                    self.send_json({"ok": False, "message": "手机看图端口没起来，可能是端口被占用"})
+                else:
+                    self.send_json({
+                        "ok": True,
+                        "url": mobile_gallery.share_url(self.database.asset_root),
+                        "port": mobile_gallery.DEFAULT_PORT,
+                    })
             elif path == "/api/offline/screenshot-file":
                 relative = unquote(query.get("path", [""])[0] or "")
                 target = screenshot_tools.image_path(self.database.asset_root, relative)

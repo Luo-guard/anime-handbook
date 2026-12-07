@@ -344,6 +344,7 @@
                 <button type="button" class="lib-icon-button" id="libRefresh" title="重新读取媒体库" aria-label="重新读取媒体库">
                   <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4.2V9h-4.8"/></svg>
                 </button>
+                <button type="button" class="lib-text-button hidden" id="libMobileShare" title="用手机看电脑里的截图">手机查看</button>
                 <button type="button" class="lib-text-button hidden" id="libImageSelect" title="多选截图，一次删掉一批" aria-label="多选截图" aria-pressed="false">选择</button>
                 <button type="button" class="lib-icon-button hidden" id="libImageRefresh" title="重新读取截图" aria-label="重新读取截图">
                   <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4.2V9h-4.8"/></svg>
@@ -740,6 +741,20 @@
           <button type="button" class="secondary-button" id="episodeDownloadCancel">取消</button>
           <button type="submit" class="primary-button" id="episodeDownloadConfirm">开始下载</button>
         </div>
+      </form>
+    </dialog>
+    <dialog class="modal mobile-share-modal" id="mobileShareModal">
+      <form method="dialog" class="modal-frame">
+        <button type="button" class="modal-close" id="mobileShareClose" aria-label="关闭">×</button>
+        <p class="eyebrow">PHONE</p>
+        <h2>手机看图片库</h2>
+        <p class="page-subtitle">手机和电脑连同一个 Wi-Fi，用浏览器打开下面的地址。手机上只能看和下载截图，改不了任何东西。</p>
+        <p class="mobile-share-url" id="mobileShareUrl">读取中…</p>
+        <div class="modal-actions">
+          <button type="button" class="secondary-button" id="mobileShareCopy">复制链接</button>
+          <button type="button" class="primary-button" id="mobileShareDone">知道了</button>
+        </div>
+        <p class="mobile-share-note">打不开时先确认在同一个 Wi-Fi；第一次连可能要在 Windows 防火墙弹窗里允许「专用网络」。</p>
       </form>
     </dialog>
     <dialog class="modal lib-image-viewer" id="libImageViewer" aria-label="截图预览">      <div class="modal-frame">
