@@ -10,7 +10,7 @@ from pathlib import Path
 
 from handbook import database, offline_config
 from handbook.offline import OfflineStore
-from handbook.offline_service import OfflineService
+from handbook.offline_service import OfflineService, stop_web_batches
 
 
 class OfflineStateMissingTest(unittest.TestCase):
@@ -21,6 +21,9 @@ class OfflineStateMissingTest(unittest.TestCase):
         self.media.mkdir()
         self.db = database.HandbookDB(self.root / "handbook.db", asset_root=self.root)
         offline_config.save(self.root, {"media_root": str(self.media), "auto_follow": False})
+        # 批次名单是模块级的（跨请求共享），用例之间必须清干净，否则上一条用例
+        # 留下的任务号会误伤这一条。
+        stop_web_batches(0.5)
         self.store = OfflineStore(self.db)
         self.service = OfflineService(self.db)
 
@@ -33,13 +36,20 @@ class OfflineStateMissingTest(unittest.TestCase):
         )
         return job
 
-    def test_orphaned_queued_job_fails_immediately_after_restart(self):
-        """重启后批次线程没了：排队的集立刻判失败，别让人干等 15 分钟。"""
+    def test_orphaned_queued_job_gets_a_grace_period(self):
+        """名单里没有的排队集不能一秒判死。
+
+        2026-12-06 线上是这么炸的：媒体库轮询用的是新请求、新实例，看到的是空名单，
+        一次同步就把 15 集排队任务全判失败。现在先给 90 秒宽限，真没人接手才失败。
+        """
         job = self.make_queued_web_job()
-        state = self.service.state(11)
-        row = next(item for item in state["jobs"] if int(item["id"]) == int(job["id"]))
+        row = self.job_row(job)
+        self.assertEqual(row["status"], "queued", "宽限期内不该被判失败")
+
+        self.age_job(int(job["id"]), 120)
+        row = self.job_row(job)
         self.assertEqual(row["status"], "failed")
-        self.assertIn("程序重启过", str(row.get("error") or ""))
+        self.assertIn("排队太久", str(row.get("error") or ""))
 
     def test_queued_job_in_a_live_batch_still_waits(self):
         """活批次里还没轮到的集：保持排队，不被误标成失败。"""
@@ -51,17 +61,19 @@ class OfflineStateMissingTest(unittest.TestCase):
         self.assertEqual(row["status"], "queued", "活批次里的排队不该被立刻判失败")
 
     def test_submitting_a_new_batch_lets_queued_jobs_be_taken_over(self):
-        """重启后重新点下载：先把孤儿判失败，同集才能再次进队列。"""
+        """重启后重新点下载：遗留的排队集要能被这次点击直接接管。
+
+        以前靠「先判失败、失败后允许重排」；现在多了宽限期，排队状态会保留，
+        所以改成：不在活批次名单里 + 已经放了一会儿 → 让这次的点击接管重排。
+        """
         job = self.make_queued_web_job()
-        state = self.service.state(11)
-        row = next(item for item in state["jobs"] if int(item["id"]) == int(job["id"]))
-        self.assertEqual(row["status"], "failed")
-        # 失败后同集可以重新排队（_web_job_for 的 fresh 判定放行 failed）。
+        self.age_job(int(job["id"]), 10)
         again, fresh = self.service._web_job_for(
             11, "0:2", "第 2 集", "测试字幕组", status="queued", ref={"episode": "ep-2"},
         )
-        self.assertTrue(fresh, "失败后同集要能重新排队")
+        self.assertTrue(fresh, "遗留的排队集应被这次点击接管")
         self.assertEqual(int(again["id"]), int(job["id"]))
+        self.assertEqual(str(again["status"]), "queued")
 
     def test_ready_job_without_a_file_does_not_block_a_redownload(self):
         """删掉文件后留下的空壳任务（ready 但没文件）不能挡住重新下载。
@@ -87,6 +99,35 @@ class OfflineStateMissingTest(unittest.TestCase):
         )
         self.assertEqual(int(again["id"]), int(job["id"]))
         self.assertFalse(fresh, "有文件的 ready 任务不该重新下载")
+
+    def test_batch_state_is_shared_across_requests(self):
+        """一批任务排着队，另一个请求来同步时不能把它当成孤儿。
+
+        服务端每个请求都会新建 OfflineService；如果名单还是实例属性，
+        这个用例会直接失败——线上 15 集同时失败就是这么来的。
+        """
+        other = OfflineService(self.db)
+        self.assertIs(
+            other._web_batch_pending, self.service._web_batch_pending,
+            "批次名单必须跨实例共享（模块级）",
+        )
+        job = self.make_queued_web_job()
+        with self.service._web_batch_lock:
+            self.service._web_batch_pending.add(int(job["id"]))
+        row = self.job_row(job, service=other)
+        self.assertEqual(row["status"], "queued", "别的请求来同步时，活批次里的排队集不该被判失败")
+
+    def job_row(self, job: dict, *, service=None) -> dict:
+        state = (service or self.service).state(11)
+        return next(item for item in state["jobs"] if int(item["id"]) == int(job["id"]))
+
+    def age_job(self, media_id: int, seconds: int) -> None:
+        """把任务的 updated_at 往前推，模拟「重启已经过去这么久」。"""
+        from datetime import datetime, timedelta
+
+        stamp = (datetime.now() - timedelta(seconds=seconds)).isoformat(timespec="seconds")
+        with self.db.connect() as conn:
+            conn.execute("UPDATE local_media SET updated_at=? WHERE id=?", (stamp, int(media_id)))
 
     def make_file(self, key: str, *, name: str, subtitle: str = "", media_id: int = 0) -> dict:
         path = self.media / name

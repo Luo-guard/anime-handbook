@@ -612,6 +612,13 @@ function renderLibraryDetail() {
   meta.textContent = metaParts.join(" · ");
   const active = libActiveJobs(librarySidebar.jobs);
   const failed = (librarySidebar.jobs || []).filter((job) => String(job.status || "") === "failed");
+  const retryButton = $("#libRetryFailed");
+  if (retryButton) {
+    const retryable = failed.filter((job) => String(job.source_kind || "") === "web");
+    retryButton.classList.toggle("hidden", retryable.length === 0);
+    retryButton.textContent = retryable.length > 1 ? `全部重试 ${retryable.length}` : "重试失败";
+    retryButton.disabled = false;
+  }
   const hint = $("#libDetailHint");
   if (hint) {
     const bits = [`${libSortedFiles().length} 集可播放`];
@@ -1396,6 +1403,27 @@ function initLibraryView() {
     renderLibraryDetail();
   });
   $("#libSelectToggle")?.addEventListener("click", () => libToggleSelecting(!librarySidebar.selecting));
+  $("#libRetryFailed")?.addEventListener("click", async (event) => {
+    const animeId = Number(librarySidebar.detail?.animeId) || 0;
+    if (!animeId) return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const data = await api("/api/offline/web-retry-batch", {
+        method: "POST",
+        timeoutMs: 30000,
+        body: JSON.stringify({ anime_id: animeId }),
+      });
+      const queued = Number(data?.queued) || 0;
+      const skipped = Number(data?.skipped) || 0;
+      toast(`已重新排队 ${queued} 集${skipped ? `，${skipped} 集缺片源信息` : ""}`, skipped ? "error" : "ok");
+      await refreshLibraryDetail(false);
+    } catch (error) {
+      toast(error?.message || "整批重试没成功", "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
   $("#libBulkCancel")?.addEventListener("click", () => libToggleSelecting(false));
   $("#libBulkAll")?.addEventListener("click", () => {
     const keys = libSortedFiles().map((file) => String(file.episode_key));

@@ -13,6 +13,25 @@ from . import playback_rules, playback_stream, xifan_preview
 from .offline_service import OfflineError, OfflineService
 
 
+
+def _web_resolver(ref: dict) -> Any:
+    """按任务里记下的「规则 + 片源 + 线路」造一个解析器，返回 (url, kind, headers)。"""
+    rule = playback_rules.installed_rule(str(ref["rule"]))
+
+    def resolve(episode_id: str):
+        issued = playback_rules.play(
+            str(ref["rule"]), rule, str(ref.get("catalogue") or ""),
+            str(ref.get("source") or ""), str(episode_id or ref["episode"]),
+        )
+        token = str(issued.get("url") or "").split("/stream/", 1)[-1].split("/")[0]
+        playback = playback_stream.lookup(token)
+        if playback is None:
+            raise OfflineError("这一集的解析结果已失效，请重试")
+        url, kind = playback_stream.main_resource(playback)
+        return url, kind, playback.headers
+
+    return resolve
+
 class PostRoutes:
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
@@ -171,21 +190,15 @@ class PostRoutes:
                 # 失败集原地重试：任务里存了「规则 + 片源 + 线路 + 集 ID」，重新解析一次即可。
                 service = OfflineService(self.database)
                 ref = service.web_ref(int(body.get("media_id") or 0))
-                rule = playback_rules.installed_rule(str(ref["rule"]))
+                self.send_json(service.retry_web(int(body.get("media_id") or 0), _web_resolver(ref)))
+            elif path == "/api/offline/web-retry-batch":
+                # 整批重试：把这一部所有失败的网站任务重新排队（串行下载，不并发轰炸源站）。
+                service = OfflineService(self.database)
 
-                def resolve(episode_id: str):
-                    issued = playback_rules.play(
-                        str(ref["rule"]), rule, str(ref.get("catalogue") or ""),
-                        str(ref.get("source") or ""), str(episode_id or ref["episode"]),
-                    )
-                    token = str(issued.get("url") or "").split("/stream/", 1)[-1].split("/")[0]
-                    playback = playback_stream.lookup(token)
-                    if playback is None:
-                        raise OfflineError("这一集的解析结果已失效，请重试")
-                    url, kind = playback_stream.main_resource(playback)
-                    return url, kind, playback.headers
+                def resolve_item(item):
+                    return _web_resolver(item["ref"])(str(item.get("episode_id") or ""))
 
-                self.send_json(service.retry_web(int(body.get("media_id") or 0), resolve))
+                self.send_json(service.retry_web_batch(int(body.get("anime_id") or 0), resolve_item))
             elif path == "/api/offline/resume":
                 anime_id = int(body.get("anime_id") or 0)
                 episode_key = str(body.get("episode_key") or "")

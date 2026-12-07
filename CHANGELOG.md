@@ -3,6 +3,43 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-12-07（批量下载：修掉「15 集同时失败」，补整批重试）
+
+### 线上现象（12-06 19:13）
+16 集一次入队，18 秒后 15 集同时变 failed，错误全是我们自己的
+「程序重启过，这个排队没接上」，进度 0%、没有任何 HTTP 错误码；
+同批的第 1 集一直正常下载到完成。**不是限流，也不是并发过高。**
+
+### 根因
+1. 服务端每个 HTTP 请求都 `OfflineService(self.database)` 新建实例，而批次名单
+   `self._web_batch_pending` 是**实例属性**。媒体库 3 秒一次轮询用的是另一个实例，
+   看到空名单，就把还在排队的集当成重启遗留的孤儿，一次同步全部判失败。
+2. 判孤儿没有宽限期：`not queued_live` 立刻 `set_status(failed)`。
+   测试用同一个 `self.service` 实例，所以一直是绿的，掩盖了问题。
+
+### 改动
+- **批次状态提到模块级**：`_BATCH_LOCK / _WEB_BATCH_PENDING / _BATCH_THREADS / _BATCH_EPOCH`，
+  `stop_web_batches()` 变成模块函数；`OfflineService` 用只读属性转接，老测试不用改。
+- **孤儿判定加 90 秒宽限**：名单里没有也要先看 `updated_at`，超时才判失败；
+  错误文案统一成「排队太久没有开始，可能被打断了」。
+- **用户点击可接管**：`_web_job_for` 遇到「queued 但不在活名单里且已放 >5 秒」的任务，
+  这次点击直接接管重排，不用等宽限期走完。
+- **整批重试**：新增 `retry_web_batch(anime_id, resolve_item)` 与
+  `POST /api/offline/web-retry-batch`，把这一部失败的网站任务按入队顺序重新排一个批次
+  （仍串行下载）；媒体库详情顶部新增「全部重试 N」按钮（与「批量」同一套 pill 样式）。
+- 单集重试与整批重试共用新的 `_web_resolver(ref)`，不再各写一份解析逻辑。
+
+### 验证
+- 单测：`test_batch_state_is_shared_across_requests`（跨实例名单共享）、
+  `test_orphaned_queued_job_gets_a_grace_period`（新鲜时间戳保持 queued，120 秒后失败）、
+  `test_submitting_a_new_batch_lets_queued_jobs_be_taken_over`（10 秒后可被接管）、
+  `test_retry_web_batch_requeues_failed_jobs_in_order`（按 id 升序串行重试）。
+  离线相关 67 个用例全过。
+- 实机：把一条 failed 改成 queued（updated_at=now）后连续轮询 3 次，状态保持 queued；
+  改回旧时间戳则按预期在超时后判失败。
+- 接口：对没有失败任务的番剧返回「这一部没有失败的下载任务」；
+  媒体库详情实测出现「全部重试 15」，状态行「1 集可播放 · 15 集失败」。
+
 ## 2026-12-06（新增「自动连播」开关，顺带修窄屏设置布局）
 
 ### 功能

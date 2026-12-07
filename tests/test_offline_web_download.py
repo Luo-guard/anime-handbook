@@ -355,6 +355,45 @@ class BatchDownloadTest(ServerMixin, unittest.TestCase):
              patch.object(OfflineService, "_schedule_archive", lambda self, media_id: None):
             self.service._run_web_batch_inner(queue, resolve, self.service._batch_epoch)
 
+    def test_retry_web_batch_requeues_failed_jobs_in_order(self):
+        """整批重试：失败的网站任务重新排队，然后串行跑完（不是并发轰炸）。"""
+        ids = []
+        for key, episode in (("0:1", "ep-1"), ("0:2", "ep-2")):
+            job, _fresh = self.service._web_job_for(
+                88, key, "测试番", "", status="queued",
+                ref={"rule": "r1", "catalogue": "c1", "source": "s1", "episode": episode},
+            )
+            self.store.set_status(int(job["id"]), "failed", error="上一个线程挂了")
+            ids.append(int(job["id"]))
+
+        started: list[int] = []
+
+        def fake_start(owner, media_id, url, kind, headers, folder):
+            started.append(int(media_id))
+            return _FakeTask(int(media_id))
+
+        def fake_get(owner, media_id):
+            return _FakeTask(int(media_id)) if int(media_id) in started else None
+
+        def resolve_item(item):
+            return f"{self.base}/video.mp4", "file", {}
+
+        with patch.object(web_download, "start", fake_start), \
+             patch.object(web_download, "get", fake_get), \
+             patch.object(OfflineService, "_schedule_archive", lambda self, media_id: None):
+            data = self.service.retry_web_batch(88, resolve_item)
+            self.assertEqual(data["queued"], 2)
+            deadline = time.time() + 5
+            while time.time() < deadline and len(started) < 2:
+                time.sleep(0.05)
+
+        self.assertEqual(started, ids, "应按任务顺序串行重试")
+        self.assertEqual(
+            [str(self.store.job(media_id)["status"]) for media_id in ids],
+            ["processing", "processing"],
+            "重试完成后应进入归档流程",
+        )
+
     def test_api_queues_all_selected_episodes(self):
         data = self.service.download_web_batch(
             anime_id=88,
