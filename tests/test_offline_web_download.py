@@ -355,6 +355,56 @@ class BatchDownloadTest(ServerMixin, unittest.TestCase):
              patch.object(OfflineService, "_schedule_archive", lambda self, media_id: None):
             self.service._run_web_batch_inner(queue, resolve, self.service._batch_epoch)
 
+    def test_parallel_episodes_setting_runs_two_downloads_at_once(self):
+        """同时下载集数 = 2 时，两集应真的并行开始（串行实现会在栅栏上超时）。"""
+        offline_config.save(self.root, {
+            "media_root": str(self.root / "media"), "seed_after_done": True,
+            "parallel_episodes": 2,
+        })
+        self.service = OfflineService(self.db)
+        queue = self._queue(88, [("0:1", "ep-1"), ("0:2", "ep-2")])
+        barrier = threading.Barrier(2, timeout=3)
+        started: list[int] = []
+
+        def fake_start(owner, media_id, url, kind, headers, folder):
+            started.append(int(media_id))
+            barrier.wait()
+            return _FakeTask(int(media_id))
+
+        with patch.object(web_download, "start", fake_start), \
+             patch.object(web_download, "get", lambda owner, media_id: _FakeTask(int(media_id))), \
+             patch.object(OfflineService, "_schedule_archive", lambda self, media_id: None):
+            self.service._run_web_batch_inner(
+                queue, lambda episode_id: (f"{self.base}/video.mp4", "file", {}),
+                self.service._batch_epoch,
+            )
+        self.assertEqual(len(started), 2, "并行档应同时开始两集，而不是一集一集来")
+        self.assertEqual(set(started), {int(item["media_id"]) for item in queue}, "两集都该开始")
+
+    def test_segment_workers_setting_is_applied_before_start(self):
+        """分片并发数要按设置传进下载器（默认 4，调到 7 就应该是 7）。"""
+        offline_config.save(self.root, {
+            "media_root": str(self.root / "media"), "seed_after_done": True,
+            "segment_workers": 7,
+        })
+        self.service = OfflineService(self.db)
+        queue = self._queue(88, [("0:1", "ep-1")])
+        seen: list[int] = []
+
+        def fake_start(owner, media_id, url, kind, headers, folder):
+            seen.append(web_download._SEGMENT_WORKERS)
+            return _FakeTask(int(media_id))
+
+        with patch.object(web_download, "start", fake_start), \
+             patch.object(web_download, "get", lambda owner, media_id: _FakeTask(int(media_id))), \
+             patch.object(OfflineService, "_schedule_archive", lambda self, media_id: None):
+            self.service._run_web_batch_inner(
+                queue, lambda episode_id: (f"{self.base}/video.mp4", "file", {}),
+                self.service._batch_epoch,
+            )
+        self.assertEqual(seen, [7], "启动下载前应把分片并发设成设置里的值")
+        web_download.set_segment_workers(4)
+
     def test_retry_web_batch_requeues_failed_jobs_in_order(self):
         """整批重试：失败的网站任务重新排队，然后串行跑完（不是并发轰炸）。"""
         ids = []

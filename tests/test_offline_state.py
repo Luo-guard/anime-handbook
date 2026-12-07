@@ -100,6 +100,39 @@ class OfflineStateMissingTest(unittest.TestCase):
         self.assertEqual(int(again["id"]), int(job["id"]))
         self.assertFalse(fresh, "有文件的 ready 任务不该重新下载")
 
+    def test_resume_requeues_orphaned_web_jobs(self):
+        """启动续排：排队中但没人接手的集会被重新排一批，而不是等 90 秒判失败。"""
+        from unittest.mock import patch
+
+        from handbook import web_download
+
+        # 续排要用任务行里存的片源信息，所以这条必须带完整 ref（rule + episode）。
+        job, _fresh = self.service._web_job_for(
+            11, "0:5", "第 5 集", "测试字幕组", status="queued",
+            ref={"rule": "r1", "catalogue": "c1", "source": "s1", "episode": "ep-5"},
+        )
+        self.age_job(int(job["id"]), 30)
+        started: list[int] = []
+
+        def fake_start(owner, media_id, url, kind, headers, folder):
+            started.append(int(media_id))
+            raise RuntimeError("测试里不真下")
+
+        # 解析器要打桩：测试库里没有安装任何播放规则。
+        fake_resolver = lambda ref: (lambda episode_id: ("http://127.0.0.1/video.mp4", "file", {}))
+        with patch.object(web_download, "start", fake_start), \
+             patch("handbook.offline_service.web_resolver", fake_resolver):
+            result = self.service.resume_queued_web_jobs()
+            deadline = __import__("time").time() + 5
+            while __import__("time").time() < deadline and not started:
+                __import__("time").sleep(0.05)
+
+        self.assertEqual(result.get("resumed"), 1, "应把这条排队任务接回来")
+        self.assertIn(int(job["id"]), started, "续排后应真的开始下载这一集")
+        # 这里直接读库：state() 会同步一次，而测试里没有真的下载任务，
+        # 会被当成「下载已中断」——那不是这个用例要验的东西。
+        self.assertEqual(str(self.store.job(int(job["id"]))["status"]), "downloading")
+
     def test_batch_state_is_shared_across_requests(self):
         """一批任务排着队，另一个请求来同步时不能把它当成孤儿。
 

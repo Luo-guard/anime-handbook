@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from . import media as media_tools
@@ -53,6 +54,12 @@ def _check_status(status: str) -> str:
     if value not in STATUSES:
         raise ValueError(f"未知的下载状态：{status}")
     return value
+
+
+# 任务状态的写入串行化：并行下载（同时下载集数 > 1）时，几个线程会同时
+# set_status，sqlite 偶发「attempt to write a readonly database」。
+# 写入本来就很短，串起来比给每个调用点加重试简单得多。
+_STATUS_LOCK = threading.RLock()
 
 
 class OfflineStore:
@@ -161,6 +168,22 @@ class OfflineStore:
         防止把更新的状态盖回去：例如刚入库的任务被一拍旧快照改回「下载中/整理中」，
         或者失败原因被下一拍清掉。
         """
+        with _STATUS_LOCK:
+            return self._set_status_locked(
+                media_id, status, error=error, progress=progress,
+                archive_retries=archive_retries, allow_from=allow_from,
+            )
+
+    def _set_status_locked(
+        self,
+        media_id: int,
+        status: str,
+        *,
+        error: str | None = None,
+        progress: float | None = None,
+        archive_retries: int | None = None,
+        allow_from: tuple[str, ...] | None = None,
+    ) -> dict[str, Any] | None:
         fields: dict[str, Any] = {"status": _check_status(status)}
         if error is not None:
             fields["error"] = str(error)

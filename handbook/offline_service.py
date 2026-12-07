@@ -189,6 +189,30 @@ def stop_web_batches(timeout: float = 15.0) -> None:
         _WEB_BATCH_PENDING.clear()
 
 
+def web_resolver(ref: dict[str, Any]) -> Any:
+    """按任务里记下的「规则 + 片源 + 线路」造一个解析器，返回 (url, kind, headers)。
+
+    放在这里而不是 HTTP 层：启动续排（没人点按钮）也要用同一套解析。
+    """
+    from . import playback_rules, playback_stream
+
+    rule = playback_rules.installed_rule(str(ref["rule"]))
+
+    def resolve(episode_id: str):
+        issued = playback_rules.play(
+            str(ref["rule"]), rule, str(ref.get("catalogue") or ""),
+            str(ref.get("source") or ""), str(episode_id or ref["episode"]),
+        )
+        token = str(issued.get("url") or "").split("/stream/", 1)[-1].split("/")[0]
+        playback = playback_stream.lookup(token)
+        if playback is None:
+            raise OfflineError("这一集的解析结果已失效")
+        url, kind = playback_stream.main_resource(playback)
+        return url, kind, playback.headers
+
+    return resolve
+
+
 class OfflineService:
     def __init__(self, db: Any) -> None:
         self.db = db
@@ -606,30 +630,122 @@ class OfflineService:
         jobs = [self.store.job(int(item["media_id"])) or {} for item in queue]
         return {"ok": True, "jobs": jobs, "queued": len(queue), "skipped": skipped}
 
+    def resume_queued_web_jobs(self) -> dict[str, Any]:
+        """把「排队中但没人接手」的网站任务重新排一个批次（启动/切账号后用）。
+
+        以前这类任务只能等 90 秒后被判失败、让用户回去一集一集点。源信息
+        （规则 + 片源 + 线路 + 集 ID）本来就存在任务行里，直接重新解析继续下就行。
+        已经有批次在跑时不动——避免和正在跑的队列抢同一批任务。
+        """
+        with self._web_batch_lock:
+            if any(thread.is_alive() for thread in _BATCH_THREADS):
+                return {"resumed": 0, "reason": "batch-running"}
+            busy_ids = set(_WEB_BATCH_PENDING)
+        queue: list[dict[str, Any]] = []
+        for job in self.store.active_jobs():
+            media_id = int(job["id"])
+            if media_id in busy_ids:
+                continue
+            if str(job.get("source_kind") or "") != "web":
+                continue
+            if str(job.get("status") or "") != "queued":
+                continue
+            try:
+                ref = self.web_ref(media_id)
+            except OfflineError:
+                continue
+            queue.append({
+                "media_id": media_id,
+                "episode_id": str(ref.get("episode") or ""),
+                "key": str(job.get("episode_key") or ""),
+                "ref": ref,
+            })
+        if not queue:
+            return {"resumed": 0}
+        epoch = self._batch_epoch
+        with self._web_batch_lock:
+            _WEB_BATCH_PENDING.update(int(item["media_id"]) for item in queue)
+        worker = threading.Thread(
+            target=self._run_web_batch,
+            args=(queue, lambda item: web_resolver(item["ref"])(str(item.get("episode_id") or "")), epoch),
+            kwargs={"by_item": True},
+            name="handbook-web-resume", daemon=True,
+        )
+        with self._web_batch_lock:
+            _BATCH_THREADS[:] = [thread for thread in _BATCH_THREADS if thread.is_alive()]
+            _BATCH_THREADS.append(worker)
+        worker.start()
+        return {"resumed": len(queue)}
+
     def _run_web_batch(self, queue: list[dict[str, Any]], resolve: Any, epoch: int, *, by_item: bool = False) -> None:
         try:
             self._run_web_batch_inner(queue, resolve, epoch, by_item=by_item)
         except Exception:  # noqa: BLE001 - 切账号/删库后线程不能带着异常炸掉
             return
 
+    def _parallel_episodes(self) -> int:
+        """一次批量同时下几集（设置 › 媒体库 › 同时下载集数，1 = 串行）。"""
+        try:
+            return max(1, min(5, int(self.config().get("parallel_episodes") or 1)))
+        except (TypeError, ValueError):
+            return 1
+
+    def _segment_workers(self) -> int:
+        """单集内同时抓几个分片（设置 › 媒体库 › 分片并发数）。"""
+        try:
+            return max(1, min(10, int(self.config().get("segment_workers") or 4)))
+        except (TypeError, ValueError):
+            return 4
+
     def _run_web_batch_inner(
         self, queue: list[dict[str, Any]], resolve: Any, epoch: int, *, by_item: bool = False,
     ) -> None:
+        parallel = min(self._parallel_episodes(), max(1, len(queue)))
+        if parallel <= 1:
+            for item in queue:
+                if not self._run_web_item(item, resolve, epoch, by_item):
+                    return
+            return
+        # 并行下几集：多个工人从同一份队列里取，取完就退。顺序不再严格保证，
+        # 所以默认值是 1（串行）——想要快就自己在设置里调，出了乱子也能调回来。
+        cursor = {"next": 0}
+        cursor_lock = threading.Lock()
+        stop = threading.Event()
+
+        def worker() -> None:
+            while not stop.is_set():
+                with cursor_lock:
+                    if cursor["next"] >= len(queue):
+                        return
+                    item = queue[cursor["next"]]
+                    cursor["next"] += 1
+                if not self._run_web_item(item, resolve, epoch, by_item):
+                    stop.set()
+                    return
+
+        threads = [threading.Thread(target=worker, daemon=True) for _ in range(parallel)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+    def _run_web_item(self, item: dict[str, Any], resolve: Any, epoch: int, by_item: bool) -> bool:
+        """处理队列里的一集；返回 False 表示整批该停手（切账号/删库）。"""
         owner = Path(self.db.path)
-        for item in queue:
-            # 批次跑着的时候用户切了账号 / 删了库：立刻停手，别把旧任务写进新库，
-            # 也别让两个库的任务号撞在一起。
-            if epoch != self._batch_epoch or not owner.exists():
-                return
-            media_id = int(item["media_id"])
-            # 这一集开始处理（无论成败）就算离开排队：后面 _sync 发现它还挂着
-            # 「排队」却不在名单里，就会把它当孤儿判失败。
-            with self._web_batch_lock:
-                self._web_batch_pending.discard(media_id)
+        # 批次跑着的时候用户切了账号 / 删了库：立刻停手，别把旧任务写进新库，
+        # 也别让两个库的任务号撞在一起。
+        if epoch != self._batch_epoch or not owner.exists():
+            return False
+        media_id = int(item["media_id"])
+        # 「名单里有它」= 这个任务归本批持有，从排队一直算到交出去为止。
+        # 以前是解析前就把它摘掉：解析要联网、要几秒，这期间状态还是「排队」，
+        # 而 updated_at 是旧的，别的请求一来按「排队太久」直接判死
+        # （2026-12-07 续排实测：resume 后 1 秒内就被判失败）。交给 finally 收尾。
+        try:
             job = self.store.job(media_id)
             # 排队期间被用户移除或改过状态：跳过，不把删掉的任务又拉起来。
             if not job or str(job.get("status") or "") != "queued":
-                continue
+                return True
             try:
                 # 普通批量：一条解析器服务整批（同一个规则/线路）。
                 # 整批重试：每集可能来自不同规则，按整条 item 交给它自己的解析器。
@@ -638,16 +754,21 @@ class OfflineService:
                 self.store.set_status(
                     media_id, "failed", error=f"解析这一集失败：{error}", allow_from=("queued",),
                 )
-                continue
+                return True
             if self.store.job(media_id) is None:
-                continue
+                return True
             self.store.set_status(
                 media_id, "downloading", error="", progress=0, allow_from=("queued",),
             )
+            web_download.set_segment_workers(self._segment_workers())
             folder = self._web_folder(media_id)
             web_download.clear_folder(folder)
             web_download.start(self._web_owner(), media_id, str(url), str(kind or ""), dict(headers or {}), folder)
             self._await_web_task(media_id, epoch)
+            return True
+        finally:
+            with self._web_batch_lock:
+                self._web_batch_pending.discard(media_id)
 
     def _await_web_task(self, media_id: int, epoch: int) -> None:
         """等当前这一集下完再开下一集；任务被移除或批次被叫停时立刻返回。"""
@@ -660,6 +781,14 @@ class OfflineService:
                 return
             status = str(task.snapshot().get("status") or "")
             if status in ("done", "failed"):
+                if status == "failed":
+                    # 下载器自己失败时，把它的原因写进任务行；否则下一拍 _sync 只会
+                    # 看到「没有任务」，给一句笼统的「下载已中断」，真正原因就丢了。
+                    reason = str(task.snapshot().get("error") or "").strip() or "下载失败"
+                    self.store.set_status(
+                        media_id, "failed", error=reason, allow_from=("downloading",),
+                    )
+                    return
                 if status == "done":
                     # 归档可能已经被心跳抢先在跑，甚至已经置成 ready：只在还在下载时推进。
                     updated = self.store.set_status(
@@ -857,24 +986,23 @@ class OfflineService:
             task = web_download.get(self._web_owner(), media_id)
             if task is None:
                 current = str(job.get("status") or "")
-                if current == "queued":
-                    with self._web_batch_lock:
-                        queued_live = media_id in self._web_batch_pending
-                    stale = _seconds_stale(job.get("updated_at") or "")
-                    # 名单里没有，也不等于就是孤儿：批次正在解析上一集、刚好轮到这个集
-                    # 之前会有几秒空档，跨进程的其它请求也可能慢半拍。给 90 秒宽限，
-                    # 真的没人接手再判失败，别再一次轮询就秒杀整队。
-                    if not queued_live:
-                        if stale > 90:
-                            self.store.set_status(
-                                media_id, "failed",
-                                error="排队太久没有开始，可能被打断了，请回到播放器重新点下载",
-                                allow_from=("queued",),
-                            )
-                        continue
-                    # 活批次里还没轮到的：排队线程会来取。只有久到不合理才判失败，
-                    # 否则正常排队会被误标成「下载已中断」。
+                with self._web_batch_lock:
+                    owned = media_id in self._web_batch_pending
+                stale = _seconds_stale(job.get("updated_at") or "")
+                # 名单里有它 = 批次正拿着（排队 / 正在解析 / 刚起下载，任务还没注册）。
+                # 这个空档里状态可能还停在「排队」或刚变成「下载中」，都不该判死；
+                # 只有久到离谱（15 分钟没动静）才收，防止线程真的挂了留下僵尸。
+                if owned and current in ("queued", "downloading"):
                     if stale > 900:
+                        self.store.set_status(
+                            media_id, "failed",
+                            error="排队太久没有开始，可能被打断了，请回到播放器重新点下载",
+                            allow_from=("queued", "downloading"),
+                        )
+                    continue
+                if current == "queued":
+                    # 名单里没有也不立刻判死：跨进程的请求可能慢半拍。给 90 秒宽限。
+                    if stale > 90:
                         self.store.set_status(
                             media_id, "failed",
                             error="排队太久没有开始，可能被打断了，请回到播放器重新点下载",
@@ -891,6 +1019,13 @@ class OfflineService:
                         self._schedule_archive(media_id)
                     continue
                 # 进程重启后线程没了，地址也只活在内存里，只能让人重新点一次。
+                from .observability import LOG
+
+                LOG.warning(
+                    "web job lost: id=%s progress=%s pending=%s threads=%s",
+                    media_id, job.get("progress"), media_id in self._web_batch_pending,
+                    sum(1 for t in _BATCH_THREADS if t.is_alive()),
+                )
                 self.store.set_status(
                     media_id, "failed",
                     error="下载已中断（程序重启或任务被清理），请回到播放器重新点「下载」",
@@ -2445,8 +2580,26 @@ def start_background_worker(
         stop_event = stop or threading.Event()
         _WORKER_STOP = stop_event
 
+    def resume_once() -> None:
+        try:
+            result = OfflineService(database_provider()).resume_queued_web_jobs()
+            if result.get("resumed"):
+                # 启动/切账号时把断掉的队列接回来，留一条记录方便排查「为什么自己开始下了」。
+                from .observability import LOG
+
+                LOG.info("offline resume: %s", result)
+        except Exception as error:  # noqa: BLE001 - 续排失败不能拖垮心跳
+            from .observability import LOG
+
+            LOG.warning("offline resume failed: %s", error)
+
+    # 进程刚起来时先续上上次没跑完的队列：必须在 serve_forever 之前做，
+    # 否则第一次 /api/offline/state 就可能把超过 90 秒的排队当成孤儿判失败。
+    resume_once()
+
     def loop() -> None:
         while not stop_event.wait(interval):
+            resume_once()
             try:
                 service = OfflineService(database_provider())
                 service.maybe_auto_check()

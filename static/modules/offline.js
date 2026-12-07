@@ -2113,6 +2113,9 @@ async function saveSubscriptionAutoDownload(event) {
 }
 
 const OFFLINE_EDIT_FIELDS = {
+  // 网站资源下载的并发（设置 › 媒体库）：和目录一起走「保存媒体库设置」。
+  parallel_episodes: ["offlineParallelEpisodes", 1],
+  segment_workers: ["offlineSegmentWorkers", 4],
   media_root: ["offlineMediaRoot", ""],
   download_root: ["offlineDownloadRoot", ""],
   screenshot_root: ["offlineScreenshotRoot", ""],
@@ -2130,6 +2133,7 @@ function readOfflineSettingsDraft() {
     const input = document.getElementById(id);
     const value = input.type === "checkbox" ? input.checked
       : input.type === "number" ? input.valueAsNumber
+      : input.dataset.numeric === "1" ? Number(input.value)
       : input.value.trim();
     return [key, value];
   }));

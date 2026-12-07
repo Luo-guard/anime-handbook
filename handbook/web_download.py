@@ -26,6 +26,21 @@ from urllib.parse import quote, urljoin, urlsplit
 
 # 分片并发：4 路已经能跑满一般家用带宽，再多容易被源站限速。
 SEGMENT_WORKERS = 4
+# 运行时可调（设置 › 媒体库 › 分片并发数）。为什么是模块级而不是构造参数：
+# start() 的签名有一堆测试替身按位置参数打桩，加参数会把它们全弄坏；
+# 而且同一时刻只有一批在跑，全局一个值就够。
+_SEGMENT_WORKERS = SEGMENT_WORKERS
+
+
+def set_segment_workers(count: int) -> int:
+    """设置单集下载时的分片并发数（1–10），返回实际生效值。"""
+    global _SEGMENT_WORKERS
+    try:
+        value = int(count)
+    except (TypeError, ValueError):
+        value = SEGMENT_WORKERS
+    _SEGMENT_WORKERS = max(1, min(10, value))
+    return _SEGMENT_WORKERS
 SEGMENT_RETRIES = 3
 RETRY_DELAYS = (1, 3, 9)
 TIMEOUT = 30
@@ -534,7 +549,7 @@ class WebTask:
                     with lock:
                         failures.append(str(error))
 
-        threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(SEGMENT_WORKERS, len(pending)))]
+        threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(_SEGMENT_WORKERS, len(pending)))]
         for thread in threads:
             thread.start()
         for thread in threads:

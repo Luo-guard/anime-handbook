@@ -32,6 +32,10 @@ DEFAULTS: dict[str, Any] = {
     "qb_category": DEFAULT_CATEGORY,
     "seed_after_done": True,
     "auto_follow": False,
+    # 网站资源下载的并发：一次批量同时下几集（1 = 串行，最稳）、
+    # 单集内同时抓几个分片。都只影响「网站资源」，qB 任务不受影响。
+    "parallel_episodes": 1,
+    "segment_workers": 4,
     "font_dir": "",
     "mikan_host": "",          # 空表示按 MIRRORS 顺序自动选
     "last_group": {},          # anime_id(字符串) -> 字幕组名
@@ -40,7 +44,13 @@ DEFAULTS: dict[str, Any] = {
 }
 
 _BOOLS = ("seed_after_done", "auto_follow")
-_INTS = {"qb_port": (1, 65535), "warn_size_gb": (1, 500), "low_space_gb": (1, 5000)}
+_INTS = {
+    "qb_port": (1, 65535),
+    "warn_size_gb": (1, 500),
+    "low_space_gb": (1, 5000),
+    "parallel_episodes": (1, 5),
+    "segment_workers": (1, 10),
+}
 _TEXTS = ("media_root", "download_root", "screenshot_root", "screenshot_name_format", "font_dir", "mikan_host", "qb_host", "qb_category")
 
 # 截图文件名模板：{episode} 集数、{time} 时间码、{date} 日期、{anime} 番名。

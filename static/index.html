@@ -1559,6 +1559,16 @@
               </select>
             </label>
 
+            <h3 class="settings-subsection-title">网站资源下载</h3>
+            <label class="offline-field offline-choice">
+              <span><strong>同时下载集数</strong><small>批量下载时一次并行下几集。1 集最稳；源站慢或容易断时别调高。改完立即生效。</small></span>
+              <select id="offlineParallelEpisodes" data-numeric="1"><option value="1">1 集</option><option value="2">2 集</option><option value="3">3 集</option><option value="4">4 集</option><option value="5">5 集</option></select>
+            </label>
+            <label class="offline-field offline-choice">
+              <span><strong>分片并发数</strong><small>单集内同时下载几个分片。默认 4；网络不稳时调低，网速富余时可以调高。</small></span>
+              <select id="offlineSegmentWorkers" data-numeric="1"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select>
+            </label>
+
             <h3 class="settings-subsection-title">文件目录</h3>
             <div class="offline-field offline-value-field" data-offline-value="media_root">
               <span><strong>媒体库目录</strong><small>已入库的视频保存在这里。修改目录后，已有视频仍保留在原处，可用迁移按钮复制过去。</small></span>
