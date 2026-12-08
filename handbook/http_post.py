@@ -1,6 +1,8 @@
 """Post route controller; transport and errors live on RequestHandler."""
 from __future__ import annotations
 from .http_context import (VideoLinks, _desktop, background_stem, base64, json, normalize_background_bytes, normalize_jump, re, safe_asset_id, save_collection, secrets, time, urlparse)
+from pathlib import Path
+
 from .http_support import validate_command_body
 from .assets import replace_background_bytes
 from .common import MAX_DETAIL_LINKS, MAX_SCREENSHOT_BODY_BYTES
@@ -376,6 +378,25 @@ class PostRoutes:
                     self.database.set_setting("custom_background_enabled", True)
                     self.database.set_setting("custom_background_version", version)
                 self.send_json({"ok": True, "version": version, "settings": self.database.get_settings()})
+            elif path == "/api/record-images/from-path":
+                # 剪贴板里只给了本地文件路径（QQ 截图常见）时，让本机自己把图读进来。
+                # 只接受图片扩展名、必须存在、小于 8 MB；不递归、不跟随目录。
+                raw = str(body.get("path") or "").strip()
+                candidate = Path(raw)
+                if not raw or not candidate.is_absolute():
+                    raise ValueError("需要一个绝对路径")
+                if candidate.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
+                    raise ValueError("只接受 PNG、JPG、WebP、BMP 图片")
+                if not candidate.is_file():
+                    raise ValueError("这个文件已经不在原处了")
+                if candidate.stat().st_size > 8 * 1024 * 1024:
+                    raise ValueError("记录图片不能超过 8 MB")
+                image = candidate.read_bytes()
+                image, extension = normalize_background_bytes(image)
+                self.record_image_root.mkdir(parents=True, exist_ok=True)
+                filename = f"record-{int(time.time() * 1000)}-{secrets.token_hex(5)}.{extension or 'png'}"
+                (self.record_image_root / filename).write_bytes(image)
+                self.send_json({"ok": True, "url": f"/api/record-images/{filename}"}, 201)
             elif path == "/api/record-images":
                 raw = str(body.get("data") or "")
                 match = re.fullmatch(

@@ -458,6 +458,24 @@ async function bmpToPng(file) {
   }
 }
 
+// QQ 截图的剪贴板有时只给 text/html，里面是 <img src="file:///C:/...">。
+// 浏览器读不了 file://，但电脑自己能读——把路径交给后端导入。
+function clipboardHtmlPaths(html) {
+  if (!html || html.toLowerCase().indexOf("file:") === -1) return [];
+  const found = [];
+  const pattern = /<img[^>]+src=["']([^"']+)["']/gi;
+  let match;
+  while ((match = pattern.exec(html))) {
+    const src = match[1].trim();
+    if (src.slice(0, 5).toLowerCase() !== "file:") continue;
+    let rest = src.slice(5);
+    while (rest.startsWith("/")) rest = rest.slice(1);
+    const path = decodeURIComponent(rest).split("/").join("\\");
+    if (path && !found.includes(path)) found.push(path);
+  }
+  return found;
+}
+
 // 把 <img src="data:image/png;base64,..."> 变成 File；顺手把 BMP（部分剪贴板给这个）
 // 转成 PNG，浏览器和后端都认。
 function htmlDataImages(html) {
@@ -483,18 +501,72 @@ function htmlDataImages(html) {
 
 // Ctrl+V 直接贴图。剪贴板里没有图片就不拦，纯文字粘贴仍走浏览器默认行为；
 // 图文同时存在时先把文字补到光标处，再插入图片。
+function describeClipboard(data) {
+  if (!data) return "拿不到剪贴板数据";
+  const types = [...(data.types || [])];
+  const items = [...(data.items || [])].map(item => `${item.kind}:${item.type || "空"}`);
+  return `类型 [${types.join(", ") || "空"}]，条目 [${items.join(", ") || "空"}]，文件 ${(data.files || []).length} 个`;
+}
+
 function bindRecordImagePaste(textarea, { onProgress, onError, onSuccess } = {}) {
   if (!textarea) return;
   textarea.addEventListener("paste", async event => {
-    const files = clipboardImageFiles(event, onError);
-    if (!files.length) return;
-    event.preventDefault();
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const plain = String(event.clipboardData?.getData("text/plain") || "");
-    if (plain) textarea.setRangeText(plain, start, end, "end");
-    await insertRecordImageFiles(files, textarea, { onProgress, onError, onSuccess });
+    const handled = await handlePasteImages(event, textarea, { onProgress, onError, onSuccess });
+    if (handled) return;
+    // 纯文字粘贴照旧交给浏览器；但如果剪贴板看着是图片却认不出来，要说清楚，
+    // 否则用户看到的只是「Ctrl+V 没反应」。
+    const data = event.clipboardData;
+    const html = String(data?.getData("text/html") || "");
+    const looksLikeImage = [...(data?.types || [])].some(type => /image|files/i.test(type))
+      || /<img/i.test(html);
+    if (looksLikeImage) {
+      onError?.(`没认出剪贴板里的图片（${describeClipboard(data)}）`);
+      event.preventDefault();
+    }
   });
+}
+
+// 三种来源依次尝试：文件对象 → data URI → 本地文件路径（QQ 截图常见）。
+// 返回 true 表示已经接管这次粘贴。
+async function handlePasteImages(event, textarea, options = {}) {
+  const data = event.clipboardData;
+  const files = clipboardImageFiles(event, options.onError);
+  if (files.length) {
+    event.preventDefault();
+    const plain = String(data?.getData("text/plain") || "");
+    if (plain) textarea.setRangeText(plain, textarea.selectionStart, textarea.selectionEnd, "end");
+    await insertRecordImageFiles(files, textarea, options);
+    return true;
+  }
+  const paths = clipboardHtmlPaths(String(data?.getData("text/html") || ""));
+  if (paths.length) {
+    event.preventDefault();
+    await insertRecordImagePaths(paths, textarea, options);
+    return true;
+  }
+  return false;
+}
+
+// 后端按路径把本机图片读进来（浏览器读不了 file://，电脑自己可以）。
+async function insertRecordImagePaths(paths, textarea, { onProgress = toast, onError = message => toast(message, "error"), onSuccess = toast } = {}) {
+  const inserts = [];
+  try {
+    for (const path of paths.slice(0, 9)) {
+      onProgress("正在插入图片");
+      const result = await api("/api/record-images/from-path", {
+        method: "POST",
+        body: JSON.stringify({ path }),
+      });
+      const name = path.split(/[\\/]/).pop() || "粘贴图片";
+      inserts.push(`![${name}](${result.url})`);
+    }
+  } catch (error) {
+    onError(error.message || "读取本地图片失败");
+    return;
+  }
+  if (!textarea.isConnected) return;
+  textarea.setRangeText(inserts.join("\n"), textarea.selectionStart, textarea.selectionEnd, "end");
+  onSuccess(inserts.length > 1 ? `已插入 ${inserts.length} 张图片` : "已插入图片");
 }
 
 async function insertRecordImageFiles(files, textarea, {onError = message => toast(message, "error"), ...uploadOptions} = {}) {
@@ -756,14 +828,25 @@ $("#notePasteButton")?.addEventListener("click", async () => {
   }
 });
 
+// 最外层的兜底：记录面板开着，但焦点在页面空白处、按钮或弹窗本身上时，
+// 粘贴事件只会冒泡到 document，谁也接不到——这才是「Ctrl+V 完全没反应」的常见原因。
+document.addEventListener("paste", async (event) => {
+  if (event.defaultPrevented) return;
+  const textarea = $("#noteContent");
+  if (!textarea || noteComposer.classList.contains("hidden")) return;
+  const target = event.target;
+  if (target === textarea) return;
+  if (target instanceof Element && target.closest("input, textarea, [contenteditable='true']")) return;
+  textarea.focus();
+  await handlePasteImages(event, textarea, { onSuccess: () => saveNoteDraft() });
+});
+
 noteComposer.addEventListener("paste", async (event) => {
   const textarea = $("#noteContent");
   if (!textarea || event.target === textarea) return;
-  const files = clipboardImageFiles(event, message => toast(message, "error"));
-  if (!files.length) return;
-  event.preventDefault();
+  if (event.defaultPrevented) return;
   textarea.focus();
-  await insertRecordImageFiles(files, textarea, { onSuccess: () => saveNoteDraft() });
+  await handlePasteImages(event, textarea, { onSuccess: () => saveNoteDraft() });
 });
 
 noteComposer.addEventListener("submit", async (event) => {
