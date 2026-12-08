@@ -4927,7 +4927,8 @@ dialog.modal.collect-search-modal { width: min(880px, calc(100vw - 28px)); max-h
 .offline-setting-tools .offline-status:empty { margin: 0; min-height: 0; }
 .offline-settings-actions .primary-button { margin-inline-start: auto; }
 #offlineSettingsDraftStatus { color: var(--green-800); font-size: 13px; }
-.settings-modal:not(.settings-searching):has([data-settings-tab="offline"].active) > .modal-frame > .modal-actions,
+/* 媒体库不再单独藏页脚：保存按钮固定在右下角，只是换文案。
+   搜索时仍然收起，避免挡住结果列表。 */
 .settings-modal.settings-searching:has(.offline-search-section:only-child) > .modal-frame > .modal-actions { display: none; }
 
 @media (max-width: 520px) {
@@ -7961,3 +7962,11 @@ body.schedule-picking [data-floating-view="schedule"] {
 .picker-rule-manager small { color: var(--muted); }
 .picker-rule-list { margin-top: 0; max-height: min(30vh, 260px); }
 .picker-rule-manager .online-rule-row { background: var(--background); }
+
+/* 媒体库页脚：左边草稿状态、右边按钮，和「保存设置」同一个位置 */
+.settings-modal > .modal-frame > .modal-actions { gap: 10px; }
+.save-bar-status { margin-inline-end: auto; color: var(--green-800); font-size: 12.5px; }
+.save-bar-status[hidden] { display: none; }
+
+/* 保存按钮搬走后，这块只在有错误信息或「重新读取」时才出现，否则收起别留空条 */
+.offline-settings-actions:not(:has(.offline-status:not(:empty))):not(:has(#offlineReloadSettings:not([hidden]))) { display: none; }

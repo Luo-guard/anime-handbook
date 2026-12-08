@@ -180,7 +180,7 @@ function renderOfflineLibrary(data){
  if(data.error==='noAccess'){hint.textContent='目录访问权限已失效（重装应用或目录被移动），请重新选择。';hint.classList.add('is-error');list.innerHTML=pickHtml;summary.textContent='权限失效';return}
  if(data.error){hint.textContent='扫描失败：'+(data.message||'目录读不出来，换个位置再试。');hint.classList.add('is-error');list.innerHTML=pickHtml;summary.textContent='扫描失败';return}
  hint.classList.remove('is-error');
- hint.textContent='包含两部分：播放器里「下载本集」保存的视频，以及你从电脑端 media 拷进来并授权的手账文件夹；其他视频会被过滤。';
+ hint.textContent='包含三部分：播放器里「下载本集」保存的、从电脑视频库下载到手机的，以及你从电脑 media 拷进来并授权的手账文件夹。';
  const folders=Array.isArray(data.folders)?data.folders:[];
  if(!folders.length){list.innerHTML=`<div class="empty">这里还没有手账离线视频。<br>把电脑端「media」里已整理的番剧文件夹拷到手机，${pickHtml}</div>`;summary.textContent='没有离线视频';return}
  let total=0;folders.forEach(f=>total+=(f.files||[]).length);

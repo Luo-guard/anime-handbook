@@ -8,6 +8,7 @@ import android.database.Cursor;
 import android.provider.DocumentsContract;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Environment;
 import android.util.Rational;
 import android.view.View;
 import android.webkit.JavascriptInterface;
@@ -375,24 +376,30 @@ final class MobilePlayerHost extends WebChromeClient {
     JSONObject result = new JSONObject();
     try {
       String raw = mediaPrefs.getString("root", "");
-      if (raw.isEmpty()) { result.put("error", "notSet"); deliverScan(result); return; }
-      Uri tree = Uri.parse(raw);
-      JSONObject payload = new JSONObject();
-      payload.put("name", rootName(raw));
       JSONArray folders = new JSONArray();
       int[] ignored = {0};
-      try {
-        for (JSONObject doc : childDocs(tree, DocumentsContract.getTreeDocumentId(tree))) {
-          if (!DocumentIsDirectory(doc)) { ignored[0] += 1; continue; }
-          JSONObject folder = scanFolder(tree, doc, ignored);
-          if (folder != null && folder.getJSONArray("files").length() > 0) folders.put(folder);
+      if (!raw.isEmpty()) {
+        Uri tree = Uri.parse(raw);
+        try {
+          for (JSONObject doc : childDocs(tree, DocumentsContract.getTreeDocumentId(tree))) {
+            if (!DocumentIsDirectory(doc)) { ignored[0] += 1; continue; }
+            JSONObject folder = scanFolder(tree, doc, ignored);
+            if (folder != null && folder.getJSONArray("files").length() > 0) folders.put(folder);
+          }
+        } catch (Exception permissionLost) {
+          result.put("error", "noAccess");
+          deliverScan(result);
+          return;
         }
-      } catch (Exception permissionLost) {
-        result.put("error", "noAccess");
+      }
+      // 「下载本集」和「从电脑下载」都不依赖用户选的目录，没授权也要能看见。
+      scanDownloaded(folders, ignored);
+      scanPcVideos(folders, ignored);
+      if (folders.length() == 0 && raw.isEmpty()) {
+        result.put("error", "notSet");
         deliverScan(result);
         return;
       }
-      scanDownloaded(folders, ignored);
       result.put("folders", folders);
       result.put("ignored", ignored[0]);
     } catch (Exception failure) {
@@ -405,6 +412,56 @@ final class MobilePlayerHost extends WebChromeClient {
   }
 
   /** 扫描 App 自己的下载目录（与 SAF 目录同构：番名 [bgm-编号]/番名 - 01.mp4）。 */
+  /**
+   * 「从电脑下载」的视频：DownloadManager 存进应用私有目录，相册和别的应用都看不到，
+   * 所以必须在这里主动登记，否则用户在「本机视频」里根本找不到。
+   * 文件名形如「番名 第 01 集.mp4」，按「番名」分组。
+   */
+  private void scanPcVideos(JSONArray folders, int[] ignored) {
+    try {
+      File dir = new File(activity.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "pc");
+      File[] children = dir.listFiles();
+      if (children == null) return;
+      java.util.Map<String, JSONObject> groups = new java.util.LinkedHashMap<>();
+      java.util.Arrays.sort(children, (a, b) -> a.getName().compareTo(b.getName()));
+      for (File child : children) {
+        if (child == null || !child.isFile() || child.length() <= 0) continue;
+        String mime = downloadedMime(child.getName());
+        if (mime == null) { ignored[0] += 1; continue; }
+        String token = mediaServer.registerFile(child, mime);
+        if (token == null) { ignored[0] += 1; continue; }
+        String title = child.getName().replaceFirst("(?i)\\.[a-z0-9]{2,5}$", "");
+        int episode = 0;
+        java.util.regex.Matcher number = java.util.regex.Pattern
+          .compile("第\\s*0*(\\d{1,4})\\s*集").matcher(title);
+        if (number.find()) {
+          episode = Integer.parseInt(number.group(1));
+          title = title.substring(0, number.start()).trim();
+        }
+        if (title.isEmpty()) title = "电脑下载";
+        JSONObject folder = groups.get(title);
+        if (folder == null) {
+          folder = new JSONObject();
+          folder.put("name", title);
+          folder.put("clean", title);
+          folder.put("animeId", 0);
+          folder.put("files", new JSONArray());
+          groups.put(title, folder);
+        }
+        JSONObject file = new JSONObject();
+        file.put("name", child.getName());
+        file.put("episode", episode);
+        file.put("token", token);
+        file.put("url", "http://127.0.0.1:" + mediaServer.port() + "/m/" + token);
+        file.put("downloaded", true);
+        folder.getJSONArray("files").put(file);
+      }
+      for (JSONObject folder : groups.values()) folders.put(folder);
+    } catch (Exception error) {
+      ignored[0] += 1;
+    }
+  }
+
   private void scanDownloaded(JSONArray folders, int[] ignored) throws Exception {
     File root = downloader.root();
     File[] dirs = root == null ? null : root.listFiles();

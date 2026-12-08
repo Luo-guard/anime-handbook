@@ -1697,13 +1697,8 @@
             </div>
 
             <div class="offline-settings-actions">
-              <div>
-                <span><strong>保存状态</strong><small>目录、截图和下载器设置使用此处的保存按钮。</small></span>
-                <div id="offlineSettingsDraftStatus" role="status">读取设置中…</div>
-                <p class="offline-status" id="offlineSettingsStatus" role="status"></p>
-              </div>
+              <p class="offline-status" id="offlineSettingsStatus" role="status"></p>
               <button type="button" class="secondary-button compact-button" id="offlineReloadSettings" hidden>重新读取</button>
-              <button type="button" class="primary-button" id="offlineSaveSettings" disabled>保存媒体库设置</button>
             </div>
           </div>
           <div class="settings-section-title" data-settings-section="sharing">账号与同步</div>
@@ -1793,6 +1788,8 @@
           </div>
         </div>
         <div class="modal-actions">
+          <span class="save-bar-status" id="offlineSettingsDraftStatus" role="status" hidden></span>
+          <button class="primary-button hidden" type="button" id="offlineSaveSettings" disabled>保存媒体库设置</button>
           <button class="primary-button" type="button" id="saveSettings">保存设置</button>
         </div>
       </form>

@@ -1074,6 +1074,12 @@ function syncSettingsNavigation(preview = false) {
 function switchSettingsTab(tab) {
   $$(".settings-group").forEach((group) => group.classList.toggle("hidden", group.dataset.settingsGroup !== tab));
   $$("[data-settings-tab]").forEach((button) => button.classList.toggle("active", button.dataset.settingsTab === tab));
+  // 右下角只保留一个保存按钮：媒体库那一栏换成它自己的保存动作，其余栏位仍是「保存设置」。
+  const offline = tab === "offline";
+  $("#offlineSaveSettings")?.classList.toggle("hidden", !offline);
+  $("#saveSettings")?.classList.toggle("hidden", offline);
+  const draft = $("#offlineSettingsDraftStatus");
+  if (draft) draft.hidden = !offline;
   $("#settingsModal").scrollTop = 0;
   if (tab === "playback") window.onlinePlayback?.loadRuleCatalogue();
 }

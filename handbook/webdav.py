@@ -164,15 +164,31 @@ class WebDAVSyncService:
         if content_type:
             headers["Content-Type"] = content_type
         request = urllib.request.Request(WebDAVSyncService._url(str(config["url"]), relative), data=body, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(request, timeout=25) as response:
+
+        def send(opener=None):
+            open_with = opener.open if opener else urllib.request.urlopen
+            with open_with(request, timeout=25) as response:
                 if response_headers is not None:
                     response_headers.update({"etag": str(response.headers.get("ETag") or "")})
                 return int(response.status), response.read()
+
+        try:
+            return send()
         except urllib.error.HTTPError as error:
             return int(error.code), error.read()
         except urllib.error.URLError as error:
-            raise ValueError(f"无法连接坚果云：{error.reason}") from error
+            # 有些启动方式会带进失效的 HTTP(S)_PROXY（连本机代理被拒：10061）。
+            # 坚果云直连本来就能通，这里绕过代理再试一次，别让一次环境问题卡住同步。
+            reason = str(getattr(error, "reason", error))
+            if any(hint in reason.lower() for hint in ("10061", "refused", "积极拒绝")):
+                direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                try:
+                    return send(direct)
+                except urllib.error.HTTPError as retry_error:
+                    return int(retry_error.code), retry_error.read()
+                except urllib.error.URLError as retry_error:
+                    error = retry_error
+            raise ValueError(f"无法连接坚果云：{getattr(error, 'reason', error)}") from error
 
     @staticmethod
     def _remote_probe(config: dict[str, Any], account_id: str) -> tuple[int, str]:
