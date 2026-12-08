@@ -103,6 +103,30 @@ class MobileGalleryTest(unittest.TestCase):
         self.assertEqual(state["links"], [])
         self.assertTrue(any("Tailscale" in item for item in state["warnings"]))
 
+    def test_funnel_url_is_parsed_from_cli(self):
+        """Funnel 开着时把公网地址拼出来；端口对不上就不认。"""
+        payload = json.dumps({
+            "Web": {"desktop-2bf4r3b.tail28ed71.ts.net:8443": {
+                "Handlers": {"/": {"Proxy": "http://127.0.0.1:43128"}},
+            }},
+        })
+
+        class Result:
+            stdout = payload
+
+        mobile_gallery._FUNNEL_CACHE.update({"at": 0, "url": ""})
+        with patch.object(mobile_gallery.subprocess, "run", lambda *a, **k: Result()):
+            self.assertEqual(
+                mobile_gallery.funnel_url(), "https://desktop-2bf4r3b.tail28ed71.ts.net:8443/",
+            )
+
+        # 代理指向别的端口：不是我们的，不能当成公网地址
+        other = json.dumps({"Web": {"x.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:9999"}}}}})
+        Result.stdout = other
+        mobile_gallery._FUNNEL_CACHE.update({"at": 0, "url": ""})
+        with patch.object(mobile_gallery.subprocess, "run", lambda *a, **k: Result()):
+            self.assertEqual(mobile_gallery.funnel_url(), "")
+
     def test_token_is_stable_across_calls(self):
         self.assertEqual(self.token, mobile_gallery.token(self.root))
 

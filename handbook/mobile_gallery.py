@@ -15,6 +15,7 @@ import json
 import mimetypes
 import secrets
 import socket
+import subprocess
 import threading
 import time
 import zipfile
@@ -267,7 +268,7 @@ MODES = ("off", "lan", "tailscale", "both")
 MODE_LABELS = {"off": "关闭", "lan": "局域网", "tailscale": "Tailscale", "both": "局域网 + Tailscale"}
 
 # 真正在监听的地址：[(kind, host, port)]
-_BOUND: list[tuple[str, str, int]] = []
+_BOUND: list[tuple[str, str, int, bool]] = []
 _MODE = "off"
 _WARNINGS: list[str] = []
 
@@ -298,7 +299,7 @@ def tailscale_ip() -> str:
     return ""
 
 
-def _bind(host: str, port: int, kind: str, warnings: list[str]) -> None:
+def _bind(host: str, port: int, kind: str, warnings: list[str], *, visible: bool = True) -> None:
     # 切换模式时上一个监听刚关掉，Windows 可能还没释放端口；给几次机会，
     # 否则用户会看到「刚切过去就说端口没起来」，再切一次又好了。
     server = None
@@ -317,7 +318,7 @@ def _bind(host: str, port: int, kind: str, warnings: list[str]) -> None:
     server.asset_root_provider = _PROVIDER  # type: ignore[attr-defined]
     threading.Thread(target=server.serve_forever, name=f"handbook-mobile-{kind}", daemon=True).start()
     _SERVERS.append(server)
-    _BOUND.append((kind, host, int(server.server_address[1])))
+    _BOUND.append((kind, host, int(server.server_address[1]), visible))
 
 
 _PROVIDER: Callable[[], str] | None = None
@@ -354,6 +355,9 @@ def apply(mode: str, asset_root_provider: Callable[[], str], port: int = DEFAULT
                 warnings.append("没连上网络，只能本机访问")
         else:
             warnings.append("没找到局域网地址，检查一下是不是没连 Wi-Fi")
+    if mode != "off":
+        # 回环给本机和 Funnel 用，不当作手机链接显示。
+        _bind("127.0.0.1", port, "local", warnings, visible=False)
     if mode in ("tailscale", "both"):
         host = tailscale_ip()
         if host:
@@ -362,6 +366,47 @@ def apply(mode: str, asset_root_provider: Callable[[], str], port: int = DEFAULT
             warnings.append("Tailscale 没在运行，找不到 100.x 地址")
     _WARNINGS = warnings
     return status(asset_root_provider())
+
+
+_FUNNEL_CACHE: dict[str, Any] = {"at": 0.0, "url": ""}
+_FUNNEL_TTL = 20.0
+
+
+def _tailscale_exe() -> str:
+    for candidate in (
+        r"C://Program Files//Tailscale//tailscale.exe",
+        r"C://Program Files (x86)//Tailscale//tailscale.exe",
+    ):
+        if Path(candidate).is_file():
+            return candidate
+    return "tailscale"
+
+
+def funnel_url(port: int = DEFAULT_PORT) -> str:
+    """Funnel 开着的话返回公网地址（https://机器名.tailnet.ts.net[:端口]/）。
+
+    每次问 CLI 要 2 秒，所以缓存 20 秒；拿不到就当没开，不影响其它链接。
+    """
+    now = time.time()
+    if now - float(_FUNNEL_CACHE.get("at") or 0) < _FUNNEL_TTL:
+        return str(_FUNNEL_CACHE.get("url") or "")
+    url = ""
+    try:
+        result = subprocess.run(
+            [_tailscale_exe(), "funnel", "status", "--json"],
+            capture_output=True, text=True, timeout=2.5,
+        )
+        config = json.loads(result.stdout or "{}")
+        for host, entry in (config.get("Web") or {}).items():
+            handlers = (entry or {}).get("Handlers") or {}
+            target = str((handlers.get("/") or {}).get("Proxy") or "")
+            if target and str(port) in target:
+                url = f"https://{host}/"
+                break
+    except (OSError, ValueError, subprocess.SubprocessError):
+        url = ""
+    _FUNNEL_CACHE.update({"at": now, "url": url})
+    return url
 
 
 def status(asset_root: str | Path) -> dict[str, Any]:
@@ -373,8 +418,12 @@ def status(asset_root: str | Path) -> dict[str, Any]:
             "label": MODE_LABELS.get(kind, kind),
             "url": f"http://{host}:{port}/{token_value}/",
         }
-        for kind, host, port in _BOUND
+        for kind, host, port, visible in _BOUND
+        if visible
     ]
+    public = funnel_url()
+    if public:
+        links.append({"kind": "funnel", "label": "公网", "url": f"{public}{token_value}/"})
     return {"mode": _MODE, "links": links, "warnings": list(_WARNINGS), "port": DEFAULT_PORT}
 
 

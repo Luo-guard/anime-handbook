@@ -3,6 +3,29 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-12-08（公网入口：Tailscale Funnel 支持，手机不装任何东西）
+
+### 为什么不把 Tailscale 打进 APK
+要在 Android 里跑 Go 写的 VPN 客户端（libtailscale + gomobile + VpnService + 登录授权 + DNS/路由接管），
+等于在 App 里再造一个 Tailscale，收益只是「少装一个 App」，不划算。
+
+### 改用 Funnel：电脑公开，手机什么也不装
+- 每种非 off 模式都额外绑 `127.0.0.1`（`_bind(..., visible=False)`），Funnel 转发目标固定可用；
+  回环不进手机链接列表。
+- 新增 `funnel_url()`：读 `tailscale funnel status --json`，找到代理到 43128 的 Web 入口，
+  拼成 `https://<机器名>.<tailnet>.ts.net[:端口]/`，缓存 20 秒；CLI 不在/没开就当没有。
+- `status().links` 会在末尾追加一条「公网」链接，弹窗直接可复制。
+
+### 还差一步（账号级，需要你在浏览器点一下）
+`tailscale funnel --bg --https=8443 http://127.0.0.1:43128` 返回：
+**Funnel is not enabled on your tailnet**，需要先访问
+`https://login.tailscale.com/f/funnel?node=n399MUE5wT11CNTRL` 打开开关，
+然后再执行上面的命令，公网地址即 `https://desktop-2bf4r3b.tail28ed71.ts.net:8443/<口令>/`。
+
+### 验证
+- 单测 9 条全过，新增 `test_funnel_url_is_parsed_from_cli`（含端口不匹配的负例）。
+- 重启后 43128 三个地址都在听（10.x / 100.x / 127.0.0.1），回环取图 200 / 12 张。
+
 ## 2026-12-08（安卓版内置「电脑图片库」入口，v1.0.29）
 
 需求：不想在手机上多装一个 Tailscale，也不想专门开浏览器——直接在手账安卓版里翻电脑的截图。
