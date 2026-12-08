@@ -43,7 +43,19 @@ class PatchRoutes:
                     self.sweep_record_images_later()
                 self.send_json({"ok": updated}, 200 if updated else 404)
             elif path == "/api/settings":
-                save_settings(self, body)
+                def _sync_mobile_gallery(saved, _response, handler=self):
+                    # 手机查看的开关改完立刻生效：关掉就停监听，换模式就重绑网卡。
+                    from . import mobile_gallery
+
+                    mobile_gallery.apply(
+                        str(saved.get("mobile_gallery_mode") or "off"),
+                        lambda: str(handler.database.asset_root),
+                    )
+
+                save_settings(
+                    self, body,
+                    after_save=_sync_mobile_gallery if "mobile_gallery_mode" in body else None,
+                )
             elif path.startswith("/api/rankings/"):
                 parts = path.split("/")
                 board_id = int(parts[3])

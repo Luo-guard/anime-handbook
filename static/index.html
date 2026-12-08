@@ -748,10 +748,10 @@
         <button type="button" class="modal-close" id="mobileShareClose" aria-label="关闭">×</button>
         <p class="eyebrow">PHONE</p>
         <h2>手机看图片库</h2>
-        <p class="page-subtitle">手机和电脑连同一个 Wi-Fi，用浏览器打开下面的地址。手机上只能看和下载截图，改不了任何东西。</p>
-        <p class="mobile-share-url" id="mobileShareUrl">读取中…</p>
+        <p class="page-subtitle">手机浏览器打开下面任一地址即可，只能看和下载截图，改不了任何东西。局域网要同一个 Wi-Fi；Tailscale 需要手机也装并登录同一账号，在外网也能用。</p>
+        <div class="mobile-share-links" id="mobileShareLinks"></div>
+        <p class="mobile-share-empty hidden" id="mobileShareEmpty">读取中…</p>
         <div class="modal-actions">
-          <button type="button" class="secondary-button" id="mobileShareCopy">复制链接</button>
           <button type="button" class="primary-button" id="mobileShareDone">知道了</button>
         </div>
         <p class="mobile-share-note">打不开时先确认在同一个 Wi-Fi；第一次连可能要在 Windows 防火墙弹窗里允许「专用网络」。</p>
@@ -1582,6 +1582,17 @@
             <label class="offline-field offline-choice">
               <span><strong>分片并发数</strong><small>单集内同时下载几个分片。默认 4；网络不稳时调低，网速富余时可以调高。</small></span>
               <select id="offlineSegmentWorkers" data-numeric="1"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select>
+            </label>
+
+            <h3 class="settings-subsection-title">手机查看</h3>
+            <label class="offline-field offline-choice">
+              <span><strong>手机看图片库</strong><small>用手机浏览器看电脑里的截图。局域网只在同一 Wi-Fi 下能连；Tailscale 需要手机也装并登录同一账号，可以在外网用。改完立即生效。</small><small id="mobileGalleryStatus" class="setting-status" hidden></small></span>
+              <select id="mobileGalleryMode">
+                <option value="off">关闭</option>
+                <option value="lan">仅局域网</option>
+                <option value="tailscale">仅 Tailscale</option>
+                <option value="both">局域网 + Tailscale</option>
+              </select>
             </label>
 
             <h3 class="settings-subsection-title">文件目录</h3>

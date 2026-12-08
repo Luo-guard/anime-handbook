@@ -226,6 +226,7 @@ def _normalize_settings(body, settings):
         "schedule_card_fields",
         "auto_open_offline_enabled",
         "auto_open_offline_collections",
+        "mobile_gallery_mode",
         "library_sidebar",
     }
     balance_initial = (
@@ -370,6 +371,10 @@ def _normalize_settings(body, settings):
                 value = bool(value)
             elif key == "show_custom_move_button_without_collections":
                 value = bool(value)
+            elif key == "mobile_gallery_mode":
+                value = str(value or "off")
+                if value not in ("off", "lan", "tailscale", "both"):
+                    raise ValueError("手机查看方式取值无效")
             elif key == "library_sidebar":
                 value = str(value or "show")
                 if value not in ("show", "hide", "auto"):
@@ -628,11 +633,15 @@ def _save_settings_values(self, body, effects):
     }
 
 
-def save_settings(self, body):
+def save_settings(self, body, after_save=None):
     # External launcher changes remain reversible until the DB commit succeeds.
     # Build the reply inside the transaction too: a failed stats/list query must
     # not turn a rejected save into partially persisted settings.
     with ExitStack() as effects:
         with self.database.transaction():
             response = _save_settings_values(self, body, effects)
+    # 有些设置要顺手改运行状态（比如手机查看要重绑网卡）。必须在回包之前做完，
+    # 否则前端收到成功就立刻来查状态，会撞上还没切完的中间态。
+    if after_save is not None:
+        after_save(body, response)
     self.send_json(response)

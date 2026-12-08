@@ -76,6 +76,47 @@ def require_active_profile_write_access(*, bind_unbound: bool = True) -> None:
         raise PermissionError(issue)
 
 
+# 进程内只保留一份引用：锁的句柄一关，别的进程就能抢到。
+_INSTANCE_LOCK: Any = None
+
+
+def acquire_single_instance() -> bool:
+    """抢一个独占的锁文件，保证同时只有一个实例在跑。
+
+    Windows 的 SO_REUSEADDR 允许两个进程绑同一个端口，健康检查又是「先查后用」，
+    两次启动撞在一起时两边都会绑上，请求被随机分到不同进程——设置改了「没生效」、
+    这边判失败那边还在下，都是这么来的。
+    """
+    global _INSTANCE_LOCK
+    if _INSTANCE_LOCK is not None:
+        return True
+    path = Path(DATA_ROOT) / ".instance.lock"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(path, "a+b")
+    except OSError:
+        return True  # 拿不到锁文件就别拦着启动
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return False
+    handle.seek(0)
+    handle.truncate()
+    handle.write(str(os.getpid()).encode("ascii", "ignore"))
+    handle.flush()
+    _INSTANCE_LOCK = handle
+    return True
+
+
 def server_is_running() -> bool:
     try:
         with urllib.request.urlopen(
@@ -198,7 +239,7 @@ def main(*, open_browser: bool = True) -> None:
     # 超分扩展（NijiLucid 等）在 127.0.0.1 上会被判 "Blocked"，换域名即可正常注入。
     # 监听地址仍是 HOST，两个域名指向同一台本机服务。
     url = f"http://localhost:{PORT}"
-    if server_is_running():
+    if not acquire_single_instance() or server_is_running():
         if open_browser:
             webbrowser.open(url)
         close_logging()
@@ -223,7 +264,11 @@ def main(*, open_browser: bool = True) -> None:
     # 手机看图：另开一个只读端口监听局域网，主服务仍然只听 127.0.0.1。
     try:
         from . import mobile_gallery
-        mobile_gallery.start(lambda: str(DATABASE.asset_root))
+
+        mobile_gallery.apply(
+            str(DATABASE.get_settings().get("mobile_gallery_mode") or "lan"),
+            lambda: str(DATABASE.asset_root),
+        )
     except Exception:  # noqa: BLE001 - 端口被占/没有网卡时不该影响主程序启动
         pass
     SYNC.start_background()

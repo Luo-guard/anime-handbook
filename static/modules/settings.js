@@ -227,6 +227,7 @@ function renderSettingsPanels() {
   $("#detailCommentsTabInput").checked = state.settings.detail_comments_tab === true;
   $("#detailCommentsVisibleInput").checked = state.settings.detail_comments_visible !== false;
   $("#playbackAutoNextInput").checked = state.settings.player_autoplay_next !== false;
+  $("#mobileGalleryMode").value = state.settings.mobile_gallery_mode || "lan";
   $("#detailRecordsTabInput").checked = state.settings.detail_records_tab !== false;
   $$("#detailCommentTypesInput input").forEach(input => { input.checked = commentTypes.includes(input.value); });
   $("#episodePlaybackSourceInput").value = episodeGestureConfig().playbackSource;

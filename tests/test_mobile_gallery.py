@@ -14,6 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 from handbook import mobile_gallery, offline_config
 
@@ -36,11 +37,13 @@ class MobileGalleryTest(unittest.TestCase):
         folder.mkdir(parents=True)
         make_png(folder / "第 01 集_00-01.png")
         self.token = mobile_gallery.token(self.root)
-        server = mobile_gallery.start(lambda: str(self.root), 0)
-        if server is None:
+        # 真的按「局域网」绑网卡会绑到本机 LAN 地址，测试连不上；这里把它当成回环。
+        with patch.object(mobile_gallery, "lan_ip", lambda: "127.0.0.1"):
+            state = mobile_gallery.apply("lan", lambda: str(self.root), 0)
+        if not state["links"]:
             self.skipTest("端口起不来")
-        self.port = server.server_address[1]
-        self.base = f"http://127.0.0.1:{self.port}/{self.token}/"
+        self.base = state["links"][0]["url"]
+        self.port = int(state["port"]) if state["port"] != mobile_gallery.DEFAULT_PORT else int(self.base.split(":")[2].split("/")[0])
         time.sleep(0.2)
 
     def tearDown(self):
@@ -76,6 +79,29 @@ class MobileGalleryTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(self.base + "img?p=" + evil, timeout=5)
         self.assertEqual(caught.exception.code, 404)
+
+    def test_off_mode_closes_everything(self):
+        state = mobile_gallery.apply("off", lambda: str(self.root), 0)
+        self.assertEqual(state["mode"], "off")
+        self.assertEqual(state["links"], [])
+        self.assertFalse(mobile_gallery.running())
+
+    def test_both_mode_binds_lan_and_tailscale(self):
+        """两个模式都开时应该绑两块网卡、给出两条链接（端口相同不冲突）。"""
+        with patch.object(mobile_gallery, "lan_ip", lambda: "127.0.0.1"), \
+             patch.object(mobile_gallery, "tailscale_ip", lambda: "127.0.0.2"):
+            state = mobile_gallery.apply("both", lambda: str(self.root), 0)
+        kinds = sorted(link["kind"] for link in state["links"])
+        self.assertEqual(kinds, ["lan", "tailscale"], f"应有两条链接，实际 {state}")
+        for link in state["links"]:
+            with urllib.request.urlopen(link["url"] + "api/groups", timeout=5) as response:
+                self.assertEqual(response.status, 200)
+
+    def test_tailscale_mode_without_tailscale_warns(self):
+        with patch.object(mobile_gallery, "tailscale_ip", lambda: ""):
+            state = mobile_gallery.apply("tailscale", lambda: str(self.root), 0)
+        self.assertEqual(state["links"], [])
+        self.assertTrue(any("Tailscale" in item for item in state["warnings"]))
 
     def test_token_is_stable_across_calls(self):
         self.assertEqual(self.token, mobile_gallery.token(self.root))

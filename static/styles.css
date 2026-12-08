@@ -6493,12 +6493,26 @@ dialog.offline-player:focus, dialog.offline-player:focus-visible { outline: none
 /* ===== 图片库：多选与批量删除 ===== */
 /* 手机看图弹窗：地址要能整段选中复制，长链接折行不撑破卡片。 */
 .mobile-share-modal { --modal-width: 520px; }
-.mobile-share-url {
-  margin: 14px 0 4px; padding: 12px 14px; border-radius: 12px;
-  background: var(--green-50); color: var(--green-900, #1f3a2b);
-  font: 600 15px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+/* 手机查看：每个可用地址一行（标签 + 地址 + 复制），长链接折行不撑破 */
+.mobile-share-links { display: grid; gap: 8px; margin: 14px 0 4px; }
+.mobile-share-link {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; border-radius: 12px; background: var(--green-50);
+}
+.mobile-share-tag {
+  flex: none; min-width: 66px; padding: 2px 8px; border-radius: 999px;
+  background: #fff; color: var(--green-800); font-size: 11.5px; font-weight: 700;
+  text-align: center;
+}
+.mobile-share-link code {
+  flex: 1; min-width: 0; color: var(--green-900, #1f3a2b);
+  font: 600 13.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   word-break: break-all; user-select: all;
 }
+.mobile-share-empty { margin: 14px 0 4px; color: var(--muted); font-size: 13px; }
+.offline-field small[hidden] { display: none; }
+/* 手机查看的状态里是一条长链接：窄窗口要能折行，别把行撑破。 */
+#mobileGalleryStatus { overflow-wrap: anywhere; word-break: break-all; }
 .mobile-share-note { margin: 10px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
 
 .lib-text-button {

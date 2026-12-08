@@ -940,6 +940,50 @@ async function libSubscribe(button) {
 
 // ---------- 图片库（播放器截图，和视频同在一个媒体库里） ----------
 
+// 手机查看弹窗：可能同时有局域网和 Tailscale 两条链接，各给一个复制按钮。
+async function copyPlain(text, button) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("链接已复制，发到手机上打开");
+    if (button) {
+      const label = button.textContent;
+      button.textContent = "已复制";
+      window.setTimeout(() => { button.textContent = label; }, 1600);
+    }
+  } catch (error) {
+    toast("复制失败，长按地址手动复制", "error");
+  }
+}
+
+function renderMobileShareLinks(data) {
+  const box = $("#mobileShareLinks");
+  const empty = $("#mobileShareEmpty");
+  const links = Array.isArray(data?.links) ? data.links : [];
+  box.innerHTML = "";
+  if (!links.length) {
+    empty.textContent = data?.message || "没有可用地址";
+    empty.classList.remove("hidden");
+    return;
+  }
+  empty.classList.add("hidden");
+  for (const link of links) {
+    const row = document.createElement("div");
+    row.className = "mobile-share-link";
+    const tag = document.createElement("span");
+    tag.className = "mobile-share-tag";
+    tag.textContent = link.label || "地址";
+    const code = document.createElement("code");
+    code.textContent = link.url;
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "secondary-button compact-button";
+    copy.textContent = "复制";
+    copy.addEventListener("click", () => copyPlain(link.url, copy));
+    row.append(tag, code, copy);
+    box.append(row);
+  }
+}
+
 function switchLibraryKind(kind) {
   librarySidebar.playToken += 1;
   librarySidebar.kind = kind === "image" ? "image" : "video";
@@ -1298,29 +1342,17 @@ function initLibraryView() {
   });
   $("#libMobileShare")?.addEventListener("click", async () => {
     const dialog = $("#mobileShareModal");
-    const urlNode = $("#mobileShareUrl");
-    const copy = $("#mobileShareCopy");
-    urlNode.textContent = "读取中…";
-    if (copy) copy.disabled = true;
+    const box = $("#mobileShareLinks");
+    const empty = $("#mobileShareEmpty");
+    box.innerHTML = "";
+    empty.textContent = "读取中…";
+    empty.classList.remove("hidden");
     dialog?.showModal();
     try {
       const data = await api("/api/offline/mobile-link");
-      urlNode.textContent = data.ok ? data.url : (data.message || "没有可用地址");
-      if (copy) copy.disabled = !data.ok;
+      renderMobileShareLinks(data);
     } catch (error) {
-      urlNode.textContent = error.message || "读取失败";
-    }
-  });
-  $("#mobileShareCopy")?.addEventListener("click", async (event) => {
-    const text = $("#mobileShareUrl")?.textContent?.trim() || "";
-    if (!text || text === "读取中…") return;
-    try {
-      await navigator.clipboard.writeText(text);
-      toast("链接已复制，发到手机上打开");
-      event.currentTarget.textContent = "已复制";
-      window.setTimeout(() => { event.currentTarget.textContent = "复制链接"; }, 1600);
-    } catch (error) {
-      toast("复制失败，长按地址手动复制", "error");
+      empty.textContent = error.message || "读取失败";
     }
   });
   $("#mobileShareDone")?.addEventListener("click", () => $("#mobileShareModal")?.close());
@@ -1509,6 +1541,49 @@ function initLibraryView() {
     if (download && !download.disabled) { libDownload(download); return; }
     const subscribe = event.target.closest(".lib-subscribe");
     if (subscribe && !subscribe.disabled) libSubscribe(subscribe);
+  });
+
+  // 手机查看：换模式立即重起只读端口，并把当前可用的地址写在说明下面。
+  $("#mobileGalleryMode")?.addEventListener("change", async (event) => {
+    const select = event.currentTarget;
+    const mode = select.value;
+    const status = $("#mobileGalleryStatus");
+    select.disabled = true;
+    if (status) {
+      status.hidden = false;
+      status.classList.remove("is-error");
+      status.textContent = "正在切换…";
+    }
+    try {
+      await api("/api/settings", { method: "PATCH", body: JSON.stringify({ mobile_gallery_mode: mode }) });
+      state.settings.mobile_gallery_mode = mode;
+      let data = await api("/api/offline/mobile-link");
+      // 换绑网卡时上一次监听可能还没放掉，稍等再问一次，别把一时的失败当成结论。
+      if (!(data.links || []).length && mode !== "off") {
+        await new Promise((resolve) => window.setTimeout(resolve, 400));
+        data = await api("/api/offline/mobile-link");
+      }
+      const links = data.links || [];
+      if (status) {
+        if (mode === "off") {
+          status.textContent = "已关闭，手机打不开";
+        } else if (links.length) {
+          status.textContent = "可用：" + links.map((link) => link.url).join("　");
+        } else {
+          status.classList.add("is-error");
+          status.textContent = data.message || "端口没起来";
+        }
+      }
+      toast("已保存");
+    } catch (error) {
+      if (status) {
+        status.classList.add("is-error");
+        status.textContent = error.message || "保存失败";
+      }
+      toast(error.message || "保存失败", "error");
+    } finally {
+      select.disabled = false;
+    }
   });
 
   // 设置里的显示开关：改动立即保存并生效。

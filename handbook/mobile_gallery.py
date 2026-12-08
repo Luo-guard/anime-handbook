@@ -16,6 +16,7 @@ import mimetypes
 import secrets
 import socket
 import threading
+import time
 import zipfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,8 +29,7 @@ from . import screenshots as screenshot_tools
 DEFAULT_PORT = 43128
 THUMB_WIDTH = 520
 THUMB_QUALITY = 78
-_SERVER: ThreadingHTTPServer | None = None
-_THREAD: threading.Thread | None = None
+_SERVERS: list[ThreadingHTTPServer] = []
 _LOCK = threading.Lock()
 
 
@@ -263,19 +263,125 @@ def start(asset_root_provider: Callable[[], str], port: int = DEFAULT_PORT) -> T
         return server
 
 
+MODES = ("off", "lan", "tailscale", "both")
+MODE_LABELS = {"off": "关闭", "lan": "局域网", "tailscale": "Tailscale", "both": "局域网 + Tailscale"}
+
+# 真正在监听的地址：[(kind, host, port)]
+_BOUND: list[tuple[str, str, int]] = []
+_MODE = "off"
+_WARNINGS: list[str] = []
+
+
 def running() -> bool:
-    return _SERVER is not None
+    return bool(_BOUND)
+
+
+def _ipv4_addresses() -> list[tuple[str, str]]:
+    try:
+        import psutil
+    except ImportError:  # pragma: no cover - 桌面端一定有
+        return []
+    found: list[tuple[str, str]] = []
+    for name, addrs in psutil.net_if_addrs().items():
+        for addr in addrs:
+            if addr.family == socket.AF_INET and addr.address:
+                found.append((name, addr.address))
+    return found
+
+
+def tailscale_ip() -> str:
+    """Tailscale 的地址固定在 100.64.0.0/10；服务没开时这里返回空。"""
+    for _name, address in _ipv4_addresses():
+        parts = address.split(".")
+        if len(parts) == 4 and parts[0] == "100" and parts[1].isdigit() and 64 <= int(parts[1]) <= 127:
+            return address
+    return ""
+
+
+def _bind(host: str, port: int, kind: str, warnings: list[str]) -> None:
+    # 切换模式时上一个监听刚关掉，Windows 可能还没释放端口；给几次机会，
+    # 否则用户会看到「刚切过去就说端口没起来」，再切一次又好了。
+    server = None
+    last: OSError | None = None
+    for _attempt in range(4):
+        try:
+            server = ThreadingHTTPServer((host, port), _Handler)
+            break
+        except OSError as error:
+            last = error
+            time.sleep(0.25)
+    if server is None:
+        warnings.append(f"{MODE_LABELS.get(kind, kind)}端口没起来：{last}")
+        return
+    server.daemon_threads = True
+    server.asset_root_provider = _PROVIDER  # type: ignore[attr-defined]
+    threading.Thread(target=server.serve_forever, name=f"handbook-mobile-{kind}", daemon=True).start()
+    _SERVERS.append(server)
+    _BOUND.append((kind, host, int(server.server_address[1])))
+
+
+_PROVIDER: Callable[[], str] | None = None
 
 
 def stop() -> None:
-    global _SERVER, _THREAD
+    """停掉所有监听；换模式、退出程序都走这里。"""
+    global _BOUND
     with _LOCK:
-        server, _SERVER, _THREAD = _SERVER, None, None
-    if server is not None:
-        server.shutdown()
-        server.server_close()
+        servers, _BOUND = list(_SERVERS), []
+    for server in servers:
+        try:
+            server.shutdown()
+            server.server_close()
+        except OSError:
+            pass
+    _SERVERS.clear()
 
 
+def apply(mode: str, asset_root_provider: Callable[[], str], port: int = DEFAULT_PORT) -> dict[str, Any]:
+    """按模式起停：off 全关；lan 只绑局域网地址；tailscale 只绑 100.x；
+    both 两个都绑（同一端口、不同网卡，互不冲突）。"""
+    global _MODE, _PROVIDER, _WARNINGS
+    mode = mode if mode in MODES else "off"
+    _PROVIDER = asset_root_provider
+    stop()
+    _MODE = mode
+    warnings: list[str] = []
+    if mode in ("lan", "both"):
+        host = lan_ip()
+        if host:
+            _bind(host, port, "lan", warnings)
+            if host.startswith("127."):
+                warnings.append("没连上网络，只能本机访问")
+        else:
+            warnings.append("没找到局域网地址，检查一下是不是没连 Wi-Fi")
+    if mode in ("tailscale", "both"):
+        host = tailscale_ip()
+        if host:
+            _bind(host, port, "tailscale", warnings)
+        else:
+            warnings.append("Tailscale 没在运行，找不到 100.x 地址")
+    _WARNINGS = warnings
+    return status(asset_root_provider())
+
+
+def status(asset_root: str | Path) -> dict[str, Any]:
+    """给界面用：当前模式、可用链接、出错原因。"""
+    token_value = token(Path(asset_root))
+    links = [
+        {
+            "kind": kind,
+            "label": MODE_LABELS.get(kind, kind),
+            "url": f"http://{host}:{port}/{token_value}/",
+        }
+        for kind, host, port in _BOUND
+    ]
+    return {"mode": _MODE, "links": links, "warnings": list(_WARNINGS), "port": DEFAULT_PORT}
+
+
+def start(asset_root_provider: Callable[[], str], port: int = DEFAULT_PORT) -> ThreadingHTTPServer | None:
+    """兼容旧调用：默认按「局域网」起。"""
+    apply("lan", asset_root_provider, port)
+    return _SERVERS[0] if _SERVERS else None
 PAGE = """<!DOCTYPE html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8" />

@@ -245,17 +245,24 @@ class ReadRoutes:
                     names = tuple(anime) if anime else ()
                 self.send_json({"ok": True, **screenshot_tools.list_library(self.database.asset_root, anime_names=names)})
             elif path == "/api/offline/mobile-link":
-                # 手机看图：只读端口的访问地址（带随机口令）。没起来就说明原因。
+                # 手机看图：当前模式的可用地址（带随机口令）；没起来要说清原因。
                 from . import mobile_gallery
 
-                if not mobile_gallery.running():
-                    self.send_json({"ok": False, "message": "手机看图端口没起来，可能是端口被占用"})
+                data = mobile_gallery.status(self.database.asset_root)
+                mode = str(data.get("mode") or "off")
+                if mode == "off":
+                    message = "手机查看已关闭，可以在设置 › 媒体库 › 手机查看里打开"
+                elif not data.get("links"):
+                    message = "；".join(data.get("warnings") or []) or "端口没起来，检查一下网络"
                 else:
-                    self.send_json({
-                        "ok": True,
-                        "url": mobile_gallery.share_url(self.database.asset_root),
-                        "port": mobile_gallery.DEFAULT_PORT,
-                    })
+                    message = ""
+                self.send_json({
+                    "ok": bool(data.get("links")),
+                    "mode": mode,
+                    "links": data.get("links") or [],
+                    "port": data.get("port"),
+                    "message": message,
+                })
             elif path == "/api/offline/screenshot-file":
                 relative = unquote(query.get("path", [""])[0] or "")
                 target = screenshot_tools.image_path(self.database.asset_root, relative)
