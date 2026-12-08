@@ -3,6 +3,34 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-12-08（安卓版内置「电脑图片库」入口，v1.0.29）
+
+需求：不想在手机上多装一个 Tailscale，也不想专门开浏览器——直接在手账安卓版里翻电脑的截图。
+
+### 先厘清的事实
+安卓版是「手机播放器 + 坚果云同步（只同步状态 JSON）」，媒体文件不同步，所以电脑的
+`media/截图` 在安卓端原本完全不可见。这不是缺开关，是缺通道。
+
+### 做法
+- 新增 `PcGalleryActivity`：一个独立 WebView 的只读页面，专门打开电脑那个端口。
+  用独立 Activity 而不是让主 WebView 跳转——跳走会把播放器和当前页整页卸载，回来要重载。
+  带加载进度条；打不开时给一句人话（检查同 Wi-Fi / 手机查看是否开着 / 地址是否粘全）。
+- `AndroidManifest.xml`：注册该 Activity；`usesCleartextTraffic` 由 false 改为 true
+  （电脑端是明文 HTTP 端口，不改连不上；作用范围仅限本应用）。
+- `MainActivity.Bridge` 增加 `pcGalleryUrl / savePcGalleryUrl / openPcGallery`，
+  地址存在 SharedPreferences，二次打开不用再粘。
+- 安卓设置页新增分组「电脑图片库」：说明 + 地址输入框 + 「打开电脑图片库」按钮，
+  与既有分组同一套卡片样式。
+
+### 构建
+`打包安卓版.cmd` 走 gradle（Java 17 / Gradle 8.9 / 临时英文路径）：
+`anime-handbook-v1.0.29-debug.apk`（560 KB）。校验过 APK 内 `assets/app.js` 含新分组、
+`classes2.dex` 含 `PcGalleryActivity`。
+
+### 验证与限制
+- `node tests/verify_mobile_player.js` 通过；预览页用桩桥接验证分组渲染、按钮回调。
+- 本机没有连接 adb 设备，**真机首次安装即验证**；若 WebView 报错先看是不是地址没粘全。
+
 ## 2026-12-08（Tailscale 入口打通；单实例锁改成命名互斥量）
 
 ### Tailscale 没有登录页是正常的

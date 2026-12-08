@@ -2,6 +2,7 @@ package com.animehandbook.mobile;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -228,5 +229,25 @@ public class MainActivity extends Activity {
     @JavascriptInterface public void saveUiState(String value){try{new JSONObject(value);getSharedPreferences("device-ui",MODE_PRIVATE).edit().putString("state",value).commit();}catch(Exception ignored){}}
 
     @JavascriptInterface public void sync(String resolution) { triggerSync(true, resolution == null ? "" : resolution); }
+
+    /** 电脑图片库：地址存在手机本地，打开时用系统里单独那个只读 WebView。 */
+    @JavascriptInterface public String pcGalleryUrl() { return prefs.getString("pc_gallery_url", ""); }
+
+    @JavascriptInterface public boolean savePcGalleryUrl(String url) {
+      String value = url == null ? "" : url.trim();
+      if (!value.isEmpty() && !value.startsWith("http://") && !value.startsWith("https://")) return false;
+      return prefs.edit().putString("pc_gallery_url", value).commit();
+    }
+
+    @JavascriptInterface public boolean openPcGallery() {
+      String url = prefs.getString("pc_gallery_url", "");
+      if (url == null || url.isEmpty()) return false;
+      try {
+        startActivity(new Intent(MainActivity.this, PcGalleryActivity.class).putExtra("url", url));
+        return true;
+      } catch (Exception error) {
+        return false;
+      }
+    }
   }
 }

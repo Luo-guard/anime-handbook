@@ -228,6 +228,7 @@ function settings(){
  const c=JSON.parse(native.config()||'{}');
  const pref=playerPrefs(),dm={...dmPrefs()},theme=readLocal(THEME_KEY,'auto');
  const rules=window.HandbookRules?.count?.()||0;
+ const pcUrl=(typeof native.pcGalleryUrl==='function'?native.pcGalleryUrl():'')||'';
  app.innerHTML=`<div class="page-title-bar"><h2>设置</h2><p>播放、弹幕、规则和同步都在这里</p></div>
 
 <section class="group"><h3>${ICON.play}播放</h3><div class="group-body">
@@ -256,6 +257,12 @@ function settings(){
  <button class="setting-row link" type="button" onclick="openRulesPage()"><span>规则与片源<small>装规则、按番名搜片源</small></span><i>${rules?`已启用 ${rules} 条`:'未安装'} ›</i></button>
 </div></section>
 
+<section class="group"><h3>${ICON.info}电脑图片库</h3><div class="group-body">
+ <p class="hint">在电脑的「媒体库 › 图片库 › 手机查看」里复制地址粘到这里，就能在手机上翻电脑的截图、存原图。同一个 Wi-Fi 用局域网那条地址；不在同一个网络时用 Tailscale 那条。</p>
+ <label class="field">电脑地址<input id="pcGalleryUrl" type="url" inputmode="url" value="${esc(pcUrl)}" placeholder="http://192.168.1.10:43128/xxxx/"></label>
+ <button class="primary" onclick="openPcGallery()">打开电脑图片库</button>
+</div></section>
+
 <section class="group"><h3>${ICON.cloud}坚果云同步</h3><div class="group-body">
  <p class="hint">密码只留在手机应用的私有存储中；留空不会覆盖已保存密码。</p>
  <label class="field">WebDAV 地址<input id="url" value="${esc(c.url||'https://dav.jianguoyun.com/dav/')}"></label>
@@ -277,6 +284,15 @@ function settings(){
  configInitial=JSON.stringify(readConfigForm(false));
  if(ui.configDraft){for(const key of ['url','username','account']){const input=document.querySelector('#'+key);if(input)input.value=ui.configDraft[key]??''}const auto=document.querySelector('#autoSync');if(auto)auto.checked=ui.configDraft.auto_sync!==false}
 }
+function openPcGallery(){
+ const input=document.querySelector('#pcGalleryUrl');
+ const url=(input?.value||'').trim();
+ if(!/^https?:\/\//i.test(url)){toast('先粘贴电脑上的地址');return;}
+ if(typeof native.savePcGalleryUrl==='function'&&!native.savePcGalleryUrl(url)){toast('这个地址存不下来，检查一下');return;}
+ if(typeof native.openPcGallery==='function'&&native.openPcGallery())return;
+ toast('打不开，检查地址和网络');
+}
+
 function bindSettings(){
  const change=(id,fn)=>document.querySelector('#'+id)?.addEventListener('change',fn);
  change('setSpeed',()=>{savePref({speed:Number(document.querySelector('#setSpeed').value)});toast('默认倍速已保存')});
