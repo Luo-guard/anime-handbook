@@ -231,6 +231,23 @@ public class MainActivity extends Activity {
     @JavascriptInterface public void sync(String resolution) { triggerSync(true, resolution == null ? "" : resolution); }
 
     /** 电脑图片库：地址存在手机本地，打开时用系统里单独那个只读 WebView。 */
+    private String savedPcUrl() {
+      String url = prefs.getString("pc_gallery_url", "");
+      if (url != null && !url.isEmpty()) return url;
+      // 第一次用、或者地址被清掉了：先自动找一次，找到就存下来，下次不用再找。
+      String found = PcDiscovery.discover();
+      if (found.isEmpty()) return "";
+      try {
+        String value = new JSONObject(found).optString("url", "");
+        if (!value.isEmpty()) prefs.edit().putString("pc_gallery_url", value).commit();
+        return value;
+      } catch (Exception error) {
+        return "";
+      }
+    }
+
+    @JavascriptInterface public String discoverPc() { return PcDiscovery.discover(); }
+
     @JavascriptInterface public String pcGalleryUrl() { return prefs.getString("pc_gallery_url", ""); }
 
     @JavascriptInterface public boolean savePcGalleryUrl(String url) {
@@ -240,7 +257,7 @@ public class MainActivity extends Activity {
     }
 
     @JavascriptInterface public boolean openPcVideos() {
-      String url = prefs.getString("pc_gallery_url", "");
+      String url = savedPcUrl();
       if (url == null || url.isEmpty()) return false;
       if (!url.endsWith("/")) url = url + "/";
       try {
@@ -252,7 +269,7 @@ public class MainActivity extends Activity {
     }
 
     @JavascriptInterface public boolean openPcGallery() {
-      String url = prefs.getString("pc_gallery_url", "");
+      String url = savedPcUrl();
       if (url == null || url.isEmpty()) return false;
       try {
         startActivity(new Intent(MainActivity.this, PcGalleryActivity.class).putExtra("url", url));

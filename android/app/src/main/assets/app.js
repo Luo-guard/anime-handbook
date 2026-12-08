@@ -1,4 +1,4 @@
-const native = window.AndroidHandbook; const app=document.querySelector('#app'); let page='home', category=1, selected=null;
+const native = window.AndroidHandbook; let pcAutoTried=false; const app=document.querySelector('#app'); let page='home', category=1, selected=null;
 let persistedState=native.state(),state=JSON.parse(persistedState); const tables=()=>state.tables||(state.tables={anime:[],events:[],settings:[],custom_collections:[],custom_collection_items:[],ranking_boards:[],ranking_templates:[],ranking_tiers:[],ranking_items:[]});
 const ICON={
  play:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.2v13.6c0 .8.9 1.3 1.6.9l10.4-6.8c.6-.4.6-1.4 0-1.8L9.6 4.3C8.9 3.9 8 4.4 8 5.2z"/></svg>',
@@ -258,10 +258,20 @@ function settings(){
 </div></section>
 
 <section class="group"><h3>${ICON.info}电脑内容</h3><div class="group-body">
- <p class="hint">在电脑的「媒体库 › 图片库 › 手机查看」里复制地址粘到这里。图片能翻能存；视频只显示封面和集数，点下载存到手机的应用私有目录（只在本应用里能看到）。</p>
- <label class="field">电脑地址<input id="pcGalleryUrl" type="url" inputmode="url" value="${esc(pcUrl)}" placeholder="http://192.168.1.10:43128/xxxx/"></label>
- <button class="primary" onclick="openPcGallery()">打开图片库</button>
- <button class="secondary" onclick="openPcVideos()">打开视频库</button>
+ <div class="pc-card">
+  <div class="pc-head"><span class="pc-dot ${pcUrl?'on':''}"></span><b id="pcStatus">${pcUrl?'已设置电脑地址':'还没有连接电脑'}</b></div>
+  <p class="pc-url" id="pcUrlText">${pcUrl?esc(pcUrl):'点下面的「自动查找电脑」，或把电脑上的地址粘进来。'}</p>
+ </div>
+ <div class="pc-actions">
+  <button class="primary" type="button" onclick="openPcGallery()">图片库</button>
+  <button class="primary" type="button" onclick="openPcVideos()">视频库</button>
+ </div>
+ <p class="hint">图片库能翻看和保存原图；视频库只给封面和集数，点下载存进手机（只在本应用里能看到）。</p>
+ <button class="text-button pc-find" type="button" onclick="findPc()">自动查找电脑</button>
+ <details class="pc-manual"><summary>手动填地址</summary>
+  <label class="field">电脑地址<input id="pcGalleryUrl" type="url" inputmode="url" value="${esc(pcUrl)}" placeholder="http://192.168.1.10:43128/xxxx/"></label>
+  <button class="secondary" type="button" onclick="savePcManual()">保存地址</button>
+ </details>
 </div></section>
 
 <section class="group"><h3>${ICON.cloud}坚果云同步</h3><div class="group-body">
@@ -282,6 +292,8 @@ function settings(){
  <button class="text-button danger-text" id="clearSources" type="button">清除已添加的视频线路</button>
 </div></section>`;
  bindSettings();
+ // 第一次进设置且还没有地址：自动在局域网里找一次，找到就记住，用户不用手填。
+ if(!pcUrl&&!pcAutoTried){pcAutoTried=true;setTimeout(findPc,260);}
  configInitial=JSON.stringify(readConfigForm(false));
  if(ui.configDraft){for(const key of ['url','username','account']){const input=document.querySelector('#'+key);if(input)input.value=ui.configDraft[key]??''}const auto=document.querySelector('#autoSync');if(auto)auto.checked=ui.configDraft.auto_sync!==false}
 }
@@ -292,6 +304,45 @@ function openPcGallery(){
  if(typeof native.savePcGalleryUrl==='function'&&!native.savePcGalleryUrl(url)){toast('这个地址存不下来，检查一下');return;}
  if(typeof native.openPcGallery==='function'&&native.openPcGallery())return;
  toast('打不开，检查地址和网络');
+}
+
+function refreshPcCard(url,label){
+ const status=document.querySelector('#pcStatus');
+ const text=document.querySelector('#pcUrlText');
+ const dot=document.querySelector('.pc-dot');
+ if(status)status.textContent=label||(url?'已设置电脑地址':'还没有连接电脑');
+ if(text)text.textContent=url||'点下面的「自动查找电脑」，或把电脑上的地址粘进来。';
+ if(dot)dot.classList.toggle('on',Boolean(url));
+ const input=document.querySelector('#pcGalleryUrl');
+ if(input)input.value=url||'';
+}
+
+function findPc(){
+ const status=document.querySelector('#pcStatus');
+ if(status)status.textContent='正在局域网里找…';
+ // 让「正在找」先画出来，再去问原生（桥接调用会阻塞几秒）
+ setTimeout(()=>{
+  let raw='';
+  try{ raw=native.discoverPc?native.discoverPc():''; }catch(error){ raw=''; }
+  if(!raw){ refreshPcCard('','没找到电脑（先确认在同一个 Wi-Fi）'); toast('没找到电脑，检查一下是同一个 Wi-Fi'); return; }
+  let info={};
+  try{ info=JSON.parse(raw); }catch(error){ info={}; }
+  const url=info.url||'';
+  if(!url){ refreshPcCard('','没找到电脑'); return; }
+  try{ native.savePcGalleryUrl&&native.savePcGalleryUrl(url); }catch(error){}
+  const where={lan:'局域网',tailscale:'Tailscale',funnel:'公网'}[info.source]||'';
+  refreshPcCard(url,'已找到 '+(info.name||'电脑')+(where?' · '+where:''));
+  toast('已连上 '+(info.name||'电脑'));
+ },80);
+}
+
+function savePcManual(){
+ const input=document.querySelector('#pcGalleryUrl');
+ const url=(input?.value||'').trim();
+ if(!/^https?:\/\//i.test(url)){toast('地址要以 http:// 开头');return;}
+ if(native.savePcGalleryUrl&&!native.savePcGalleryUrl(url)){toast('这个地址存不下来');return;}
+ refreshPcCard(url,'已设置电脑地址');
+ toast('地址已保存');
 }
 
 function openPcVideos(){

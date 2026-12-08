@@ -806,3 +806,16 @@ body.page-open { overflow: hidden; }
   #mobilePlayer .mp-title strong { font-size: 13px; }
 }
 
+
+/* 电脑内容：状态卡 + 两个入口按钮 */
+.pc-card { border: 1px solid var(--line, #e6e8e2); border-radius: 14px; padding: 12px 14px; background: #fbfcfa; }
+.pc-head { display: flex; align-items: center; gap: 8px; }
+.pc-head b { font-size: 14.5px; }
+.pc-dot { width: 8px; height: 8px; border-radius: 50%; background: #c9cfc7; flex: none; }
+.pc-dot.on { background: #3f9a63; box-shadow: 0 0 0 3px rgb(63 154 99 / .15); }
+.pc-url { margin: 6px 0 0; color: #6f7a73; font-size: 12.5px; line-height: 1.5; word-break: break-all; }
+.pc-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.pc-actions .primary { width: 100%; }
+.pc-manual { margin-top: 8px; }
+.pc-manual summary { font-size: 13px; color: #6f7a73; padding: 6px 0; }
+.pc-find { font-size: 13px; color: #3f9a63; padding: 4px 0; }

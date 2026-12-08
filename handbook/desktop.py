@@ -274,6 +274,8 @@ def main(*, open_browser: bool = True) -> None:
             video_provider=lambda: mobile_library.library(DATABASE),
             video_file=lambda file_id: mobile_library.file_entry(DATABASE, file_id),
         )
+        # 局域网里每 3 秒喊一声，手机 App 打开时能自己找到电脑，不用手填地址。
+        mobile_gallery.start_beacon(lambda: str(DATABASE.asset_root))
     except Exception:  # noqa: BLE001 - 端口被占/没有网卡时不该影响主程序启动
         pass
     SYNC.start_background()
@@ -315,6 +317,7 @@ def main(*, open_browser: bool = True) -> None:
         try:
             from . import mobile_gallery as _mobile_gallery
             _mobile_gallery.stop()
+            _mobile_gallery.stop_beacon()
         except Exception:  # noqa: BLE001
             pass
         if WEBDAV._thread:

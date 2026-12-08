@@ -67,6 +67,63 @@ def token(asset_root: Path) -> str:
     return value
 
 
+BEACON_PORT = 43130
+_BEACON_STOP: threading.Event | None = None
+
+
+def _beacon_payload(asset_root: Path) -> dict[str, Any]:
+    data = status(asset_root)
+    return {
+        "app": "anime-handbook",
+        "version": 1,
+        "name": socket.gethostname(),
+        "port": data.get("port") or DEFAULT_PORT,
+        "token": token(Path(asset_root)),
+        "mode": data.get("mode") or "off",
+        "urls": {link["kind"]: link["url"] for link in data.get("links") or []},
+    }
+
+
+def _beacon_loop(asset_root: Path, stop: threading.Event) -> None:
+    socket_ = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        socket_.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        while not stop.is_set():
+            try:
+                body = json.dumps(_beacon_payload(asset_root), ensure_ascii=False).encode("utf-8")
+                for target in ("255.255.255.255", "127.0.0.1"):
+                    socket_.sendto(body, (target, BEACON_PORT))
+            except OSError:
+                pass
+            stop.wait(3.0)
+    finally:
+        socket_.close()
+
+
+def start_beacon(asset_root_provider: Callable[[], str]) -> None:
+    """每 3 秒在局域网喊一声「我在这儿」，手机打开 App 时自己就能找到电脑。
+
+    只广播地址和口令，不含任何内容；关掉手机查看（off）时也照发，
+    但 urls 为空，手机端自然连不上。
+    """
+    global _BEACON_STOP
+    if _BEACON_STOP is not None:
+        return
+    stop = threading.Event()
+    _BEACON_STOP = stop
+    threading.Thread(
+        target=lambda: _beacon_loop(Path(asset_root_provider()), stop),
+        name="handbook-beacon", daemon=True,
+    ).start()
+
+
+def stop_beacon() -> None:
+    global _BEACON_STOP
+    stop, _BEACON_STOP = _BEACON_STOP, None
+    if stop is not None:
+        stop.set()
+
+
 def reset_token(asset_root: Path) -> str:
     """换一个新口令：旧链接（包括已粘到手机上的）立刻失效。"""
     state = _read_state(asset_root)
