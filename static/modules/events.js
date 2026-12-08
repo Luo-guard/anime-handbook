@@ -421,8 +421,13 @@ function clipboardImageFiles(event, onError) {
     // 少数输入法或旧浏览器只填 files，不回填 items。
     files.push(...[...(data.files || [])].filter(file => String(file.type || "").startsWith("image/")));
   }
+  if (!files.length) {
+    // 微信、部分网页复制图片时只给 text/html，里面是 <img src="data:image/png;base64,...">。
+    // 之前只认文件对象，这种剪贴板会静默失败——「Ctrl+V 没反应」多半就是它。
+    files.push(...htmlDataImages(data.getData("text/html") || ""));
+  }
   if (!files.length) return [];
-  const allowed = new Set(["image/png", "image/jpeg", "image/webp"]);
+  const allowed = new Set(["image/png", "image/jpeg", "image/webp", "image/bmp", "image/x-ms-bmp"]);
   const usable = [];
   for (const [index, blob] of files.entries()) {
     if (!allowed.has(blob.type)) {
@@ -434,6 +439,46 @@ function clipboardImageFiles(event, onError) {
     else usable.push(new File([blob], pastedImageName(blob, index, files.length), { type: blob.type }));
   }
   return usable;
+}
+
+// Windows 剪贴板有时给的是 BMP，浏览器能解码但后端不认，这里转成 PNG。
+async function bmpToPng(file) {
+  if (!/image\/(bmp|x-ms-bmp)/i.test(file.type || "")) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d").drawImage(bitmap, 0, 0);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+    if (!blob) return file;
+    return new File([blob], (file.name || "粘贴图片").replace(/\.[a-z0-9]+$/i, "") + ".png", { type: "image/png" });
+  } catch (error) {
+    return file;
+  }
+}
+
+// 把 <img src="data:image/png;base64,..."> 变成 File；顺手把 BMP（部分剪贴板给这个）
+// 转成 PNG，浏览器和后端都认。
+function htmlDataImages(html) {
+  if (!html || !html.includes("data:image/")) return [];
+  const found = [];
+  const pattern = /<img[^>]+src=["'](data:image\/(png|jpe?g|webp|bmp);base64,[^"']+)["']/gi;
+  let match;
+  while ((match = pattern.exec(html))) {
+    const data = match[1];
+    const mime = `image/${match[2].toLowerCase() === "jpg" ? "jpeg" : match[2].toLowerCase()}`;
+    try {
+      const binary = atob(data.slice(data.indexOf(",") + 1));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      const blob = new Blob([bytes], { type: mime });
+      found.push(new File([blob], pastedImageName(blob, found.length, 1), { type: mime }));
+    } catch (error) {
+      // 坏掉的 data URI 直接跳过，不影响其它图片
+    }
+  }
+  return found;
 }
 
 // Ctrl+V 直接贴图。剪贴板里没有图片就不拦，纯文字粘贴仍走浏览器默认行为；
@@ -472,7 +517,8 @@ async function insertRecordImageFiles(files, textarea, {onError = message => toa
 
 async function uploadRecordImageFiles(files, total, textarea, { signal, onProgress = toast, onSuccess = toast } = {}) {
   const inserts = [];
-  for await (const file of files) {
+  for await (const rawFile of files) {
+    const file = await bmpToPng(rawFile);
     if (file.size > 8 * 1024 * 1024) throw new Error(`图片「${file.name}」不能超过 8 MB`);
     if (!textarea.isConnected) return;
     onProgress(total > 1 ? `正在插入图片 ${inserts.length + 1}/${total}` : "正在插入图片");
@@ -682,6 +728,42 @@ bindRecordImagePaste($("#noteContent"), {
   onError: message => toast(message, "error"),
   onProgress: message => toast(message),
   onSuccess: () => saveNoteDraft(),
+});
+
+// 焦点落在记录面板的空白处（没点进输入框）时，Ctrl+V 不该没反应：
+// 把图片转交到正文框，光标位置由正文框自己决定。
+// Ctrl+V 被输入法或浏览器吞掉时的退路：直接读剪贴板（需要浏览器授权）。
+$("#notePasteButton")?.addEventListener("click", async () => {
+  const textarea = $("#noteContent");
+  try {
+    if (!navigator.clipboard?.read) throw new Error("这个浏览器不支持读剪贴板");
+    const items = await navigator.clipboard.read();
+    const files = [];
+    for (const item of items) {
+      const type = [...(item.types || [])].find(value => value.startsWith("image/"));
+      if (!type) continue;
+      const blob = await item.getType(type);
+      files.push(new File([blob], pastedImageName(blob, files.length, 1), { type }));
+    }
+    if (!files.length) {
+      toast("剪贴板里没有图片");
+      return;
+    }
+    textarea.focus();
+    await insertRecordImageFiles(files, textarea, { onSuccess: () => saveNoteDraft() });
+  } catch (error) {
+    toast(`读不到剪贴板：${error.message}`, "error");
+  }
+});
+
+noteComposer.addEventListener("paste", async (event) => {
+  const textarea = $("#noteContent");
+  if (!textarea || event.target === textarea) return;
+  const files = clipboardImageFiles(event, message => toast(message, "error"));
+  if (!files.length) return;
+  event.preventDefault();
+  textarea.focus();
+  await insertRecordImageFiles(files, textarea, { onSuccess: () => saveNoteDraft() });
 });
 
 noteComposer.addEventListener("submit", async (event) => {
