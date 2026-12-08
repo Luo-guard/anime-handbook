@@ -381,6 +381,13 @@ async function renderTimeline(append = false) {
         $("[data-cancel-edit]", editor).addEventListener("click", () => { editor.remove(); button.classList.remove("hidden"); });
         bindRecordImageInput($("[data-edit-image-input]", editor), textarea,
           () => parseRecordText(textarea.value).anime_id, () => fitRecordEditor(textarea));
+        // 时间线里这条记录的编辑框是动态生成的，只绑了「插入图片」按钮；
+        // 不显式绑一次粘贴，Ctrl+V 在这里就完全没反应（快捷键面板反而正常）。
+        bindRecordImagePaste(textarea, {
+          onError: message => toast(message, "error"),
+          onProgress: message => toast(message),
+          onSuccess: () => fitRecordEditor(textarea),
+        });
         editor.addEventListener("submit", async (event) => {
           event.preventDefault();
           try {

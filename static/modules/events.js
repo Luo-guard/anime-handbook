@@ -197,6 +197,12 @@ $$("[data-detail-tab]").forEach((button) => button.addEventListener("click", () 
   if (tab === "characters") loadCharacters();
 }));
 $("#refreshCharacters").addEventListener("click", () => loadCharacters(true));
+// 番剧评论框也能贴图：评论正文同样走 recordImageMatches 渲染。
+bindRecordImagePaste($("#animeCommentContent"), {
+  onError: message => toast(message, "error"),
+  onProgress: message => toast(message),
+});
+
 $("#openAnimeComment").addEventListener("click", () => {
   $("#animeCommentForm").classList.remove("hidden");
   $("#animeCommentContent").focus();
