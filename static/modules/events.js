@@ -327,6 +327,8 @@ $("#discardNoteDraft").onclick = () => {
 function openQuickRecord() {
   if (state.user?.read_only) return false;
   if (quickRecordSession) return true;
+  // 每次打开都是一条新记录：草稿里带过来的番剧不算「本次选择」。
+  noteAnimeExplicit = false;
   restoreNoteDraft();
   const video = $("#offlinePlayer[open] #offlineVideo");
   const playing = video && !video.paused && !video.ended;
@@ -794,8 +796,16 @@ async function openRecordImageFolder(animeId, textarea, browse, afterInsert) {
   }
 }
 
+// 只有用户在本次记录里手动选了番剧，才认为这条记录「属于」它。
+// 草稿恢复、上一次留下的下拉值都不算——否则写「其他记录」时点插入图片，
+// 会莫名其妙打开上一篇番剧的图片库（2026-12-08 反馈的问题）。
+let noteAnimeExplicit = false;
+$("#noteAnime")?.addEventListener("change", () => {
+  noteAnimeExplicit = Boolean($("#noteAnime").value);
+});
+
 bindRecordImageInput($("#noteImageInput"), $("#noteContent"),
-  () => newRecordDefaultsToOther() ? null : $("#noteAnime").value);
+  () => (newRecordDefaultsToOther() || !noteAnimeExplicit) ? null : $("#noteAnime").value);
 bindRecordImagePaste($("#noteContent"), {
   onError: message => toast(message, "error"),
   onProgress: message => toast(message),
