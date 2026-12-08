@@ -752,9 +752,10 @@
         <div class="mobile-share-links" id="mobileShareLinks"></div>
         <p class="mobile-share-empty hidden" id="mobileShareEmpty">读取中…</p>
         <div class="modal-actions">
+          <button type="button" class="text-button danger-text" id="mobileShareReset">重置口令</button>
           <button type="button" class="primary-button" id="mobileShareDone">知道了</button>
         </div>
-        <p class="mobile-share-note">打不开时先确认在同一个 Wi-Fi；第一次连可能要在 Windows 防火墙弹窗里允许「专用网络」。</p>
+        <p class="mobile-share-note">局域网那条要同一个 Wi-Fi，第一次连可能要在 Windows 防火墙弹窗里允许「专用网络」；公网那条不需要同一个网络，但电脑要开机、Tailscale 要连着。</p>
       </form>
     </dialog>
     <dialog class="modal lib-image-viewer" id="libImageViewer" aria-label="截图预览">      <div class="modal-frame">
@@ -1586,7 +1587,7 @@
 
             <h3 class="settings-subsection-title">手机查看</h3>
             <label class="offline-field offline-choice">
-              <span><strong>手机看图片库</strong><small>用手机浏览器看电脑里的截图。局域网只在同一 Wi-Fi 下能连；Tailscale 需要手机也装并登录同一账号，可以在外网用。改完立即生效。</small><small id="mobileGalleryStatus" class="setting-status" hidden></small></span>
+              <span><strong>手机看图片库</strong><small>用手机浏览器看电脑里的截图。局域网只在同一 Wi-Fi 下能连；Tailscale 需要手机也装。不想装的话，可以在电脑上用 Tailscale Funnel 把端口公开，弹窗里会多一条「公网」地址。改完立即生效。</small><small id="mobileGalleryStatus" class="setting-status" hidden></small></span>
               <select id="mobileGalleryMode">
                 <option value="off">关闭</option>
                 <option value="lan">仅局域网</option>

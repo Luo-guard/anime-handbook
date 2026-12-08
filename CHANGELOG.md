@@ -3,6 +3,27 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-12-08（公网入口实测打通：Funnel + 专用回环端口 + 重置口令）
+
+### Funnel 打开后的坑
+`tailscale funnel --bg --https=8443 http://127.0.0.1:43128` 公网返回 500，正文是
+`Host header is specified and is not an IP address or localhost.`——查下来
+**127.0.0.1:43128 被 Edge 占着**（psutil 看到 owner 是 msedge.exe），Funnel 转到了浏览器上。
+改法：本机改用专用回环端口 `LOCAL_PORT = 43129`（`_bind(..., visible=False)`），
+Funnel 指到 43129；`funnel_url()` 改成按「实际绑定的本地端口集合」匹配。
+
+### 公网验证
+- 首页 200；`/api/groups` 返回真实 JSON（5 组 12 张）；缩略图 200 / 22.8 KB JPEG。
+- 弹窗三条链接：局域网 / Tailscale / 公网（`https://desktop-2bf4r3b.tail28ed71.ts.net:8443/<口令>/`）。
+- 关闭手机查看时不再显示公网那条（`_MODE != "off"` 才拼）。
+
+### 新增「重置口令」
+`reset_token()` + `POST /api/offline/mobile-token/reset` + 弹窗底部「重置口令」按钮（带确认）。
+链接一旦发错人，换口令即可让所有旧链接立刻 403；代价是手机上已粘的地址要重新粘一次。
+
+### 验证
+单测 9 条全过（双绑定用例已 patch 掉 funnel，避免依赖本机是否开着 Funnel）。
+
 ## 2026-12-08（公网入口：Tailscale Funnel 支持，手机不装任何东西）
 
 ### 为什么不把 Tailscale 打进 APK

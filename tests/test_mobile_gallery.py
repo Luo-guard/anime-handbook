@@ -89,7 +89,8 @@ class MobileGalleryTest(unittest.TestCase):
     def test_both_mode_binds_lan_and_tailscale(self):
         """两个模式都开时应该绑两块网卡、给出两条链接（端口相同不冲突）。"""
         with patch.object(mobile_gallery, "lan_ip", lambda: "127.0.0.1"), \
-             patch.object(mobile_gallery, "tailscale_ip", lambda: "127.0.0.2"):
+             patch.object(mobile_gallery, "tailscale_ip", lambda: "127.0.0.2"), \
+             patch.object(mobile_gallery, "funnel_url", lambda *a, **k: ""):
             state = mobile_gallery.apply("both", lambda: str(self.root), 0)
         kinds = sorted(link["kind"] for link in state["links"])
         self.assertEqual(kinds, ["lan", "tailscale"], f"应有两条链接，实际 {state}")

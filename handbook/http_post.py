@@ -79,6 +79,18 @@ class PostRoutes:
                     "paths": offline_config.resolved(config),
                     "writable": offline_config.ensure_dirs(config),
                 })
+            elif path == "/api/offline/mobile-token/reset":
+                # 链接不小心发出去了：换口令，旧的立刻 403。
+                from . import mobile_gallery
+
+                mobile_gallery.reset_token(self.database.asset_root)
+                data = mobile_gallery.status(self.database.asset_root)
+                self.send_json({
+                    "ok": True,
+                    "mode": data.get("mode"),
+                    "links": data.get("links") or [],
+                    "message": "",
+                })
             elif path == "/api/offline/screenshot":
                 self.send_json(screenshot_tools.save_png(
                     self.database.asset_root,

@@ -1355,6 +1355,20 @@ function initLibraryView() {
       empty.textContent = error.message || "读取失败";
     }
   });
+  $("#mobileShareReset")?.addEventListener("click", async (event) => {
+    if (!window.confirm("换口令后，手机上已经粘过的旧链接会立刻失效，需要重新粘一次。继续？")) return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const data = await api("/api/offline/mobile-token/reset", { method: "POST" });
+      renderMobileShareLinks(data);
+      toast("口令已换，旧链接失效了");
+    } catch (error) {
+      toast(error.message || "没能重置口令", "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
   $("#mobileShareDone")?.addEventListener("click", () => $("#mobileShareModal")?.close());
   $("#libImageSelect")?.addEventListener("click", () => setImageSelecting(!librarySidebar.imageSelecting));
   $("#libImageCancelSelect")?.addEventListener("click", () => setImageSelecting(false));

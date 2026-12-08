@@ -28,6 +28,9 @@ from typing import Any, Callable
 from . import screenshots as screenshot_tools
 
 DEFAULT_PORT = 43128
+# 回环专用端口（给本机调试和 Tailscale Funnel 转发用）。不用 43128：
+# 那个端口有可能被别的程序先占（实测 Edge 就监听在上面），Funnel 会转到错的服务。
+LOCAL_PORT = 43129
 THUMB_WIDTH = 520
 THUMB_QUALITY = 78
 _SERVERS: list[ThreadingHTTPServer] = []
@@ -62,6 +65,19 @@ def token(asset_root: Path) -> str:
     except OSError:
         pass
     return value
+
+
+def reset_token(asset_root: Path) -> str:
+    """换一个新口令：旧链接（包括已粘到手机上的）立刻失效。"""
+    state = _read_state(asset_root)
+    state["token"] = secrets.token_urlsafe(9)
+    path = state_path(asset_root)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+    return str(state["token"])
 
 
 def lan_ip() -> str:
@@ -357,7 +373,7 @@ def apply(mode: str, asset_root_provider: Callable[[], str], port: int = DEFAULT
             warnings.append("没找到局域网地址，检查一下是不是没连 Wi-Fi")
     if mode != "off":
         # 回环给本机和 Funnel 用，不当作手机链接显示。
-        _bind("127.0.0.1", port, "local", warnings, visible=False)
+        _bind("127.0.0.1", LOCAL_PORT, "local", warnings, visible=False)
     if mode in ("tailscale", "both"):
         host = tailscale_ip()
         if host:
@@ -382,7 +398,7 @@ def _tailscale_exe() -> str:
     return "tailscale"
 
 
-def funnel_url(port: int = DEFAULT_PORT) -> str:
+def funnel_url(port: int | None = None) -> str:
     """Funnel 开着的话返回公网地址（https://机器名.tailnet.ts.net[:端口]/）。
 
     每次问 CLI 要 2 秒，所以缓存 20 秒；拿不到就当没开，不影响其它链接。
@@ -397,10 +413,11 @@ def funnel_url(port: int = DEFAULT_PORT) -> str:
             capture_output=True, text=True, timeout=2.5,
         )
         config = json.loads(result.stdout or "{}")
+        wanted = {str(port)} if port else {str(DEFAULT_PORT), str(LOCAL_PORT)}
         for host, entry in (config.get("Web") or {}).items():
             handlers = (entry or {}).get("Handlers") or {}
             target = str((handlers.get("/") or {}).get("Proxy") or "")
-            if target and str(port) in target:
+            if target and any(value in target for value in wanted):
                 url = f"https://{host}/"
                 break
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -421,7 +438,8 @@ def status(asset_root: str | Path) -> dict[str, Any]:
         for kind, host, port, visible in _BOUND
         if visible
     ]
-    public = funnel_url()
+    # 关掉手机查看时，Funnel 那条也不该出现（它转发的是本机回环）。
+    public = funnel_url() if _MODE != "off" and any(kind == "local" for kind, _h, _p, _v in _BOUND) else ""
     if public:
         links.append({"kind": "funnel", "label": "公网", "url": f"{public}{token_value}/"})
     return {"mode": _MODE, "links": links, "warnings": list(_WARNINGS), "port": DEFAULT_PORT}
