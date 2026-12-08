@@ -39,7 +39,7 @@ def set_segment_workers(count: int) -> int:
         value = int(count)
     except (TypeError, ValueError):
         value = SEGMENT_WORKERS
-    _SEGMENT_WORKERS = max(1, min(10, value))
+    _SEGMENT_WORKERS = max(1, min(6, value))
     return _SEGMENT_WORKERS
 SEGMENT_RETRIES = 3
 RETRY_DELAYS = (1, 3, 9)
@@ -367,9 +367,17 @@ class WebTask:
     # -- 主流程 -------------------------------------------------------
 
     def _run(self) -> None:
-        self.status = "running"
-        self.started_at = time.time()
+        # 先排队：真正开始下载前不占分片线程，状态仍是 queued。
+        while not _TASK_SLOTS.acquire(timeout=0.5):
+            if self._cancel.is_set():
+                self.status = "paused"
+                return
         try:
+            if self._cancel.is_set():
+                self.status = "paused"
+                return
+            self.status = "running"
+            self.started_at = time.time()
             self.dest.mkdir(parents=True, exist_ok=True)
             target, response_kind = self._prepare()
             if response_kind == "playlist":
@@ -390,6 +398,8 @@ class WebTask:
         except Exception as error:  # noqa: BLE001 - 后台线程必须把异常落成状态
             self.status = "failed"
             self.error = f"下载出错：{error}"
+        finally:
+            _TASK_SLOTS.release()
 
     def _prepare(self) -> tuple[str, str]:
         """看一眼片源：是播放列表还是直链；直链带断点续传。"""
@@ -598,6 +608,12 @@ class WebTask:
 
 _TASKS: dict[tuple[str, int], WebTask] = {}
 _LOCK = threading.Lock()
+
+# 同时真正在下的任务数上限。每个任务自己还会开 _SEGMENT_WORKERS 个分片线程，
+# 不设闸门时「一次下整季」会变成十几任务 × 10 线程：CPU 打满、页面连 /api/bootstrap
+# 都超时（2026-12-08 实际发生）。超出的任务排队等，状态保持 queued。
+MAX_RUNNING_TASKS = 2
+_TASK_SLOTS = threading.BoundedSemaphore(MAX_RUNNING_TASKS)
 
 
 def _key(owner: str, media_id: int) -> tuple[str, int]:
