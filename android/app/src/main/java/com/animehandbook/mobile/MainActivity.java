@@ -248,6 +248,56 @@ public class MainActivity extends Activity {
 
     @JavascriptInterface public String discoverPc() { return PcDiscovery.discover(); }
 
+    /** 远程触发电脑把本地数据同步到坚果云：只是替用户点了下电脑上的按钮。 */
+    @JavascriptInterface public String syncNow() {
+      String base = savedPcUrl();
+      if (base.isEmpty()) return "{\"ok\":false,\"message\":\"还没找到电脑\"}";
+      if (!base.endsWith("/")) base = base + "/";
+      return httpJson(base + "api/sync", "POST");
+    }
+
+    @JavascriptInterface public String syncStatus() {
+      String base = savedPcUrl();
+      if (base.isEmpty()) return "{}";
+      if (!base.endsWith("/")) base = base + "/";
+      return httpJson(base + "api/sync-status", "GET");
+    }
+
+    /** 同步可能要几十秒，超时给足；出错也要回一段 JSON，别让页面卡住。 */
+    private String httpJson(String target, String method) {
+      HttpURLConnection link = null;
+      try {
+        link = (HttpURLConnection) new URL(target).openConnection();
+        link.setRequestMethod(method);
+        link.setConnectTimeout(5000);
+        link.setReadTimeout(45000);
+        if ("POST".equals(method)) {
+          link.setDoOutput(true);
+          link.setFixedLengthStreamingMode(0);
+          link.setRequestProperty("X-Action", "sync");
+          link.setRequestProperty("Content-Length", "0");
+        }
+        int code = link.getResponseCode();
+        java.io.InputStream stream = code >= 400 ? link.getErrorStream() : link.getInputStream();
+        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+        if (stream != null) {
+          byte[] chunk = new byte[4096];
+          int read;
+          while ((read = stream.read(chunk)) > 0) buffer.write(chunk, 0, read);
+          stream.close();
+        }
+        String body = buffer.toString("UTF-8");
+        if (body.trim().isEmpty()) {
+          return "{\"ok\":" + (code < 400) + ",\"message\":\"HTTP " + code + "\"}";
+        }
+        return body;
+      } catch (Exception error) {
+        return "{\"ok\":false,\"message\":\"连不上电脑：" + String.valueOf(error.getMessage()).replace("\"", "'") + "\"}";
+      } finally {
+        if (link != null) link.disconnect();
+      }
+    }
+
     @JavascriptInterface public String pcGalleryUrl() { return prefs.getString("pc_gallery_url", ""); }
 
     @JavascriptInterface public boolean savePcGalleryUrl(String url) {

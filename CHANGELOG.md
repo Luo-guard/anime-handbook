@@ -3,6 +3,38 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-12-08（手机远程触发电脑同步到坚果云，APK v1.0.33）
+
+需求：在手机上点一下，让电脑把本地手账数据同步到坚果云；不涉及手机端编辑。
+
+### 电脑端（复用已有的手机端口，不新开服务）
+- `POST /<口令>/api/sync`：唯一允许的写动作。
+  - 必须带 `X-Action: sync`（挡跨站表单/图片顺手触发）；
+  - **只允许本机 / 局域网 / Tailscale**：Funnel 的请求虽从 127.0.0.1 反代进来，
+    但带 `X-Forwarded-For`，识别到就 403「公网只能看图」；
+  - 限流 10 次/分钟，超了 429；
+  - 未配置坚果云 → 400 `not_configured`；冲突 → 409，**不在手机上做冲突决策**。
+- `GET /<口令>/api/sync-status`：可公网读，返回 configured / last_synced_at / last_error。
+- 结果透传 `WEBDAV.sync()` 的 `action`（uploaded / downloaded / merged / unchanged）和 Kazumi 副本推送结果。
+
+### 安卓端
+- 设置 › 电脑内容 增加一行：左边「上次同步 12-08 16:25 / 同步范围…」，右边「立即同步」。
+- 走原生桥接 `syncNow()/syncStatus()`（HttpURLConnection）：应用内页面是 https，
+  不能直接 fetch 电脑的 http 接口（混合内容），必须由原生发请求。
+- 点完显示「已同步到坚果云」并 toast；1.5 秒后回读状态，避免刚成功就被旧时间盖回去。
+
+### 实测
+- 状态读取：`{"configured":true,"last_synced_at":"2026-12-07T11:51:05+08:00"}`。
+- 局域网触发：200 `{"action":"uploaded","message":"已将本机最新数据上传到坚果云"}`，
+  Kazumi 副本按预期跳过（云端与本机不同，不覆盖）。
+- 缺 `X-Action`：400；公网触发：403「公网链接只能看图，触发同步请用局域网或 Tailscale」；公网读状态：200。
+- 预览页：同步行排版修正（`.group-body` 里按钮默认 width:100%，把文字挤成竖排，已单独约束）。
+
+### 同步范围（未改）
+9 张表：anime / events / settings / custom_collections / custom_collection_items /
+ranking_boards / ranking_templates / ranking_tiers / ranking_items + 白名单设置键；
+不含封面缓存、视频、截图、弹幕文件。
+
 ## 2026-12-08（安卓 v1.0.31：自动发现电脑、设置升级不丢、入口重排）
 
 ### 不用再手填地址：电脑在局域网里喊话

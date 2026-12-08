@@ -273,6 +273,9 @@ def main(*, open_browser: bool = True) -> None:
             lambda: str(DATABASE.asset_root),
             video_provider=lambda: mobile_library.library(DATABASE),
             video_file=lambda file_id: mobile_library.file_entry(DATABASE, file_id),
+            # 手机远程触发同步：只是「替你点了下同步按钮」，冲突仍要回电脑处理。
+            sync_provider=lambda: WEBDAV.sync(DATABASE),
+            sync_status=lambda: WEBDAV.status(),
         )
         # 局域网里每 3 秒喊一声，手机 App 打开时能自己找到电脑，不用手填地址。
         mobile_gallery.start_beacon(lambda: str(DATABASE.asset_root))

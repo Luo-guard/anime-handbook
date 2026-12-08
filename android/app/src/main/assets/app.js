@@ -268,6 +268,10 @@ function settings(){
  </div>
  <p class="hint">图片库能翻看和保存原图；视频库只给封面和集数，点下载存进手机（只在本应用里能看到）。</p>
  <button class="text-button pc-find" type="button" onclick="findPc()">自动查找电脑</button>
+ <div class="pc-sync">
+  <div class="pc-sync-text"><b id="pcSyncState">正在读取同步状态…</b><small id="pcSyncDetail"></small></div>
+  <button class="secondary" type="button" id="pcSyncNow" onclick="syncPcNow()">立即同步</button>
+ </div>
  <details class="pc-manual"><summary>手动填地址</summary>
   <label class="field">电脑地址<input id="pcGalleryUrl" type="url" inputmode="url" value="${esc(pcUrl)}" placeholder="http://192.168.1.10:43128/xxxx/"></label>
   <button class="secondary" type="button" onclick="savePcManual()">保存地址</button>
@@ -294,6 +298,7 @@ function settings(){
  bindSettings();
  // 第一次进设置且还没有地址：自动在局域网里找一次，找到就记住，用户不用手填。
  if(!pcUrl&&!pcAutoTried){pcAutoTried=true;setTimeout(findPc,260);}
+ setTimeout(loadPcSyncStatus,320);
  configInitial=JSON.stringify(readConfigForm(false));
  if(ui.configDraft){for(const key of ['url','username','account']){const input=document.querySelector('#'+key);if(input)input.value=ui.configDraft[key]??''}const auto=document.querySelector('#autoSync');if(auto)auto.checked=ui.configDraft.auto_sync!==false}
 }
@@ -343,6 +348,47 @@ function savePcManual(){
  if(native.savePcGalleryUrl&&!native.savePcGalleryUrl(url)){toast('这个地址存不下来');return;}
  refreshPcCard(url,'已设置电脑地址');
  toast('地址已保存');
+}
+
+function pcSyncTime(iso){
+ const text=String(iso||'');const m=text.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+ return m?`${m[2]}-${m[3]} ${m[4]}:${m[5]}`:'';
+}
+
+function loadPcSyncStatus(){
+ const state=document.querySelector('#pcSyncState'); if(!state)return;
+ const detail=document.querySelector('#pcSyncDetail');
+ setTimeout(()=>{
+  let raw='';try{ raw=native.syncStatus?native.syncStatus():''; }catch(error){ raw=''; }
+  let data={};try{ data=JSON.parse(raw||'{}'); }catch(error){ data={}; }
+  const status=data.status||{};
+  if(!status.configured){
+   state.textContent='电脑上还没配置坚果云';
+   if(detail)detail.textContent='配置好以后这里会显示上次同步时间';
+   return;
+  }
+  const when=pcSyncTime(status.last_synced_at);
+  state.textContent=when?'上次同步 '+when:'还没同步过';
+  if(detail)detail.textContent=status.last_error?('上次出错：'+status.last_error):'同步范围：番剧、记录、收藏夹、排名、部分设置';
+ },60);
+}
+
+function syncPcNow(){
+ const button=document.querySelector('#pcSyncNow');
+ const state=document.querySelector('#pcSyncState');
+ const detail=document.querySelector('#pcSyncDetail');
+ if(button){button.disabled=true;button.textContent='同步中…';}
+ if(state)state.textContent='正在让电脑同步…';
+ setTimeout(()=>{
+  let raw='';try{ raw=native.syncNow?native.syncNow():''; }catch(error){ raw=''; }
+  let data={};try{ data=JSON.parse(raw||'{}'); }catch(error){ data={}; }
+  if(state)state.textContent=data.ok?'已同步到坚果云':(data.message||'同步没成功');
+  if(detail)detail.textContent=data.ok?'刚刚同步完成':'';
+  toast(data.ok?'已同步':'同步失败：'+(data.message||'未知原因'));
+  if(button){button.disabled=false;button.textContent='立即同步';}
+  // 等电脑那边把状态写完再刷新，免得刚显示「已同步」就被旧时间盖回去
+  setTimeout(loadPcSyncStatus,1500);
+ },80);
 }
 
 function openPcVideos(){

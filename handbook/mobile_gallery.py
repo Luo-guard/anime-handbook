@@ -67,6 +67,12 @@ def token(asset_root: Path) -> str:
     return value
 
 
+_SYNC: Callable[[], dict[str, Any]] | None = None
+_SYNC_STATUS: Callable[[], dict[str, Any]] | None = None
+_SYNC_HITS: list[float] = []
+_SYNC_RATE = 10          # 每分钟最多触发几次
+_SYNC_WINDOW = 60.0
+
 BEACON_PORT = 43130
 _BEACON_STOP: threading.Event | None = None
 
@@ -211,6 +217,30 @@ def _attachment(name: str) -> str:
     return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
 
 
+def client_may_act(ip: str, forwarded: str = "") -> bool:
+    """只有本机 / 局域网 / Tailscale 能触发写操作。
+
+    Funnel 的请求是从 tailscaled 反代进来的（源地址是 127.0.0.1），
+    但它会带上 X-Forwarded-For，看到这个头就按「公网」处理。
+    """
+    if str(forwarded or "").strip():
+        return False
+    try:
+        import ipaddress
+
+        addr = ipaddress.ip_address(str(ip or ""))
+    except ValueError:
+        return False
+    if addr.is_loopback or addr.is_private:
+        return True
+    try:
+        import ipaddress
+
+        return addr in ipaddress.ip_network("100.64.0.0/10")
+    except ValueError:
+        return False
+
+
 def _cover_thumb(asset_root: Path, anime_id: int) -> Path | None:
     """番剧封面缩略图：原图是 covers/<id>.img（BGM 的 jpg），手机只看小图。"""
     source = Path(asset_root) / "covers" / f"{int(anime_id)}.img"
@@ -328,6 +358,62 @@ class _Handler(BaseHTTPRequestHandler):
             # 手机端点了取消 / 切网：正常现象，别当成错误。
             return
 
+    def do_POST(self) -> None:  # noqa: N802 - http.server 的固定名字
+        parsed = urlparse(self.path)
+        parts = [part for part in parsed.path.split("/") if part]
+        root = self._asset_root()
+        if not parts or parts[0] != token(root):
+            self._json({"ok": False, "message": "链接不正确或已失效"}, 403)
+            return
+        route = "/".join(parts[1:])
+        if route != "api/sync":
+            self._json({"ok": False, "message": "没有这个动作"}, 404)
+            return
+        # 额外的头：挡住「网页图片/表单顺手触发」这类跨站请求。
+        if str(self.headers.get("X-Action") or "").lower() != "sync":
+            self._json({"ok": False, "message": "缺少动作标识"}, 400)
+            return
+        if not client_may_act(self.client_address[0], self.headers.get("X-Forwarded-For") or ""):
+            self._json({"ok": False, "message": "公网链接只能看图，触发同步请用局域网或 Tailscale"}, 403)
+            return
+        now = time.time()
+        with _LOCK:
+            _SYNC_HITS[:] = [hit for hit in _SYNC_HITS if now - hit < _SYNC_WINDOW]
+            if len(_SYNC_HITS) >= _SYNC_RATE:
+                self._json({"ok": False, "message": "触发的太频繁了，一分钟后再试"}, 429)
+                return
+            _SYNC_HITS.append(now)
+        if _SYNC is None:
+            self._json({"ok": False, "message": "电脑端还没接上同步服务"}, 503)
+            return
+        try:
+            # 请求体可以是空的，读掉避免连接复用出问题。
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(min(length, 4096))
+            result = dict(_SYNC() or {})
+        except ValueError as error:
+            # 「请先完成坚果云配置」这类：原样给手机看，不带账号信息。
+            self._json({"ok": False, "message": str(error), "not_configured": True}, 400)
+            return
+        except Exception as error:  # noqa: BLE001 - 手机端要一句能照做的话
+            self._json({"ok": False, "message": f"同步失败：{error}"}, 500)
+            return
+        if result.get("conflict"):
+            self._json({
+                "ok": False,
+                "conflict": True,
+                "message": "两边都改过，需要回电脑上选要保留哪一份",
+            }, 409)
+            return
+        self._json({
+            "ok": bool(result.get("ok", True)),
+            "action": str(result.get("action") or ""),
+            "message": str(result.get("message") or "已同步"),
+            "kazumi": result.get("kazumi") or None,
+            "status": (_SYNC_STATUS() if _SYNC_STATUS else {}) or {},
+        })
+
     # -- 路由 --
     def do_HEAD(self) -> None:
         self.do_GET()
@@ -390,6 +476,10 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if route == "v":
                 self._send(HTTPStatus.OK, VIDEO_PAGE.encode("utf-8"), "text/html; charset=utf-8")
+                return
+            if route == "api/sync-status":
+                data = _SYNC_STATUS() if _SYNC_STATUS else {}
+                self._json({"ok": True, "status": data or {}})
                 return
             if route == "api/videos":
                 provider = getattr(self.server, "video_provider", None)  # type: ignore[attr-defined]
@@ -542,10 +632,12 @@ def apply(
     *,
     video_provider: Callable[[], dict[str, Any]] | None = None,
     video_file: Callable[[int], tuple[Path, str] | None] | None = None,
+    sync_provider: Callable[[], dict[str, Any]] | None = None,
+    sync_status: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """按模式起停：off 全关；lan 只绑局域网地址；tailscale 只绑 100.x；
     both 两个都绑（同一端口、不同网卡，互不冲突）。"""
-    global _MODE, _PROVIDER, _WARNINGS, _VIDEO_PROVIDER, _VIDEO_FILE
+    global _MODE, _PROVIDER, _WARNINGS, _VIDEO_PROVIDER, _VIDEO_FILE, _SYNC, _SYNC_STATUS
     mode = mode if mode in MODES else "off"
     _PROVIDER = asset_root_provider
     # 切模式时前端只会传模式，别把已经接好的视频数据源清掉。
@@ -553,6 +645,10 @@ def apply(
         _VIDEO_PROVIDER = video_provider
     if video_file is not None:
         _VIDEO_FILE = video_file
+    if sync_provider is not None:
+        _SYNC = sync_provider
+    if sync_status is not None:
+        _SYNC_STATUS = sync_status
     stop()
     _MODE = mode
     warnings: list[str] = []
