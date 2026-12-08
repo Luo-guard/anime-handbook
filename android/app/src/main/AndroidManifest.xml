@@ -9,5 +9,7 @@
     </activity>
     <!-- 电脑图片库走电脑上的明文 HTTP 端口，单独一个 Activity，只读。 -->
     <activity android:name=".PcGalleryActivity" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" android:exported="false" />
+    <!-- 电脑视频库：只看封面，下载到应用私有目录，不做在线播放。 -->
+    <activity android:name=".PcVideosActivity" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" android:exported="false" />
   </application>
 </manifest>

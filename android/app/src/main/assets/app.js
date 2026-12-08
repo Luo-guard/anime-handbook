@@ -257,10 +257,11 @@ function settings(){
  <button class="setting-row link" type="button" onclick="openRulesPage()"><span>规则与片源<small>装规则、按番名搜片源</small></span><i>${rules?`已启用 ${rules} 条`:'未安装'} ›</i></button>
 </div></section>
 
-<section class="group"><h3>${ICON.info}电脑图片库</h3><div class="group-body">
- <p class="hint">在电脑的「媒体库 › 图片库 › 手机查看」里复制地址粘到这里，就能在手机上翻电脑的截图、存原图。同一个 Wi-Fi 用局域网那条地址；不在同一个网络时用 Tailscale 那条。</p>
+<section class="group"><h3>${ICON.info}电脑内容</h3><div class="group-body">
+ <p class="hint">在电脑的「媒体库 › 图片库 › 手机查看」里复制地址粘到这里。图片能翻能存；视频只显示封面和集数，点下载存到手机的应用私有目录（只在本应用里能看到）。</p>
  <label class="field">电脑地址<input id="pcGalleryUrl" type="url" inputmode="url" value="${esc(pcUrl)}" placeholder="http://192.168.1.10:43128/xxxx/"></label>
- <button class="primary" onclick="openPcGallery()">打开电脑图片库</button>
+ <button class="primary" onclick="openPcGallery()">打开图片库</button>
+ <button class="secondary" onclick="openPcVideos()">打开视频库</button>
 </div></section>
 
 <section class="group"><h3>${ICON.cloud}坚果云同步</h3><div class="group-body">
@@ -291,6 +292,15 @@ function openPcGallery(){
  if(typeof native.savePcGalleryUrl==='function'&&!native.savePcGalleryUrl(url)){toast('这个地址存不下来，检查一下');return;}
  if(typeof native.openPcGallery==='function'&&native.openPcGallery())return;
  toast('打不开，检查地址和网络');
+}
+
+function openPcVideos(){
+ const input=document.querySelector('#pcGalleryUrl');
+ const url=(input?.value||'').trim();
+ if(!/^https?:\/\//i.test(url)){toast('先粘贴电脑上的地址');return;}
+ if(typeof native.savePcGalleryUrl==='function'&&!native.savePcGalleryUrl(url)){toast('这个地址存不下来，检查一下');return;}
+ if(typeof native.openPcVideos==='function'&&native.openPcVideos())return;
+ toast('当前版本还不支持视频库，请更新 APK');
 }
 
 function bindSettings(){

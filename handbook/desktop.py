@@ -266,9 +266,13 @@ def main(*, open_browser: bool = True) -> None:
     try:
         from . import mobile_gallery
 
+        from . import mobile_library
+
         mobile_gallery.apply(
             str(DATABASE.get_settings().get("mobile_gallery_mode") or "lan"),
             lambda: str(DATABASE.asset_root),
+            video_provider=lambda: mobile_library.library(DATABASE),
+            video_file=lambda file_id: mobile_library.file_entry(DATABASE, file_id),
         )
     except Exception:  # noqa: BLE001 - 端口被占/没有网卡时不该影响主程序启动
         pass

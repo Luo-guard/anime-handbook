@@ -154,6 +154,30 @@ def _attachment(name: str) -> str:
     return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
 
 
+def _cover_thumb(asset_root: Path, anime_id: int) -> Path | None:
+    """番剧封面缩略图：原图是 covers/<id>.img（BGM 的 jpg），手机只看小图。"""
+    source = Path(asset_root) / "covers" / f"{int(anime_id)}.img"
+    if not source.is_file():
+        return None
+    target = _cache_dir(Path(asset_root), "covers") / f"{int(anime_id)}.jpg"
+    try:
+        fresh = target.is_file() and target.stat().st_mtime_ns >= source.stat().st_mtime_ns
+    except OSError:
+        fresh = False
+    if fresh:
+        return target
+    try:
+        from PIL import Image
+
+        with Image.open(source) as image:
+            image = image.convert("RGB")
+            image.thumbnail((360, 540), Image.LANCZOS)
+            image.save(target, "JPEG", quality=82, optimize=True)
+        return target
+    except Exception:  # noqa: BLE001 - 封面坏了不该让整个列表挂掉
+        return None
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "HandbookMobile/1.0"
 
@@ -187,6 +211,65 @@ class _Handler(BaseHTTPRequestHandler):
         if attachment:
             extra["Content-Disposition"] = _attachment(name or path.name)
         self._send(HTTPStatus.OK, body, mimetypes.guess_type(path.name)[0] or "application/octet-stream", extra)
+
+    def _send_stream(self, path: Path, mime: str, *, name: str = "", attachment: bool = True) -> None:
+        """按 Range 分块发文件：手机下 200MB 的视频，不能读进内存，也要能断点续传。"""
+        try:
+            size = path.stat().st_size
+        except OSError:
+            self._json({"ok": False, "message": "读不到这个文件"}, 404)
+            return
+        start, end = 0, size - 1
+        partial = False
+        header = str(self.headers.get("Range") or "").strip()
+        if header.startswith("bytes="):
+            spec = header[6:].split(",")[0].strip()
+            first, _, last = spec.partition("-")
+            try:
+                if first == "":
+                    length = int(last)
+                    start = max(0, size - length)
+                else:
+                    start = int(first)
+                    end = int(last) if last else size - 1
+                partial = True
+            except ValueError:
+                partial = False
+                start, end = 0, size - 1
+        if start >= size or start < 0:
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        end = min(end, size - 1)
+        length = end - start + 1
+
+        self.send_response(206 if partial else 200)
+        self.send_header("Content-Type", mime or "application/octet-stream")
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        if name:
+            self.send_header("Content-Disposition", _attachment(name) if attachment else f'inline; filename="{path.name}"')
+        self.send_header("Cache-Control", "private, no-store")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        try:
+            with path.open("rb") as handle:
+                handle.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = handle.read(min(262144, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            # 手机端点了取消 / 切网：正常现象，别当成错误。
+            return
 
     # -- 路由 --
     def do_HEAD(self) -> None:
@@ -248,6 +331,43 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 self._file(target, attachment=True, name=target.name)
                 return
+            if route == "v":
+                self._send(HTTPStatus.OK, VIDEO_PAGE.encode("utf-8"), "text/html; charset=utf-8")
+                return
+            if route == "api/videos":
+                provider = getattr(self.server, "video_provider", None)  # type: ignore[attr-defined]
+                if provider is None:
+                    self._json({"ok": False, "message": "没有接入视频库"}, 503)
+                    return
+                data = provider()
+                self._json({"ok": True, "groups": data.get("groups") or [],
+                            "total": data.get("total") or 0, "bytes": data.get("bytes") or 0})
+                return
+            if route == "cover":
+                raw = query.get("anime", [""])[0]
+                if not str(raw).isdigit():
+                    self._json({"ok": False, "message": "番剧编号不对"}, 400)
+                    return
+                thumb = _cover_thumb(root, int(raw))
+                if not thumb:
+                    self._json({"ok": False, "message": "没有这张封面"}, 404)
+                    return
+                self._file(thumb)
+                return
+            if route in ("video", "videofile"):
+                raw = query.get("file", [""])[0]
+                if not str(raw).isdigit():
+                    self._json({"ok": False, "message": "文件编号不对"}, 400)
+                    return
+                resolver = getattr(self.server, "video_file", None)  # type: ignore[attr-defined]
+                entry = resolver(int(raw)) if resolver else None
+                if not entry:
+                    self._json({"ok": False, "message": "这个文件不在电脑上了"}, 404)
+                    return
+                path, name = entry
+                mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+                self._send_stream(path, mime, name=name)
+                return
             if route == "zip":
                 folder = unquote(query.get("g", [""])[0])
                 try:
@@ -287,6 +407,8 @@ MODE_LABELS = {"off": "关闭", "lan": "局域网", "tailscale": "Tailscale", "b
 _BOUND: list[tuple[str, str, int, bool]] = []
 _MODE = "off"
 _WARNINGS: list[str] = []
+_VIDEO_PROVIDER: Callable[[], dict[str, Any]] | None = None
+_VIDEO_FILE: Callable[[int], tuple[Path, str] | None] | None = None
 
 
 def running() -> bool:
@@ -332,6 +454,8 @@ def _bind(host: str, port: int, kind: str, warnings: list[str], *, visible: bool
         return
     server.daemon_threads = True
     server.asset_root_provider = _PROVIDER  # type: ignore[attr-defined]
+    server.video_provider = _VIDEO_PROVIDER  # type: ignore[attr-defined]
+    server.video_file = _VIDEO_FILE  # type: ignore[attr-defined]
     threading.Thread(target=server.serve_forever, name=f"handbook-mobile-{kind}", daemon=True).start()
     _SERVERS.append(server)
     _BOUND.append((kind, host, int(server.server_address[1]), visible))
@@ -354,12 +478,24 @@ def stop() -> None:
     _SERVERS.clear()
 
 
-def apply(mode: str, asset_root_provider: Callable[[], str], port: int = DEFAULT_PORT) -> dict[str, Any]:
+def apply(
+    mode: str,
+    asset_root_provider: Callable[[], str],
+    port: int = DEFAULT_PORT,
+    *,
+    video_provider: Callable[[], dict[str, Any]] | None = None,
+    video_file: Callable[[int], tuple[Path, str] | None] | None = None,
+) -> dict[str, Any]:
     """按模式起停：off 全关；lan 只绑局域网地址；tailscale 只绑 100.x；
     both 两个都绑（同一端口、不同网卡，互不冲突）。"""
-    global _MODE, _PROVIDER, _WARNINGS
+    global _MODE, _PROVIDER, _WARNINGS, _VIDEO_PROVIDER, _VIDEO_FILE
     mode = mode if mode in MODES else "off"
     _PROVIDER = asset_root_provider
+    # 切模式时前端只会传模式，别把已经接好的视频数据源清掉。
+    if video_provider is not None:
+        _VIDEO_PROVIDER = video_provider
+    if video_file is not None:
+        _VIDEO_FILE = video_file
     stop()
     _MODE = mode
     warnings: list[str] = []
@@ -531,6 +667,126 @@ async function load() {
       img.addEventListener("click", () => openViewer(group.images[index].name, group.images[index].relative));
     });
     document.getElementById("groups").append(section);
+  }
+}
+load().catch((error) => {
+  document.getElementById("summary").textContent = "读取失败：" + error.message;
+});
+</script>
+</body></html>
+"""
+
+VIDEO_PAGE = """<!DOCTYPE html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>电脑视频库</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; padding: 14px 14px 28px; background: #f6f7f3; color: #1d2a24;
+         font: 15px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+  header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; }
+  h1 { margin: 0; font-size: 19px; }
+  header small { color: #6f7a73; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .card { border: 0; padding: 0; background: #fff; border-radius: 14px; overflow: hidden; text-align: left;
+          box-shadow: 0 1px 2px rgb(0 0 0 / .06); }
+  .card img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; background: #e9ece4; }
+  .card .meta { padding: 8px 10px 10px; }
+  .card b { display: block; font-size: 13.5px; line-height: 1.35; }
+  .card small { color: #6f7a73; font-size: 11.5px; }
+  .sheet { position: fixed; inset: 0; background: #fff; display: none; flex-direction: column; z-index: 9; }
+  .sheet.open { display: flex; }
+  .sheet-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #e6e8e2; }
+  .sheet-head b { flex: 1; font-size: 15px; }
+  .sheet-head button { border: 0; background: transparent; font: inherit; font-size: 14px; color: #6f7a73; }
+  .eps { flex: 1; overflow: auto; padding: 6px 14px 24px; }
+  .ep { display: flex; align-items: center; gap: 10px; padding: 12px 2px; border-bottom: 1px solid #eef0ea; }
+  .ep .label { flex: 1; }
+  .ep .label small { display: block; color: #6f7a73; font-size: 11.5px; }
+  .ep button { border: 0; border-radius: 999px; padding: 7px 14px; background: #e4ece2; color: #1f3a2b;
+               font: inherit; font-size: 13px; font-weight: 600; }
+  .ep button[disabled] { opacity: .6; }
+  .empty { color: #6f7a73; padding: 30px 0; text-align: center; }
+  .note { margin: 12px 0 0; color: #6f7a73; font-size: 12px; }
+</style></head>
+<body>
+<header><h1>电脑视频库</h1><small id="summary">读取中…</small></header>
+<div class="grid" id="grid"></div>
+<p class="note">只有封面和集数，不在手机上看电脑的视频；点「下载」存到手机的应用私有目录，只在本应用里能看到。</p>
+
+<div class="sheet" id="sheet">
+  <div class="sheet-head"><b id="sheetTitle"></b><button type="button" id="sheetClose">关闭</button></div>
+  <div class="eps" id="eps"></div>
+</div>
+
+<script>
+const base = location.pathname.replace(/v$/, "");
+const fmt = (bytes) => bytes >= 1073741824 ? (bytes / 1073741824).toFixed(1) + " GB"
+  : bytes >= 1048576 ? (bytes / 1048576).toFixed(0) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&quot;");
+
+function download(ep, button) {
+  // 原生下载器要绝对地址；相对路径在 WebView 里没有 host，DownloadManager 会直接失败。
+  const url = location.origin + base + "video?file=" + ep.file_id;
+  const name = ep.save_name || (ep.label + ".mp4");
+  if (window.AndroidVideos && typeof window.AndroidVideos.download === "function") {
+    const ok = window.AndroidVideos.download(url, name);
+    button.textContent = ok ? "已加入下载" : "下载失败";
+    button.disabled = ok;
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  button.textContent = "已开始";
+}
+
+function openSheet(group) {
+  document.getElementById("sheetTitle").textContent = group.title + " · " + group.count + " 集";
+  const list = document.getElementById("eps");
+  list.innerHTML = "";
+  for (const ep of group.episodes) {
+    const row = document.createElement("div");
+    row.className = "ep";
+    const label = document.createElement("div");
+    label.className = "label";
+    label.innerHTML = "<b>" + esc(ep.label) + "</b><small>" + fmt(ep.bytes) +
+      (ep.resume_ms >= 60000 ? " · 电脑上看到 " + Math.round(ep.resume_ms / 60000) + " 分" : "") + "</small>";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "下载";
+    button.addEventListener("click", () => download(ep, button));
+    row.append(label, button);
+    list.append(row);
+  }
+  document.getElementById("sheet").classList.add("open");
+}
+document.getElementById("sheetClose").addEventListener("click", () => {
+  document.getElementById("sheet").classList.remove("open");
+});
+
+async function load() {
+  const response = await fetch(base + "api/videos");
+  const data = await response.json();
+  const groups = data.groups || [];
+  document.getElementById("summary").textContent = groups.length
+    ? groups.length + " 部 · " + data.total + " 集 · " + fmt(data.bytes) : "电脑上还没有视频";
+  const grid = document.getElementById("grid");
+  if (!groups.length) {
+    grid.innerHTML = '<p class="empty">媒体库里还没有可下载的视频</p>';
+    return;
+  }
+  for (const group of groups) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "card";
+    card.innerHTML = '<img loading="lazy" src="' + base + group.cover + '" alt="" />' +
+      '<div class="meta"><b>' + esc(group.title) + "</b><small>" + group.count + " 集 · " + fmt(group.bytes) + "</small></div>";
+    card.addEventListener("click", () => openSheet(group));
+    grid.append(card);
   }
 }
 load().catch((error) => {

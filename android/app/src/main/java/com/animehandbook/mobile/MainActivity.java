@@ -239,6 +239,18 @@ public class MainActivity extends Activity {
       return prefs.edit().putString("pc_gallery_url", value).commit();
     }
 
+    @JavascriptInterface public boolean openPcVideos() {
+      String url = prefs.getString("pc_gallery_url", "");
+      if (url == null || url.isEmpty()) return false;
+      if (!url.endsWith("/")) url = url + "/";
+      try {
+        startActivity(new Intent(MainActivity.this, PcVideosActivity.class).putExtra("url", url + "v"));
+        return true;
+      } catch (Exception error) {
+        return false;
+      }
+    }
+
     @JavascriptInterface public boolean openPcGallery() {
       String url = prefs.getString("pc_gallery_url", "");
       if (url == null || url.isEmpty()) return false;
