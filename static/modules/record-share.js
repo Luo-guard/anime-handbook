@@ -54,7 +54,8 @@
 
   $("#shareNoteButton").addEventListener("click", () => {
     const draft = parseRecordDirectives($("#noteContent").value);
-    const anime = state.animes.find(item => String(item.id) === $("#noteAnime").value);
+    // 用统一判定：草稿带走或上次残留的番剧不算这条记录的关联。
+    const anime = typeof currentNoteAnimeRecord === "function" ? currentNoteAnimeRecord() : null;
     const title = draft.animeName || (!newRecordDefaultsToOther() ? anime?.display_name : "");
     showRecordShare({ title, episodes: draft.episodeText, content: draft.content });
   });

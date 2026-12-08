@@ -279,6 +279,9 @@ const noteComposerHome = document.createComment("note composer home");
 noteComposer.before(noteComposerHome);
 let quickRecordSession = null;
 let noteSaving = false;
+// 只有用户在本次记录里手动选了番剧，才认为这条记录「属于」它。
+// 草稿恢复、上一次留下的下拉值都不算（2026-12-08 反馈：其他记录被关联到上一篇番剧）。
+let noteAnimeExplicit = false;
 const noteDraftKey = () => `handbook:note-draft:${state.active_profile?.id || state.user?.id || "default"}`;
 
 function readNoteDraft(key = noteDraftKey()) {
@@ -291,7 +294,8 @@ function updateNoteDraftActions() {
 
 function saveNoteDraft() {
   const content = $("#noteContent").value;
-  const anime = $("#noteAnime").value;
+  // 草稿只记「这次真选过」的番剧；残留值写进草稿，下次打开就会粘上去。
+  const anime = currentNoteAnime();
   try {
     if (content.trim() || anime) localStorage.setItem(noteDraftKey(), JSON.stringify({content, anime, themes:[...state.noteThemes]}));
     else localStorage.removeItem(noteDraftKey());
@@ -300,9 +304,10 @@ function saveNoteDraft() {
 
 function restoreNoteDraft() {
   const draft = readNoteDraft();
-  if (!draft || $("#noteContent").value || $("#noteAnime").value) return;
+  if (!draft || $("#noteContent").value || currentNoteAnime()) return;
   $("#noteContent").value = typeof draft.content === "string" ? draft.content : "";
   $("#noteAnime").value = draft.anime || "";
+  noteAnimeExplicit = Boolean(draft.anime);
   if (Array.isArray(draft.themes)) state.noteThemes = new Set(draft.themes);
   renderNoteThemePicker();
   updateAssociatedAnimeLabel();
@@ -330,6 +335,15 @@ function openQuickRecord() {
   // 每次打开都是一条新记录：草稿里带过来的番剧不算「本次选择」。
   noteAnimeExplicit = false;
   restoreNoteDraft();
+  // 上次关掉面板时下拉可能还留着某部番：既然不算关联，界面也要清掉，
+  // 否则「显示关联了、保存却不关联」比直接没了更让人困惑。
+  if (!noteAnimeExplicit) {
+    const select = $("#noteAnime");
+    if (select?.value) {
+      select.value = "";
+      updateAssociatedAnimeLabel();
+    }
+  }
   const video = $("#offlinePlayer[open] #offlineVideo");
   const playing = video && !video.paused && !video.ended;
   quickRecordSession = {
@@ -796,16 +810,23 @@ async function openRecordImageFolder(animeId, textarea, browse, afterInsert) {
   }
 }
 
-// 只有用户在本次记录里手动选了番剧，才认为这条记录「属于」它。
-// 草稿恢复、上一次留下的下拉值都不算——否则写「其他记录」时点插入图片，
-// 会莫名其妙打开上一篇番剧的图片库（2026-12-08 反馈的问题）。
-let noteAnimeExplicit = false;
 $("#noteAnime")?.addEventListener("change", () => {
   noteAnimeExplicit = Boolean($("#noteAnime").value);
 });
 
+// 这条记录「当前属于哪部番」的唯一判定：草稿带走的值、上次残留的下拉值都不算。
+function currentNoteAnime() {
+  if (newRecordDefaultsToOther() || !noteAnimeExplicit) return "";
+  return $("#noteAnime").value || "";
+}
+
+function currentNoteAnimeRecord() {
+  const id = currentNoteAnime();
+  return id ? state.animes.find(anime => String(anime.id) === id) || null : null;
+}
+
 bindRecordImageInput($("#noteImageInput"), $("#noteContent"),
-  () => (newRecordDefaultsToOther() || !noteAnimeExplicit) ? null : $("#noteAnime").value);
+  () => currentNoteAnime() || null);
 bindRecordImagePaste($("#noteContent"), {
   onError: message => toast(message, "error"),
   onProgress: message => toast(message),
@@ -873,12 +894,12 @@ noteComposer.addEventListener("submit", async (event) => {
       method: "POST",
       body: JSON.stringify({
         content: $("#noteContent").value,
-        anime_id: newRecordDefaultsToOther() ? null : $("#noteAnime").value || null,
+        anime_id: currentNoteAnime() || null,
         theme: [...state.noteThemes][0] || "other",
         themes: [...state.noteThemes],
         raw_directives: recordTextFormat({
           themes: recordThemes().filter((theme) => state.noteThemes.has(theme.id)).map((theme) => theme.name),
-          anime: newRecordDefaultsToOther() ? "" : state.animes.find((anime) => String(anime.id) === $("#noteAnime").value)?.display_name || "",
+          anime: currentNoteAnimeRecord()?.display_name || "",
           content: $("#noteContent").value,
         }),
       }),
@@ -892,6 +913,7 @@ noteComposer.addEventListener("submit", async (event) => {
     clearNoteDraft(owner);
     $("#noteContent").value = "";
     $("#noteAnime").value = "";
+    noteAnimeExplicit = false;
     updateAssociatedAnimeLabel();
     if (quickRecordDialog.open) quickRecordDialog.close("saved");
     else noteComposer.classList.add("hidden");
