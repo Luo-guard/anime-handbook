@@ -76,43 +76,44 @@ def require_active_profile_write_access(*, bind_unbound: bool = True) -> None:
         raise PermissionError(issue)
 
 
-# 进程内只保留一份引用：锁的句柄一关，别的进程就能抢到。
+# 进程内只保留一份引用：互斥量句柄一释放，别的进程就能拿到。
 _INSTANCE_LOCK: Any = None
+_MUTEX_NAME = "Local\\AnimeHandbook.SingleInstance"
 
 
 def acquire_single_instance() -> bool:
-    """抢一个独占的锁文件，保证同时只有一个实例在跑。
+    """抢一个进程级互斥量，保证同时只有一个实例在跑。
 
     Windows 的 SO_REUSEADDR 允许两个进程绑同一个端口，健康检查又是「先查后用」，
     两次启动撞在一起时两边都会绑上，请求被随机分到不同进程——设置改了「没生效」、
     这边判失败那边还在下，都是这么来的。
+
+    用命名互斥量而不是锁文件：文件锁要求先 truncate 再写 pid，而截断会把刚锁上的
+    区间释放掉（实测两个进程都能拿到锁），互斥量没这个问题，进程退出也会自动释放。
     """
     global _INSTANCE_LOCK
     if _INSTANCE_LOCK is not None:
         return True
+    if os.name == "nt":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.CreateMutexW(None, False, _MUTEX_NAME)
+        ERROR_ALREADY_EXISTS = 183
+        if not handle or kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+            return False
+        _INSTANCE_LOCK = handle
+        return True
+    # 非 Windows：退回文件锁（flock 在进程退出时同样自动释放）。
     path = Path(DATA_ROOT) / ".instance.lock"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         handle = open(path, "a+b")
-    except OSError:
-        return True  # 拿不到锁文件就别拦着启动
-    try:
-        if os.name == "nt":
-            import msvcrt
+        import fcntl
 
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        handle.close()
         return False
-    handle.seek(0)
-    handle.truncate()
-    handle.write(str(os.getpid()).encode("ascii", "ignore"))
-    handle.flush()
     _INSTANCE_LOCK = handle
     return True
 
