@@ -2216,6 +2216,9 @@ class HandbookDB:
         "watched_episodes", "progress_initialized", "custom_sort_order",
         "collection_added_at", "personal_score", "personal_rating_text",
         "updated_at", "kazumi_position",
+        # 详情页要显示的几项：手机端没有自己的 BGM 缓存，不同步过去就永远是空的。
+        # 535 条番剧的简介合计约 150 KB，换来手机端能离线看简介，值得。
+        "summary", "air_date", "bgm_score", "episode_count",
     )
     # 只同步影响数据含义的设置；快捷键、侧栏顺序、列数这类界面偏好留在本机。
     CLOUD_SETTINGS_KEYS = frozenset({

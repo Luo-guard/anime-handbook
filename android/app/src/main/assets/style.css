@@ -975,3 +975,16 @@ body.page-open { overflow: hidden; }
 /* 搜索框聚焦时别用浏览器默认的黑色轮廓 */
 .search-input input:focus { outline: none; box-shadow: 0 0 0 2px rgba(123, 97, 168, .28); }
 .search-input input::-webkit-search-cancel-button { display: none; }
+
+/* 详情页简介：默认 3 行，点「展开全部」看全文 */
+.detail-summary {
+  position: relative; margin: 12px 2px 0; padding: 12px 14px;
+  border-radius: 16px; background: var(--card); border: 1px solid var(--line);
+}
+.detail-summary p {
+  font-size: 13px; line-height: 1.65; color: var(--text);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  white-space: pre-wrap;
+}
+.detail-summary.is-open p { -webkit-line-clamp: unset; }
+.detail-summary button { margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--accent); }

@@ -205,14 +205,25 @@ function detail(){
  for(const e of list){const type=episodeType(e);if(!groups.has(type))groups.set(type,[]);groups.get(type).push(e)}
  const done=new Set(arrayValue(a.watched_episodes).map(String));
  const meta=[`${done.size} / ${list.length||'?'} 集`];
- if(a.air_date)meta.push(String(a.air_date).slice(0,10));
- if(a.bgm_rating)meta.push(`★ ${a.bgm_rating}`);
+ const airDate=String(a.air_date||'').slice(0,10);
+ const score=Number(a.bgm_score||a.bgm_rating)||0;
+ if(airDate)meta.push(airDate);
+ if(score)meta.push(`★ ${score.toFixed(1)}`);
  app.innerHTML=`
  <div class="detail-top"><button class="back" onclick="backHome()">${ICON.back}<span>收藏</span></button></div>
  <div class="detail-cover" ${cover(a)}><div class="hero-text"><h2>${esc(name(a))}</h2><div class="hero-meta">${meta.map(text=>`<span>${esc(text)}</span>`).join('')}</div></div></div>
+ ${a.summary?`<div class="detail-summary" id="detailSummary"><p>${esc(a.summary)}</p>${String(a.summary).length>90?'<button type="button" id="summaryToggle">展开全部</button>':''}</div>`:''}
  <div class="status-row" role="group" aria-label="收藏状态">${[1,2,3,4,5].map(n=>`<button type="button" class="chip ${Number(a.collection_type)===n?'active':''}" onclick="setAnimeStatus(${n})">${STATUS_NAMES[n]}</button>`).join('')}</div>
  ${groups.size?[...groups].map(([type,eps])=>`<div class="panel"><div class="episode-heading"><b>${typeLabel(type)}</b><small data-group-count="${type}"></small></div><div class="episode">${eps.map(e=>`<button data-episode-key="${esc(e.key)}" data-episode-type="${type}" class="${done.has(String(e.key))?'done':''}" aria-pressed="${done.has(String(e.key))}">${esc(e.display_label||e.key)}</button>`).join('')}</div></div>`).join(''):'<div class="empty">剧集资料暂缺，暂无可标记的集数。</div>'}`;
  app.querySelectorAll('[data-episode-key]').forEach(button=>button.onclick=()=>toggleEpisode(a.id,button.dataset.episodeKey));
+ const summaryToggle=document.querySelector('#summaryToggle');
+ if(summaryToggle){
+  summaryToggle.onclick=()=>{
+   const box=document.querySelector('#detailSummary');
+   const open=box.classList.toggle('is-open');
+   summaryToggle.textContent=open?'收起':'展开全部';
+  };
+ }
  // Kazumi 式播放入口：固定在视口右下角的悬浮键，滚动时不随内容移动
  const fab=document.createElement('button');
  fab.className='play-fab';

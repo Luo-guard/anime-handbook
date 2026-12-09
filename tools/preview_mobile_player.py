@@ -25,6 +25,8 @@ MOCK = """
   // 预览用的假原生桥：和 APK 里的接口一一对应，只是不碰真实存储/系统。
   window.__previewAllowHttp = true;   // 预览用 localhost 的示例视频，真机只认 HTTPS
   const demo = { id: 9001, name_cn: "葬送的芙莉莲", collection_type: 1,
+    air_date: "2023-09-29", bgm_score: 8.6, episode_count: 28, active: 1,
+    summary: "勇者辛美尔一行击败魔王后，精灵魔法使芙莉莲与战士艾泽、僧侣海塔各自踏上旅途。五十年后，辛美尔离世，芙莉莲才意识到自己对人类的理解太少，于是收下海塔托付的少年费伦，开始重走当年的冒险之路，去认识这个她曾略过的人间。",
     episodes: JSON.stringify(Array.from({ length: 12 }, (_, i) => ({
       key: String(i + 1).padStart(2, "0"), display_label: String(i + 1),
       name_cn: i === 0 ? "冒险的结束" : "",
