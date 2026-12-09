@@ -850,3 +850,28 @@ body.page-open { overflow: hidden; }
   color: #b4342c; text-align: left;
 }
 .page-action[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
+/* 收藏页：右上角布局切换（替代原来重复的「N 部」） */
+.layout-switch { display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: var(--bg-2); }
+.layout-switch button {
+  width: 34px; height: 26px; border-radius: 8px;
+  display: grid; place-items: center; color: var(--muted);
+}
+.layout-switch button svg { width: 16px; height: 16px; }
+.layout-switch button[aria-pressed="true"] { background: var(--card); color: var(--accent); box-shadow: var(--shadow-sm); }
+
+/* 小卡片：三列，标题一行，省掉集数说明 */
+.grid.layout-small { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 10px; }
+.grid.layout-small .anime b { font-size: 12.5px; -webkit-line-clamp: 1; }
+.grid.layout-small .anime small { display: none; }
+.grid.layout-small .progress { margin-top: 5px; height: 2px; }
+.grid.layout-small .cover-badge { left: 6px; top: 6px; padding: 2px 6px; font-size: 10px; }
+
+/* 列表：左封面右文字，一屏能扫更多 */
+.grid.layout-list { display: flex; flex-direction: column; gap: 12px; }
+.grid.layout-list .anime { display: flex; align-items: center; gap: 12px; }
+.grid.layout-list .anime .cover { width: 62px; flex: 0 0 auto; border-radius: 12px; }
+.grid.layout-list .anime .cover-badge { left: 4px; top: 4px; padding: 2px 5px; font-size: 10px; }
+.grid.layout-list .anime .info { flex: 1 1 auto; min-width: 0; padding: 0; }
+.grid.layout-list .anime b { font-size: 14px; -webkit-line-clamp: 2; }
+.grid.layout-list .progress { margin-top: 8px; }

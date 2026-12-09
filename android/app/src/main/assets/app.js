@@ -49,6 +49,21 @@ function animeCard(a){
   <div class="info"><b>${esc(name(a))}</b><small>${total?`已看 ${seen} / ${total} 集`:`已看 ${seen} 集`}</small>${percent?`<span class="progress"><i style="width:${percent}%"></i></span>`:''}</div>
  </button>`;
 }
+const LAYOUTS=[['large','大卡片'],['small','小卡片'],['list','列表']];
+let cardLayout=(()=>{try{return localStorage.getItem('mobile-player:layout')||'large'}catch(_){return 'large'}})();
+function setCardLayout(mode){
+ const next=LAYOUTS.some(x=>x[0]===mode)?mode:'large';
+ if(next===cardLayout)return;
+ cardLayout=next;
+ try{localStorage.setItem('mobile-player:layout',next)}catch(_){}
+ home();
+}
+const LAYOUT_ICON={
+ large:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="3" width="8.5" height="18" rx="2.5"/><rect x="13.5" y="3" width="7.5" height="18" rx="2.5"/></svg>',
+ small:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="3" width="5" height="8" rx="1.6"/><rect x="9.5" y="3" width="5" height="8" rx="1.6"/><rect x="16" y="3" width="5" height="8" rx="1.6"/><rect x="3" y="13" width="5" height="8" rx="1.6"/><rect x="9.5" y="13" width="5" height="8" rx="1.6"/><rect x="16" y="13" width="5" height="8" rx="1.6"/></svg>',
+ list:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="5" width="5" height="6" rx="1.5"/><path d="M11 6.5h10M11 10h7"/><rect x="3" y="14" width="5" height="6" rx="1.5"/><path d="M11 15.5h10M11 19h7"/></svg>',
+};
+
 function home(){
  const cats=[[1,'在看'],[2,'想看'],[3,'搁置'],[4,'看过'],[5,'抛弃']];
  const list=collectionItems(), label=cats.find(x=>x[0]===category)?.[1]||'收藏';
@@ -59,10 +74,13 @@ function home(){
   <button class="quick" onclick="openOfflinePage()"><span class="quick-icon">${ICON.play}</span><span class="quick-text">本机视频<small>手账离线媒体库</small></span></button>
   <button class="quick" onclick="openRulesPage()"><span class="quick-icon">${ICON.rule}</span><span class="quick-text">规则找片源<small>按番名搜站点</small></span></button>
  </div>
- <div class="section-title"><h2>${label}</h2><span>${list.length} 部</span></div>
+ <div class="section-title"><h2>${label}</h2>
+  <div class="layout-switch" role="group" aria-label="卡片显示方式">${LAYOUTS.map(([key,title])=>`<button type="button" data-layout="${key}" aria-pressed="${cardLayout===key}" aria-label="${title}" title="${title}">${LAYOUT_ICON[key]}</button>`).join('')}</div>
+ </div>
  ${balanceText()?`<div class="balance">${balanceText()}</div>`:''}
  <div class="chips">${cats.map(x=>`<button class="chip ${x[0]===category?'active':''}" onclick="setCat(${x[0]})">${x[1]}<small>${counts[x[0]]||0}</small></button>`).join('')}</div>
- ${list.length?`<div class="grid">${list.map(animeCard).join('')}</div>`:'<div class="empty">这里还没有番剧。<br>先在电脑端同步收藏，再到手机点右上角同步。</div>'}`;
+ ${list.length?`<div class="grid layout-${cardLayout}">${list.map(animeCard).join('')}</div>`:'<div class="empty">这里还没有番剧。<br>先在电脑端同步收藏，再到手机点右上角同步。</div>'}`;
+ app.querySelectorAll('[data-layout]').forEach(button=>button.onclick=()=>setCardLayout(button.dataset.layout));
 }
 function arrayValue(value){try{const result=typeof value==='string'?JSON.parse(value):value;return Array.isArray(result)?result:[]}catch(_){return []}}
 // 桌面端同步来的格式 2 分集是紧凑三元组 [bgm编号或key, 集名, 类型]，这里还原成对象
