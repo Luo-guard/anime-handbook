@@ -45,6 +45,20 @@
   </div>
 </section>
 
+<section class="page" id="findPage" hidden aria-label="找番">
+  <div class="page-head">
+    <button class="page-back" id="findBack" type="button" aria-label="返回"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"/></svg></button>
+    <div class="page-title"><h1>找番</h1><small>从 Bangumi 搜索并加入收藏</small></div>
+  </div>
+  <div class="page-body">
+    <div class="find-bar">
+      <label class="search-input"><input id="findQuery" type="search" placeholder="输入番剧名，例如「葬送的芙莉莲」" autocomplete="off" /><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></span></label>
+      <button type="button" id="findSubmit">搜索</button>
+    </div>
+    <div id="findResults" class="find-list"></div>
+  </div>
+</section>
+
 <section class="page" id="rulesPage" hidden aria-label="规则与片源">
   <div class="page-head">
     <button class="page-back" id="mpRuleBack" type="button" aria-label="返回"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"/></svg></button>
@@ -87,6 +101,20 @@
     </div>
   </div>
 </section>
+
+<div class="tool-sheet" id="statusSheet" hidden>
+  <div class="tool-sheet-mask" onclick="closeStatusSheet()"></div>
+  <div class="tool-sheet-card" role="dialog" aria-label="选择收藏状态">
+    <header><b data-status-name>加入收藏</b><button type="button" onclick="closeStatusSheet()">取消</button></header>
+    <div class="status-picker">
+      <button type="button" data-status="1" onclick="pickStatus(1)">在看</button>
+      <button type="button" data-status="2" onclick="pickStatus(2)">想看</button>
+      <button type="button" data-status="3" onclick="pickStatus(3)">搁置</button>
+      <button type="button" data-status="4" onclick="pickStatus(4)">看过</button>
+      <button type="button" data-status="5" onclick="pickStatus(5)">抛弃</button>
+    </div>
+  </div>
+</div>
 
 <dialog id="rulePasteDialog" aria-labelledby="rulePasteTitle">
   <form method="dialog">

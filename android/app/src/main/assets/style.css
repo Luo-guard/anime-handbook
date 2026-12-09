@@ -924,3 +924,54 @@ body.page-open { overflow: hidden; }
 
 /* hidden 属性被 .anime{display:block} 覆盖，导致搜索过滤后卡片仍在 */
 .grid .anime[hidden] { display: none !important; }
+
+/* 找番：搜索 + 结果列表 */
+.find-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.find-bar .search-input { flex: 1; margin: 0; }
+.find-bar > button {
+  flex: 0 0 auto; height: 42px; padding: 0 16px; border-radius: 13px;
+  background: var(--accent); color: #fff; font-size: 13.5px; font-weight: 700;
+}
+.find-bar > button[disabled] { opacity: .55; }
+.find-list { display: flex; flex-direction: column; gap: 10px; padding-bottom: 16px; }
+.find-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px; border-radius: 16px;
+  background: var(--card); border: 1px solid var(--line);
+}
+.find-cover {
+  width: 48px; height: 64px; flex: 0 0 auto; border-radius: 10px;
+  background: linear-gradient(150deg, #ddd6f0, #a58fc9);
+  background-size: cover; background-position: center;
+}
+.find-text { flex: 1 1 auto; min-width: 0; }
+.find-text b { display: block; font-size: 14px; font-weight: 600; line-height: 1.35;
+  overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.find-text small { display: block; margin-top: 4px; font-size: 11.5px; color: var(--muted); }
+.find-item > button {
+  flex: 0 0 auto; height: 34px; padding: 0 14px; border-radius: 11px;
+  background: var(--bg-2); color: var(--accent); font-size: 13px; font-weight: 700;
+}
+.find-state { flex: 0 0 auto; font-size: 12px; color: var(--muted); padding: 0 4px; }
+
+/* 收藏状态选择 */
+.status-picker { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.status-picker button {
+  height: 42px; border-radius: 12px; font-size: 13.5px; font-weight: 600;
+  background: var(--bg-2); color: var(--text);
+}
+.status-picker button:active { background: var(--accent); color: #fff; }
+
+/* 详情页收藏状态 */
+.status-row { display: flex; gap: 8px; padding: 12px 4px 0; overflow-x: auto; }
+.status-row .chip { flex: 0 0 auto; }
+
+/* 三个快捷入口：竖排，避免挤成一团 */
+.quick-row { grid-template-columns: repeat(3, 1fr); }
+.quick { flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 11px; }
+.quick-text { font-size: 13px; }
+.quick-text small { display: block; margin-top: 2px; font-size: 11px; line-height: 1.35; }
+
+/* 搜索框聚焦时别用浏览器默认的黑色轮廓 */
+.search-input input:focus { outline: none; box-shadow: 0 0 0 2px rgba(123, 97, 168, .28); }
+.search-input input::-webkit-search-cancel-button { display: none; }

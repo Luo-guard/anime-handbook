@@ -159,6 +159,39 @@ final class MobilePlayerHost extends WebChromeClient {
 
   // 规则仓库要抓站点页面，WebView 里的 fetch 会被 CORS 挡掉，只能走原生。
   // 限制：只允许 https、不跟随跳转、拒绝本机/内网地址、4MB 上限、只接受 Referer/UA 两个头。
+  /** BGM 搜索是 POST + JSON，httpText 只做 GET，这里单独走一条。 */
+  private String httpPostJson(String rawUrl, String body) throws Exception {
+    URI uri = https(rawUrl);
+    String host = uri.getHost().toLowerCase(java.util.Locale.ROOT);
+    if (host.equals("localhost") || host.endsWith(".local") || host.endsWith(".localhost")
+        || host.contains(":") || host.matches("\\d+(\\.\\d+){3}"))
+      throw new IllegalArgumentException("不允许访问本机或 IP 地址");
+    HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
+    try {
+      connection.setRequestMethod("POST");
+      connection.setInstanceFollowRedirects(false);
+      connection.setConnectTimeout(8000);
+      connection.setReadTimeout(15000);
+      // Bangumi 要求 User-Agent 能标识应用，否则直接拒绝。
+      connection.setRequestProperty("User-Agent", "AnimeHandbook/1.0 (Android)");
+      connection.setRequestProperty("Content-Type", "application/json");
+      connection.setRequestProperty("Accept", "application/json");
+      connection.setDoOutput(true);
+      byte[] payload = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      connection.setFixedLengthStreamingMode(payload.length);
+      try (java.io.OutputStream out = connection.getOutputStream()) {
+        out.write(payload);
+      }
+      int code = connection.getResponseCode();
+      java.io.InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
+      String text = stream == null ? "" : new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+      if (code >= 400) throw new IllegalStateException("Bangumi 返回 " + code);
+      return text;
+    } finally {
+      connection.disconnect();
+    }
+  }
+
   private String httpText(String rawUrl, String headersRaw) throws Exception {
     URI uri = https(rawUrl);
     String host = uri.getHost().toLowerCase(java.util.Locale.ROOT);
@@ -698,6 +731,19 @@ final class MobilePlayerHost extends WebChromeClient {
         } catch (Exception error) {
           script("window.HandbookPlayer?.danmakuResult(" + id + ",null,"
             + JSONObject.quote(error.getMessage() == null ? "弹幕源请求失败" : error.getMessage()) + ")");
+        }
+      });
+    }
+
+    /** 手机版「找番」用：直接问 Bangumi（和 Kazumi 一样的路线，不依赖电脑）。 */
+    @JavascriptInterface public void bgmPost(int id, String path, String body) {
+      requests.execute(() -> {
+        try {
+          String text = httpPostJson("https://api.bgm.tv" + path, body);
+          script("window.HandbookBgm?.result(" + id + "," + JSONObject.quote(text) + ",null)");
+        } catch (Exception error) {
+          script("window.HandbookBgm?.result(" + id + ",null,"
+            + JSONObject.quote(error.getMessage() == null ? "请求 Bangumi 失败" : error.getMessage()) + ")");
         }
       });
     }

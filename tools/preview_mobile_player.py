@@ -153,6 +153,17 @@ MOCK = """
       toast("预览里没有原生目录选择，扫描数据是演示用的");
       window.HandbookPlayer?.mediaRootPicked("AnimeHandbook");
     },
+    bgmPost(id, path, body) {
+      let keyword = "";
+      try { keyword = JSON.parse(body || "{}").keyword || ""; } catch (_) {}
+      const data = { data: [
+        { id: 400602, name: "葬送のフリーレン", name_cn: `葬送的芙莉莲（${keyword}）`, date: "2023-09-29", eps: 28,
+          rating: { score: 8.6 }, images: { large: "" }, summary: "勇者一行击败魔王后的故事。" },
+        { id: 400603, name: "テストアニメ", name_cn: "测试番剧", date: "2024-01-01", eps: 12,
+          rating: { score: 7.2 }, images: { large: "" }, summary: "" },
+      ] };
+      setTimeout(() => window.HandbookBgm?.result(id, JSON.stringify(data), null), 320);
+    },
     fetchText(id, url) {
       // 规则仓库走电脑代理：这里按接口路径给固定数据，验证「只列在维护的规则」
       if (String(url).includes("api/rules/index")) {

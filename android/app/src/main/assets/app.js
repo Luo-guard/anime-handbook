@@ -164,6 +164,7 @@ function home(){
  <div class="quick-row">
   <button class="quick" onclick="openOfflinePage()"><span class="quick-icon">${ICON.play}</span><span class="quick-text">本机视频<small>手账离线媒体库</small></span></button>
   <button class="quick" onclick="openRulesPage()"><span class="quick-icon">${ICON.rule}</span><span class="quick-text">规则找片源<small>按番名搜站点</small></span></button>
+  <button class="quick" onclick="openFindPage()"><span class="quick-icon">${ICON.search}</span><span class="quick-text">找番<small>搜索并加入收藏</small></span></button>
  </div>
  <div class="section-title"><h2>${label}</h2>
   <div class="list-tools">
@@ -209,6 +210,7 @@ function detail(){
  app.innerHTML=`
  <div class="detail-top"><button class="back" onclick="backHome()">${ICON.back}<span>收藏</span></button></div>
  <div class="detail-cover" ${cover(a)}><div class="hero-text"><h2>${esc(name(a))}</h2><div class="hero-meta">${meta.map(text=>`<span>${esc(text)}</span>`).join('')}</div></div></div>
+ <div class="status-row" role="group" aria-label="收藏状态">${[1,2,3,4,5].map(n=>`<button type="button" class="chip ${Number(a.collection_type)===n?'active':''}" onclick="setAnimeStatus(${n})">${STATUS_NAMES[n]}</button>`).join('')}</div>
  ${groups.size?[...groups].map(([type,eps])=>`<div class="panel"><div class="episode-heading"><b>${typeLabel(type)}</b><small data-group-count="${type}"></small></div><div class="episode">${eps.map(e=>`<button data-episode-key="${esc(e.key)}" data-episode-type="${type}" class="${done.has(String(e.key))?'done':''}" aria-pressed="${done.has(String(e.key))}">${esc(e.display_label||e.key)}</button>`).join('')}</div></div>`).join(''):'<div class="empty">剧集资料暂缺，暂无可标记的集数。</div>'}`;
  app.querySelectorAll('[data-episode-key]').forEach(button=>button.onclick=()=>toggleEpisode(a.id,button.dataset.episodeKey));
  // Kazumi 式播放入口：固定在视口右下角的悬浮键，滚动时不随内容移动
@@ -392,6 +394,186 @@ function renderOfflineLibrary(data){
 const offlineEpisodes={};
 // 规则页是收藏页的二级页（不再占底部导航一格）：进来时保持当前导航高亮，
 // 返回后由关闭动作恢复，用户不会再被一个全屏页「困住」。
+// ---------------- 找番（Bangumi 直连，和 Kazumi 同一条路线） ----------------
+const STATUS_NAMES={1:'在看',2:'想看',3:'搁置',4:'看过',5:'抛弃'};
+const bgmPending=new Map();
+let bgmSequence=0;
+
+window.HandbookBgm={
+ result(id,text,error){
+  const pending=bgmPending.get(id);
+  if(!pending)return;
+  bgmPending.delete(id);
+  if(error)pending.reject(new Error(error));
+  else pending.resolve(text);
+ }
+};
+
+function bgmPost(path,body){
+ return new Promise((resolve,reject)=>{
+  const host=window.AndroidPlayer;
+  if(!host?.bgmPost){reject(new Error('当前安装包不支持联网，请更新到最新版'));return;}
+  const id=++bgmSequence;
+  const timer=setTimeout(()=>{if(bgmPending.delete(id))reject(new Error('请求超时，检查网络后再试'));},16000);
+  bgmPending.set(id,{
+   resolve:text=>{clearTimeout(timer);resolve(text);},
+   reject:error=>{clearTimeout(timer);reject(error);}
+  });
+  try{host.bgmPost(id,path,body);}
+  catch(error){bgmPending.delete(id);clearTimeout(timer);reject(new Error('无法发起请求'));}
+ });
+}
+
+async function bgmSearch(keyword){
+ const body=JSON.stringify({keyword,filter:{type:[2]},sort:'match'});
+ const text=await bgmPost('/v0/search/subjects?limit=20',body);
+ let payload;
+ try{payload=JSON.parse(text);}catch(_){throw new Error('Bangumi 返回的不是 JSON');}
+ return (payload.data||[]).map(item=>({
+  id:Number(item.id)||0,
+  name:String(item.name||''),
+  name_cn:String(item.name_cn||''),
+  image:(item.images&&(item.images.large||item.images.common||item.images.medium))||'',
+  summary:String(item.summary||''),
+  date:String(item.date||''),
+  score:Number(item.rating&&item.rating.score)||0,
+  eps:Number(item.eps||item.total_episodes)||0,
+ }));
+}
+
+function findItemName(item){return item.name_cn||item.name||`#${item.id}`;}
+
+function findRow(item){
+ const status=Number((animes().find(a=>Number(a.id)===item.id)||{}).collection_type)||0;
+ const meta=[item.date,item.score?`★ ${item.score}`:'',item.eps?`${item.eps} 集`:''].filter(Boolean).join(' · ');
+ return `<article class="find-item">
+  <div class="find-cover" ${item.image?`style="background-image:url('${esc(item.image)}')"`:''}></div>
+  <div class="find-text"><b>${esc(findItemName(item))}</b><small>${esc(meta||'暂无资料')}</small></div>
+  ${status
+   ? `<span class="find-state">${STATUS_NAMES[status]||'已收藏'}</span>`
+   : `<button type="button" data-add="${item.id}">加入</button>`}
+ </article>`;
+}
+
+function renderFindResults(items){
+ const list=document.querySelector('#findResults');
+ if(!list)return;
+ if(!items.length){list.innerHTML='<p class="hint">没有搜到结果，换个名字试试（日文原名或用 Bangumi 中文名）。</p>';return;}
+ list.innerHTML=items.map(findRow).join('');
+ list.querySelectorAll('[data-add]').forEach(button=>{
+  button.onclick=()=>{
+   const item=items.find(entry=>String(entry.id)===button.dataset.add);
+   if(item)openStatusSheet(item);
+  };
+ });
+}
+
+function openStatusSheet(item){
+ const sheet=document.querySelector('#statusSheet');
+ if(!sheet)return;
+ sheet.dataset.animeId=String(item.id);
+ sheet.dataset.animeName=findItemName(item);
+ sheet.querySelector('[data-status-name]').textContent=findItemName(item);
+ sheet.hidden=false;
+}
+
+function closeStatusSheet(){
+ const sheet=document.querySelector('#statusSheet');
+ if(sheet)sheet.hidden=true;
+}
+
+function pickStatus(status){
+ const sheet=document.querySelector('#statusSheet');
+ if(!sheet)return;
+ const id=Number(sheet.dataset.animeId||0);
+ closeStatusSheet();
+ if(!id)return;
+ applyAnimeStatus(id,status,window.__findCache||[]);
+}
+
+// 加入收藏 / 改收藏状态：只改本地行，靠现有的坚果云同步推到电脑。
+function applyAnimeStatus(id,status,items){
+ const list=animes();
+ const now=nowIso();
+ let row=list.find(a=>Number(a.id)===Number(id));
+ const existed=Boolean(row);
+ if(row){
+  row.collection_type=status;
+  row.active=1;
+  row.updated_at=now;
+  if(!row.collection_added_at)row.collection_added_at=now;
+ }else{
+  const item=(items||[]).find(entry=>Number(entry.id)===Number(id));
+  if(!item){toast('番剧资料已过期，重新搜索一次','error');return false;}
+  row={
+   id:Number(item.id),name:item.name,name_cn:item.name_cn,summary:item.summary,
+   air_date:item.date,image_url:item.image,collection_type:status,active:1,
+   episode_count:item.eps||0,watched_episodes:'[]',episodes:null,
+   created_at:now,updated_at:now,collection_added_at:now,kazumi_updated_at:now,
+  };
+  list.push(row);
+ }
+ if(!save()){toast('保存失败，稍后再试','error');return false;}
+ toast(existed?`已改为「${STATUS_NAMES[status]||'收藏'}」`:`已加入「${STATUS_NAMES[status]||'收藏'}」`);
+ if(window.__findCache)renderFindResults(window.__findCache);
+ if(selected!==null&&Number(selected)===Number(id)){render();}
+ return true;
+}
+
+function setAnimeStatus(status){
+ if(selected===null)return;
+ applyAnimeStatus(Number(selected),status,[]);
+ detail();
+}
+
+async function runFindSearch(){
+ const input=document.querySelector('#findQuery');
+ const list=document.querySelector('#findResults');
+ const keyword=String(input?.value||'').trim();
+ if(!keyword){toast('先输入番剧名');return;}
+ list.innerHTML='<p class="hint">正在搜索 Bangumi…</p>';
+ const button=document.querySelector('#findSubmit');
+ if(button)button.disabled=true;
+ try{
+  const items=await bgmSearch(keyword);
+  window.__findCache=items;
+  renderFindResults(items);
+ }catch(error){
+  list.innerHTML=`<p class="hint is-error">${esc(error.message||'搜索失败')}</p>`;
+ }finally{
+  if(button)button.disabled=false;
+ }
+}
+
+function openFindPage(){
+ const node=document.querySelector('#findPage');
+ if(!node)return;
+ node.hidden=false;
+ document.body.classList.add('page-open');
+ const input=document.querySelector('#findQuery');
+ if(input)setTimeout(()=>input.focus(),120);
+}
+
+function closeFindPage(){
+ const node=document.querySelector('#findPage');
+ if(!node)return;
+ node.hidden=true;
+ document.body.classList.remove('page-open');
+}
+
+function findBack(){closeStatusSheet();closeFindPage();}
+
+// 找番页与状态弹层的绑定（只绑一次）
+(function bindFindPage(){
+ const page=document.querySelector('#findPage');
+ if(!page)return;
+ document.querySelector('#findBack')?.addEventListener('click',findBack);
+ document.querySelector('#findSubmit')?.addEventListener('click',runFindSearch);
+ document.querySelector('#findQuery')?.addEventListener('keydown',event=>{
+  if(event.key==='Enter'){event.preventDefault();runFindSearch();}
+ });
+})();
+
 function openRulesPage(){if(window.HandbookRules?.isOpen())return;window.HandbookRules?.open('app');syncNav()}
 function playAnime(id){
  // Kazumi「开始观看」：详情页悬浮键只负责规则播放（聚合搜索所有规则）；
@@ -638,6 +820,8 @@ function backHome(){persistUi();selected=null;page='home';render();syncNav();res
 function handleBack(){
  const conflict = document.querySelector('#syncConflict');
  if (conflict?.open) { conflict.close(); return true; }
+ if(!document.querySelector('#statusSheet')?.hidden){closeStatusSheet();return true;}
+ if(document.querySelector('#findPage')&&!document.querySelector('#findPage').hidden){findBack();return true;}
  if(window.HandbookMobile.closeOfflinePage&&window.HandbookMobile.closeOfflinePage())return true;
  if(window.HandbookRules?.back())return true;
  if(window.HandbookPlayer?.back())return true;
