@@ -44,6 +44,21 @@ MOCK = """
     { id: 2, event_type: "note", anime_id: 9001, episodes: "[]", content: "第一集的分镜很稳，音乐也好听，先记一笔。", created_at: "2026-11-21T23:10:00+08:00" },
     { id: 3, event_type: "watch", anime_id: 9003, episodes: '["07","08"]', content: "", created_at: "2026-11-20T21:05:00+08:00" },
   ];
+  // 统计页要有东西可看：补 30 天的观看记录（越近越多，留几天空白）
+  const seed = new Date();
+  let seq = 100;
+  for (let back = 0; back < 30; back += 1) {
+    if (back % 7 === 3) continue;                       // 故意断一天，连续天数才有意义
+    const day = new Date(seed); day.setDate(day.getDate() - back);
+    const times = 1 + ((back * 3) % 4);
+    for (let n = 0; n < times; n += 1) {
+      const at = new Date(day); at.setHours(20 + (n % 3), (n * 17) % 60, 0, 0);
+      const which = [9001, 9002, 9003, 9004][(back + n) % 4];
+      events.push({ id: seq++, event_type: "watch", anime_id: which,
+        episodes: JSON.stringify([String((back + n) % 12 + 1).padStart(2, "0")]),
+        content: "", created_at: at.toISOString() });
+    }
+  }
   let snapshot = JSON.stringify({ tables: { anime: [demo, ...extras], events, settings: [] } });
   window.AndroidHandbook = {
     state: () => snapshot,

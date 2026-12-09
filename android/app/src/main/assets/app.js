@@ -346,6 +346,119 @@ function records(){
   </article>`;
  }).join(''):'<div class="empty">还没有记录。<br>点右上角「写记录」记下今天看的番。</div>'}`;
 }
+// ---------------- 统计 ----------------
+function statsData(){
+ const dayStart=Number(settingMap().day_start_hour??4);
+ const events=tables().events||[];
+ const perDay=new Map();
+ let total=0;
+ const perAnime=new Map();
+ const hours=[0,0,0,0];
+ for(const event of events){
+  if(event.event_type!=='watch')continue;
+  const count=arrayValue(event.episodes).length;
+  if(!count)continue;
+  total+=count;
+  const key=dayKey(event.created_at,dayStart);
+  perDay.set(key,(perDay.get(key)||0)+count);
+  const hour=new Date(event.created_at).getHours();
+  if(Number.isFinite(hour))hours[Math.min(3,Math.floor(hour/6))]+=count;
+  const id=Number(event.anime_id);
+  if(id)perAnime.set(id,(perAnime.get(id)||0)+count);
+ }
+ // 近 30 天
+ const today=new Date();
+ let month=0;
+ for(let i=0;i<30;i+=1){
+  const d=new Date(today);d.setDate(d.getDate()-i);
+  month+=perDay.get(dayKey(d.toISOString(),dayStart))||0;
+ }
+ // 连续天数（今天没看就从昨天开始算，别把「今天还没看」判成断签）
+ let streak=0;
+ for(let i=0;i<400;i+=1){
+  const d=new Date(today);d.setDate(d.getDate()-i);
+  const hit=perDay.get(dayKey(d.toISOString(),dayStart))||0;
+  if(hit>0)streak+=1;
+  else if(i>0||streak>0)break;
+ }
+ // 近 14 天柱状
+ const days=[];
+ let peak=0;
+ for(let i=13;i>=0;i-=1){
+  const d=new Date(today);d.setDate(d.getDate()-i);
+  const key=dayKey(d.toISOString(),dayStart);
+  const value=perDay.get(key)||0;
+  peak=Math.max(peak,value);
+  days.push({label:`${d.getMonth()+1}/${d.getDate()}`,value,isToday:i===0});
+ }
+ // 收藏分布
+ const counts={};
+ let active=0;
+ for(const anime of animes()){
+  if(anime.active===0)continue;
+  const type=Number(anime.collection_type)||0;
+  if(!type)continue;
+  active+=1;
+  counts[type]=(counts[type]||0)+1;
+ }
+ const top=[...perAnime].sort((a,b)=>b[1]-a[1]).slice(0,5).map(([id,count])=>({
+  name:name(animes().find(a=>Number(a.id)===id)||{})||`#${id}`,count,
+ }));
+ return {total,month,streak,days,peak,counts,active,hours,top,watching:events.filter(e=>e.event_type==='watch').length};
+}
+
+function stats(){
+ const d=statsData();
+ if(!d.total){
+  app.innerHTML=`<div class="page-title-bar"><h2>统计</h2><p>看番的节奏会显示在这里</p></div>
+   <div class="empty">还没有观看记录。<br>在番剧详情里点几集「已看」，这里就会长出来。</div>`;
+  return;
+ }
+ const max=Math.max(1,d.peak);
+ const bars=d.days.map((day,index)=>{
+  const height=Math.round(day.value/max*100);
+  // 14 根柱子全写日期会糊成一片：隔一个显示，今天必显示
+  const showLabel=day.isToday||index%2===0;
+  return `<div class="bar-col${day.isToday?' is-today':''}">
+   <span class="bar-value">${day.value||''}</span>
+   <div class="bar-track"><i style="height:${height}%"></i></div>
+   <small>${showLabel?day.label:''}</small>
+  </div>`;
+ }).join('');
+ const totalActive=Math.max(1,d.active);
+ const dist=[1,2,3,4,5].map(type=>{
+  const count=d.counts[type]||0;
+  const width=Math.round(count/totalActive*100);
+  return `<div class="dist-row"><span>${STATUS_NAMES[type]}</span><div class="dist-track"><i style="width:${width}%"></i></div><b>${count}</b></div>`;
+ }).join('');
+ const hourLabels=['凌晨 0-6','上午 6-12','下午 12-18','晚上 18-24'];
+ const hourMax=Math.max(1,...d.hours);
+ const hourRows=d.hours.map((value,index)=>`<div class="dist-row"><span>${hourLabels[index]}</span><div class="dist-track"><i style="width:${Math.round(value/hourMax*100)}%"></i></div><b>${value}</b></div>`).join('');
+ const topRows=d.top.map((item,index)=>`<div class="top-row"><em>${index+1}</em><span>${esc(item.name)}</span><b>${item.count} 集</b></div>`).join('');
+ app.innerHTML=`<div class="page-title-bar"><h2>统计</h2><p>看番的节奏都在这儿</p></div>
+  <div class="stat-cards">
+   <div class="stat-card"><b>${d.total}</b><small>累计集数</small></div>
+   <div class="stat-card"><b>${d.month}</b><small>近 30 天</small></div>
+   <div class="stat-card"><b>${d.streak}</b><small>连续天数</small></div>
+  </div>
+  <section class="card chart-card">
+   <div class="chart-head"><b>近 14 天</b><small>每天看的集数</small></div>
+   <div class="chart">${bars}</div>
+  </section>
+  <section class="card">
+   <div class="chart-head"><b>收藏分布</b><small>共 ${d.active} 部</small></div>
+   ${dist}
+  </section>
+  <section class="card">
+   <div class="chart-head"><b>观看时段</b><small>按开始时间算</small></div>
+   ${hourRows}
+  </section>
+  ${d.top.length?`<section class="card">
+   <div class="chart-head"><b>看得最多</b><small>前 5 部</small></div>
+   ${topRows}
+  </section>`:''}`;
+}
+
 function noteForm(){
  const opening=!composerOpen;if(opening)persistUi();composerOpen=true;
  app.innerHTML=`<div class="detail-top"><button class="back" onclick="showPage('records')">${ICON.back}<span>记录</span></button></div><div class="form"><h2>写记录</h2><label>内容</label><textarea id="content" placeholder="今天看了什么？"></textarea><button class="primary" onclick="addNote()">保存到手机</button></div>`;
@@ -967,7 +1080,7 @@ let navOverride='';
 function syncNav(override){navOverride=override||'';document.querySelectorAll('nav button').forEach(b=>{const on=(navOverride||page)===b.dataset.page;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')})}
 
 function showPage(p){if(!mayLeave())return;if(p==='rules'){window.HandbookRules?.open('app');syncNav('rules');return}if(window.HandbookRules?.isOpen())window.HandbookRules.close();persistUi();page=p;selected=null;composerOpen=false;render();syncNav();restorePosition();persistUi()}
-function render(){rendering=true;try{if(selected!==null)return detail();if(composerOpen)return noteForm();if(page==='records')return records();if(page==='settings')return settings();home()}finally{rendering=false}}
+function render(){rendering=true;try{if(selected!==null)return detail();if(composerOpen)return noteForm();if(page==='records')return records();if(page==='stats')return stats();if(page==='settings')return settings();home()}finally{rendering=false}}
 function setCat(c){persistUi();category=c;render();restorePosition();persistUi()}
 function openAnime(id){persistUi();selected=id;composerOpen=false;render();restorePosition();persistUi()}
 function backHome(){persistUi();selected=null;page='home';render();syncNav();restorePosition();persistUi()}
