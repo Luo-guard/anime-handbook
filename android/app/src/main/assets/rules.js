@@ -10,6 +10,15 @@
   const REPO_KEY = "mobile-player:rule-repo";
   const QUERY_KEY = "mobile-player:rule-query";
   const REPO_INDEX = "https://api.github.com/repos/Predidit/KazumiRules/contents/";
+
+  // 优先走电脑：电脑那边只给 index.json 里登记过的规则（废弃的不会出现），
+  // 而且 api.github.com 在电脑上能连，手机直连 raw.githubusercontent 经常是 0.0.0.0。
+  function pcBase() {
+    let url = "";
+    try { url = window.AndroidHandbook?.pcGalleryUrl?.() || ""; } catch (error) { url = ""; }
+    if (!/^https?:\/\//i.test(url)) return "";
+    return url.endsWith("/") ? url : url + "/";
+  }
   const REPO_TTL = 12 * 60 * 60 * 1000;
 
   const escapeText = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -210,32 +219,52 @@
   }
 
   async function loadRepo(force) {
-    if (!force && repo.items.length && Date.now() - repo.at < REPO_TTL) return repo.items;
+    if (!force && repo.source === (pcBase() ? "pc" : "github")
+      && repo.items.length && Date.now() - repo.at < REPO_TTL) return repo.items;
     if (loadingRepo) return repo.items;
     loadingRepo = true;
     setStatus("mpRuleRepoStatus", "正在读取仓库…");
     try {
-      const text = await fetchText(REPO_INDEX);
-      let parsed;
-      try { parsed = JSON.parse(text); } catch { throw Error("GitHub 返回的不是 JSON，可能被限流了"); }
-      if (!Array.isArray(parsed)) throw Error(parsed?.message || "GitHub 返回异常");
-      repo = {
-        at: Date.now(),
-        items: parsed.filter(file => /\.json$/i.test(file.name)).map(file => ({
+      const base = pcBase();
+      const source = base ? "pc" : "github";
+      let items = [];
+      if (base) {
+        // 电脑代理：只返回仓库 index.json 里登记过的规则，废弃的不在其中。
+        const text = await fetchText(base + "api/rules/index");
+        let payload;
+        try { payload = JSON.parse(text); } catch { throw Error("电脑返回的不是 JSON"); }
+        if (!payload.ok) throw Error(payload.message || "电脑取不到规则仓库");
+        items = (payload.items || []).map(item => ({
+          name: item.name,
+          version: item.version || "",
+          url: base + "api/rules/raw?name=" + encodeURIComponent(item.name),
+          size: 0,
+        }));
+      } else {
+        const text = await fetchText(REPO_INDEX);
+        let parsed;
+        try { parsed = JSON.parse(text); } catch { throw Error("GitHub 返回的不是 JSON，可能被限流了"); }
+        if (!Array.isArray(parsed)) throw Error(parsed?.message || "GitHub 返回异常");
+        items = parsed.filter(file => /\.json$/i.test(file.name)).map(file => ({
           name: file.name.replace(/\.json$/i, ""),
           url: file.download_url,
           size: file.size,
-        })),
-      };
+          version: "",
+        }));
+      }
+      repo = { at: Date.now(), source, items };
       write(REPO_KEY, repo);
-      setStatus("mpRuleRepoStatus", `仓库里有 ${repo.items.length} 条规则，点「安装」加入本机。`);
+      setStatus("mpRuleRepoStatus", `仓库里有 ${repo.items.length} 条规则${repo.source === "pc" ? "（来自电脑，只含仍在维护的）" : ""}，点「安装」加入本机。`);
       return repo.items;
     } catch (error) {
       if (repo.items.length) {
         setStatus("mpRuleRepoStatus", `读取失败，先显示上次的 ${repo.items.length} 条缓存。${error.message || ""}`);
         return repo.items;
       }
-      setStatus("mpRuleRepoStatus", `${error.message || "读取仓库失败"}。可以用「从链接导入」直接加规则。`, true);
+      const hint = pcBase()
+        ? "，可以用「从链接导入」直接加规则"
+        : "。先在 设置 › 电脑内容 连上电脑，规则列表会从电脑取（只含仍在维护的）";
+      setStatus("mpRuleRepoStatus", `${error.message || "读取仓库失败"}${hint}`, true);
       throw error;
     } finally {
       loadingRepo = false;
@@ -290,13 +319,16 @@
     const filter = String($("mpRuleFilter")?.value || "").trim().toLowerCase();
     const items = repo.items.filter(item => !filter || item.name.toLowerCase().includes(filter));
     if (!items.length) {
-      list.innerHTML = `<p class="hint">${repo.items.length ? "没有匹配的规则名。" : "点「刷新」从 GitHub 读取规则列表。"}</p>`;
+      list.innerHTML = `<p class="hint">${repo.items.length ? "没有匹配的规则名。" : `点「刷新」从${repo.source === "pc" ? "电脑" : " GitHub "}读取规则列表。`}</p>`;
       return;
     }
     list.innerHTML = items.map(item => {
       const have = installed.some(entry => entry.name === item.name);
+      const detail = have
+        ? "已安装 · 可重装覆盖"
+        : (item.version ? `版本 ${escapeText(item.version)}` : `${Math.max(1, Math.round((item.size || 0) / 102.4) / 10)} KB`);
       return `<div class="rule-item">
-        <div class="rule-item-text"><b>${escapeText(item.name)}</b><small>${have ? "已安装 · 可重装覆盖" : `${Math.max(1, Math.round((item.size || 0) / 102.4) / 10)} KB`}</small></div>
+        <div class="rule-item-text"><b>${escapeText(item.name)}</b><small>${detail}</small></div>
         <button type="button" data-install="${escapeText(item.name)}">${have ? "重装" : "安装"}</button>
       </div>`;
     }).join("");

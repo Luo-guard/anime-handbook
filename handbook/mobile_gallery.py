@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -18,6 +19,7 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.request
 import zipfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -215,6 +217,62 @@ def _zip_group(asset_root: Path, folder: str) -> Path:
 def _attachment(name: str) -> str:
     ascii_name = name.encode("ascii", "ignore").decode("ascii") or "screenshot"
     return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
+
+
+# ---------------------------------------------------------------- 片源规则仓库
+# 手机端不直连 GitHub：raw.githubusercontent.com 在国内经常被解析到 0.0.0.0，
+# 而且目录接口会把已废弃的规则一起列出来。改由电脑取「仓库 index.json 里登记过的那批」，
+# 再按名字转发单个规则文件。
+RULES_REPO = "https://api.github.com/repos/Predidit/KazumiRules/contents/"
+_RULES_INDEX: dict[str, Any] = {"at": 0.0, "items": []}
+_RULES_FILES: dict[str, tuple[float, str]] = {}
+_RULES_TTL = 30 * 60.0
+
+
+def _github_content(url: str, timeout: float = 20.0) -> str:
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "AnimeHandbook/1.0", "Accept": "application/vnd.github+json"}
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if not isinstance(payload, dict) or "content" not in payload:
+        raise ValueError(str(payload.get("message") if isinstance(payload, dict) else "GitHub 返回异常"))
+    return base64.b64decode(payload["content"]).decode("utf-8")
+
+
+def rules_index() -> list[dict[str, Any]]:
+    """仓库里正式登记过的规则（index.json），废弃的不会出现。"""
+    now = time.time()
+    if _RULES_INDEX["items"] and now - float(_RULES_INDEX["at"]) < _RULES_TTL:
+        return list(_RULES_INDEX["items"])  # type: ignore[arg-type]
+    entries = json.loads(_github_content(RULES_REPO + "index.json"))
+    items = [
+        {
+            "name": str(entry.get("name") or "").strip(),
+            "version": str(entry.get("version") or ""),
+            "updated": entry.get("lastUpdate") or 0,
+        }
+        for entry in entries
+        if isinstance(entry, dict) and str(entry.get("name") or "").strip()
+    ]
+    items.sort(key=lambda item: item["name"].lower())
+    _RULES_INDEX["items"] = items
+    _RULES_INDEX["at"] = now
+    return items
+
+
+def rules_file(name: str) -> str:
+    """按名字取规则 JSON 原文，走 api.github.com（电脑这边能连，raw 域名不行）。"""
+    clean = str(name or "").strip()
+    if not clean or len(clean) > 64 or any(ch in clean for ch in "/\\:*?\"<>|"):
+        raise ValueError("规则名字不合法")
+    now = time.time()
+    cached = _RULES_FILES.get(clean)
+    if cached and now - cached[0] < _RULES_TTL:
+        return cached[1]
+    text = _github_content(RULES_REPO + clean + ".json")
+    _RULES_FILES[clean] = (now, text)
+    return text
 
 
 def client_may_act(ip: str, forwarded: str = "") -> bool:
@@ -476,6 +534,21 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if route == "v":
                 self._send(HTTPStatus.OK, VIDEO_PAGE.encode("utf-8"), "text/html; charset=utf-8")
+                return
+            if route == "api/rules/index":
+                try:
+                    items = rules_index()
+                    self._json({"ok": True, "items": items})
+                except Exception as error:  # noqa: BLE001 - 手机端要看懂这句话
+                    self._json({"ok": False, "message": f"电脑取不到规则仓库：{error}"}, 502)
+                return
+            if route == "api/rules/raw":
+                name = str(query.get("name", [""])[0])
+                try:
+                    text = rules_file(name)
+                    self._send(HTTPStatus.OK, text.encode("utf-8"), "application/json; charset=utf-8")
+                except Exception as error:  # noqa: BLE001
+                    self._json({"ok": False, "message": f"取不到这条规则：{error}"}, 502)
                 return
             if route == "api/sync-status":
                 data = _SYNC_STATUS() if _SYNC_STATUS else {}

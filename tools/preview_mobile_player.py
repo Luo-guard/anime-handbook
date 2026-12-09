@@ -90,6 +90,9 @@ MOCK = """
   } catch (error) { /* 无痕模式 */ }
 
   window.__previewNotices = [];
+  window.AndroidHandbook = Object.assign(window.AndroidHandbook || {}, {
+    pcGalleryUrl: () => "http://pc.preview/TOKEN/",
+  });
   window.AndroidPlayer = {
     bars() {},
     volume() {},
@@ -151,6 +154,21 @@ MOCK = """
       window.HandbookPlayer?.mediaRootPicked("AnimeHandbook");
     },
     fetchText(id, url) {
+      // 规则仓库走电脑代理：这里按接口路径给固定数据，验证「只列在维护的规则」
+      if (String(url).includes("api/rules/index")) {
+        const body = JSON.stringify({ ok: true, items: [
+          { name: "AGE", version: "1.6", updated: 0 },
+          { name: "LMM", version: "2.0", updated: 0 },
+        ] });
+        setTimeout(() => window.HandbookRules?.fetchResult(id, body, null), 60);
+        return;
+      }
+      if (String(url).includes("api/rules/raw")) {
+        const rule = JSON.stringify({ api: "5", type: "anime", name: "AGE", version: "1.6", baseUrl: "https://example.invalid",
+          search: { url: "/search/@keyword", method: "get" }, chapter: { url: "/detail/@id" } });
+        setTimeout(() => window.HandbookRules?.fetchResult(id, rule, null), 60);
+        return;
+      }
       const text = respond(url);
       setTimeout(() => window.HandbookRules?.fetchResult(id, text, text ? null : "预览只支持内置的演示站点"), 80);
     },
