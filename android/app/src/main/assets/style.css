@@ -1099,3 +1099,18 @@ body.page-open { overflow: hidden; }
   font-size: 12.5px; font-weight: 600; color: var(--muted); background: var(--bg-2);
 }
 .sch-tabs button.on { color: #fff; background: var(--accent); }
+
+/* 统计柱状图：数字贴着柱顶，0 值不画柱 */
+.bar-stack {
+  flex: 1; width: 100%; display: flex; flex-direction: column;
+  justify-content: flex-end; align-items: center; gap: 4px;
+}
+.bar-value { font-size: 9.5px; line-height: 11px; height: 11px; color: var(--muted); }
+.bar {
+  width: 100%; max-width: 34px; border-radius: 5px 5px 2px 2px;
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.bar.is-empty { height: 2px; border-radius: 1px; background: var(--bg-2); }
+.bar-col.is-today .bar { background: var(--accent); }
+.bar-col.is-today .bar-value { color: var(--accent); font-weight: 700; }
+.stats-tabs { margin: 0 0 14px; }

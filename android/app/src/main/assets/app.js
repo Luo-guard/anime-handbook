@@ -347,10 +347,31 @@ function records(){
  }).join(''):'<div class="empty">还没有记录。<br>点右上角「写记录」记下今天看的番。</div>'}`;
 }
 // ---------------- 统计 ----------------
+const STATS_PERIOD_KEY='mobile-player:stats-period';
+function statsPeriod(){
+ const saved=readLocal(STATS_PERIOD_KEY,'day');
+ return ['day','week','month'].includes(saved)?saved:'day';
+}
+function setStatsPeriod(value){
+ writeLocal(STATS_PERIOD_KEY,value);
+ stats();
+}
+
+function statsWeekOf(date){
+ const d=new Date(Date.UTC(date.getFullYear(),date.getMonth(),date.getDate()));
+ const day=d.getUTCDay()||7;
+ d.setUTCDate(d.getUTCDate()+4-day);
+ const year=d.getUTCFullYear();
+ const week=Math.ceil(((d-Date.UTC(year,0,1))/86400000+1)/7);
+ return `${year}-W${String(week).padStart(2,'0')}`;
+}
+
+function statsMonthOf(date){return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`;}
+
 function statsData(){
  const dayStart=Number(settingMap().day_start_hour??4);
  const events=tables().events||[];
- const perDay=new Map();
+ const perDay=new Map(), perWeek=new Map(), perMonth=new Map();
  let total=0;
  const perAnime=new Map();
  const hours=[0,0,0,0];
@@ -359,39 +380,62 @@ function statsData(){
   const count=arrayValue(event.episodes).length;
   if(!count)continue;
   total+=count;
-  const key=dayKey(event.created_at,dayStart);
-  perDay.set(key,(perDay.get(key)||0)+count);
-  const hour=new Date(event.created_at).getHours();
+  const when=new Date(event.created_at);
+  const shifted=new Date(when.getTime()-dayStart*3600000);
+  const dayKeyText=`${shifted.getFullYear()}-${String(shifted.getMonth()+1).padStart(2,'0')}-${String(shifted.getDate()).padStart(2,'0')}`;
+  perDay.set(dayKeyText,(perDay.get(dayKeyText)||0)+count);
+  const wk=statsWeekOf(shifted), mo=statsMonthOf(shifted);
+  perWeek.set(wk,(perWeek.get(wk)||0)+count);
+  perMonth.set(mo,(perMonth.get(mo)||0)+count);
+  const hour=when.getHours();
   if(Number.isFinite(hour))hours[Math.min(3,Math.floor(hour/6))]+=count;
   const id=Number(event.anime_id);
   if(id)perAnime.set(id,(perAnime.get(id)||0)+count);
  }
- // 近 30 天
  const today=new Date();
  let month=0;
  for(let i=0;i<30;i+=1){
   const d=new Date(today);d.setDate(d.getDate()-i);
-  month+=perDay.get(dayKey(d.toISOString(),dayStart))||0;
+  const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  month+=perDay.get(key)||0;
  }
- // 连续天数（今天没看就从昨天开始算，别把「今天还没看」判成断签）
  let streak=0;
  for(let i=0;i<400;i+=1){
   const d=new Date(today);d.setDate(d.getDate()-i);
-  const hit=perDay.get(dayKey(d.toISOString(),dayStart))||0;
+  const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const hit=perDay.get(key)||0;
   if(hit>0)streak+=1;
   else if(i>0||streak>0)break;
  }
- // 近 14 天柱状
+ const period=statsPeriod();
+ const todayKey=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+ const todayWeek=statsWeekOf(today), todayMonth=statsMonthOf(today);
  const days=[];
- let peak=0;
- for(let i=13;i>=0;i-=1){
-  const d=new Date(today);d.setDate(d.getDate()-i);
-  const key=dayKey(d.toISOString(),dayStart);
-  const value=perDay.get(key)||0;
-  peak=Math.max(peak,value);
-  days.push({label:`${d.getMonth()+1}/${d.getDate()}`,value,isToday:i===0});
+ if(period==='week'){
+  for(let i=11;i>=0;i-=1){
+   const d=new Date(today);d.setDate(d.getDate()-i*7);
+   const key=statsWeekOf(d);
+   days.push({label:`${d.getMonth()+1}/${d.getDate()}`,value:perWeek.get(key)||0,isToday:key===todayWeek});
+  }
+ }else if(period==='month'){
+  for(let i=11;i>=0;i-=1){
+   const d=new Date(today.getFullYear(),today.getMonth()-i,1);
+   const key=statsMonthOf(d);
+   days.push({label:`${d.getMonth()+1}月`,value:perMonth.get(key)||0,isToday:key===todayMonth});
+  }
+ }else{
+  for(let i=13;i>=0;i-=1){
+   const d=new Date(today);d.setDate(d.getDate()-i);
+   const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+   days.push({label:`${d.getMonth()+1}/${d.getDate()}`,value:perDay.get(key)||0,isToday:key===todayKey});
+  }
  }
- // 收藏分布
+ let series=days;
+ if(period!=='day'){
+  const first=series.findIndex(day=>day.value>0);
+  if(first>0)series=series.slice(Math.max(0,first-1));
+ }
+ const peak=series.reduce((top,day)=>Math.max(top,day.value),0);
  const counts={};
  let active=0;
  for(const anime of animes()){
@@ -404,147 +448,7 @@ function statsData(){
  const top=[...perAnime].sort((a,b)=>b[1]-a[1]).slice(0,5).map(([id,count])=>({
   name:name(animes().find(a=>Number(a.id)===id)||{})||`#${id}`,count,
  }));
- return {total,month,streak,days,peak,counts,active,hours,top,watching:events.filter(e=>e.event_type==='watch').length};
-}
-
-// ---------------- 周表 ----------------
-const SCHEDULE_PREFIX='mobile-player:schedule:';
-const WEEKDAY_NAMES=['周一','周二','周三','周四','周五','周六','周日'];
-let scheduleWeek='', scheduleData=null, scheduleError='', scheduleLoading=false;
-let scheduleMineOnly=readLocal('mobile-player:schedule-mine',false)===true;
-function toggleScheduleMine(){
- scheduleMineOnly=!scheduleMineOnly;
- writeLocal('mobile-player:schedule-mine',scheduleMineOnly);
- renderSchedule();
-}
-
-function isoWeekKey(date){
- const d=new Date(Date.UTC(date.getFullYear(),date.getMonth(),date.getDate()));
- const day=d.getUTCDay()||7;
- d.setUTCDate(d.getUTCDate()+4-day);
- const year=d.getUTCFullYear();
- const week=Math.ceil(((d-Date.UTC(year,0,1))/86400000+1)/7);
- return `${year}-W${String(week).padStart(2,'0')}`;
-}
-
-function weekToDate(key){
- const [year,week]=String(key).split('-W');
- const simple=new Date(Number(year),0,4);
- const day=simple.getDay()||7;
- const monday=new Date(simple);
- monday.setDate(simple.getDate()-day+1+(Number(week)-1)*7);
- return monday;
-}
-
-function shiftWeek(key,delta){
- const date=weekToDate(key);
- date.setDate(date.getDate()+delta*7);
- return isoWeekKey(date);
-}
-
-function currentWeekKey(){return scheduleWeek||isoWeekKey(new Date());}
-
-function cachedWeek(key){
- const saved=readLocal(SCHEDULE_PREFIX+key,null);
- if(!saved||!saved.data)return null;
- return saved;
-}
-
-function saveWeek(key,data){
- try{localStorage.setItem(SCHEDULE_PREFIX+key,JSON.stringify({at:Date.now(),data}));}catch(_){/* 存不下就算了，不阻塞显示 */}
- try{
-  const keys=Object.keys(localStorage).filter(name=>name.startsWith(SCHEDULE_PREFIX));
-  if(keys.length>20){
-   const sorted=keys.map(name=>{let at=0;try{at=JSON.parse(localStorage.getItem(name)).at||0}catch(_){}return {name,at};})
-     .sort((left,right)=>left.at-right.at);
-   sorted.slice(0,keys.length-20).forEach(item=>localStorage.removeItem(item.name));
-  }
- }catch(_){}
-}
-
-function scheduleSubText(){
- const saved=cachedWeek(currentWeekKey());
- if(!saved)return '还没有缓存，连上电脑后拉一次';
- const when=new Date(saved.at);
- const stamp=`${when.getMonth()+1}-${String(when.getDate()).padStart(2,'0')} ${String(when.getHours()).padStart(2,'0')}:${String(when.getMinutes()).padStart(2,'0')}`;
- const days=Math.floor((Date.now()-saved.at)/86400000);
- return days>=7?`数据截至 ${stamp}（已 ${days} 天没更新，建议连电脑刷新）`:`数据截至 ${stamp}`;
-}
-
-function scheduleDayBlock(day){
- const todayKey=new Date();
- const today=`${todayKey.getFullYear()}-${String(todayKey.getMonth()+1).padStart(2,'0')}-${String(todayKey.getDate()).padStart(2,'0')}`;
- const isToday=day.date===today;
- const label=day.date?day.date.slice(5).replace('-','/'):'';
- const rows=(day.items||[]).map(item=>`
-  <div class="sch-row${item.mine?' is-mine':''}">
-   <span class="sch-time">${esc(item.t||'--:--')}</span>
-   <span class="sch-title">${esc(item.title)}${item.delayed?' <em>延期</em>':''}</span>
-   ${item.mine?'<span class="sch-badge">在追</span>':''}
-  </div>`).join('');
- if(!rows)return '';
- return `<section class="sch-day${isToday?' is-today':''}">
-  <header><b>${WEEKDAY_NAMES[day.day-1]}</b><small>${label}</small>${isToday?'<em>今天</em>':''}</header>
-  ${rows}
- </section>`;
-}
-
-function renderSchedule(){
- const week=currentWeekKey();
- const cached=cachedWeek(week);
- let data=scheduleData||(cached?cached.data:null);
- if(data&&scheduleMineOnly){
-  data={...data,days:(data.days||[]).map(day=>({...day,items:(day.items||[]).filter(item=>item.mine)}))};
- }
- const [year,wk]=week.split('-W');
- const head=`<div class="page-title-bar"><h2>周表</h2><p>${esc(scheduleSubText())}</p></div>
-  <div class="sch-tabs"><button type="button" class="${scheduleMineOnly?'':'on'}" onclick="if(scheduleMineOnly)toggleScheduleMine()">全部新番</button><button type="button" class="${scheduleMineOnly?'on':''}" onclick="if(!scheduleMineOnly)toggleScheduleMine()">只看在追</button></div>
-  <div class="week-bar">
-   <button type="button" data-week="${shiftWeek(week,-1)}" aria-label="上一周">‹</button>
-   <div class="week-label"><b>${year} 第 ${Number(wk)} 周</b><small>${data?`${(data.days||[]).reduce((n,d)=>n+(d.items||[]).length,0)} 部`:'—'}</small></div>
-   <button type="button" data-week="${shiftWeek(week,1)}" aria-label="下一周">›</button>
-  </div>`;
- let body='';
- if(scheduleLoading&&!data)body='<div class="empty">正在从电脑读取周表…</div>';
- else if(!data)body=`<div class="empty">${esc(scheduleError||'这条周还没缓存')}<br>连上电脑后再打开一次，或点上面的箭头换一周。</div>`;
- else{
-  const blocks=(data.days||[]).map(scheduleDayBlock).join('');
-  body=blocks||'<div class="empty">这一周没有排期数据。</div>';
-  if(scheduleError&&!cached)body=`<p class="hint is-error">${esc(scheduleError)}</p>`+body;
- }
- app.innerHTML=head+body;
- app.querySelectorAll('[data-week]').forEach(button=>button.onclick=()=>{scheduleWeek=button.dataset.week;scheduleData=null;scheduleError='';writeLocal('mobile-player:schedule-week',scheduleWeek);renderSchedule();loadSchedule(scheduleWeek);});
-}
-
-async function loadSchedule(week,quiet){
- const key=week||currentWeekKey();
- const cached=cachedWeek(key);
- if(cached){scheduleData=cached.data;scheduleError='';}
- scheduleLoading=true;
- if(!quiet&&page==='schedule')renderSchedule();
- try{
-  const text=await pcGet(`api/schedule?week=${encodeURIComponent(key)}`);
-  const payload=JSON.parse(text);
-  if(!payload.ok)throw new Error(payload.message||'电脑返回异常');
-  saveWeek(key,payload);
-  if(key===currentWeekKey()){scheduleData=payload;scheduleError='';}
- }catch(error){
-  scheduleError=error.message||'没读到周表';
- }finally{
-  scheduleLoading=false;
-  if(page==='schedule')renderSchedule();
- }
-}
-
-function schedule(){
- if(!scheduleWeek)scheduleWeek=readLocal('mobile-player:schedule-week','')||isoWeekKey(new Date());
- const cached=cachedWeek(scheduleWeek);
- if(cached)scheduleData=cached.data;
- renderSchedule();
- loadSchedule(scheduleWeek,true);
- // 顺手把下一周也拉下来，切周时不用等
- const next=shiftWeek(scheduleWeek,1);
- if(!cachedWeek(next))loadSchedule(next,true);
+ return {total,month,streak,days:series,peak,counts,active,hours,top,period};
 }
 
 function stats(){
@@ -554,35 +458,44 @@ function stats(){
    <div class="empty">还没有观看记录。<br>在番剧详情里点几集「已看」，这里就会长出来。</div>`;
   return;
  }
+ // 柱高按像素算，数字才能贴着柱子顶走；0 就什么都不画
+ const CHART_HEIGHT=104;
  const max=Math.max(1,d.peak);
  const bars=d.days.map((day,index)=>{
-  const height=Math.round(day.value/max*100);
-  // 14 根柱子全写日期会糊成一片：隔一个显示，今天必显示
-  const showLabel=day.isToday||index%2===0;
+  const height=day.value?Math.max(4,Math.round(day.value/max*CHART_HEIGHT)):0;
+  const showLabel=day.isToday||index%2===0||d.days.length<=13;
   return `<div class="bar-col${day.isToday?' is-today':''}">
-   <span class="bar-value">${day.value||''}</span>
-   <div class="bar-track"><i style="height:${height}%"></i></div>
+   <div class="bar-stack">
+    <span class="bar-value">${day.value||''}</span>
+    ${day.value?`<div class="bar" style="height:${height}px"></div>`:''}
+   </div>
    <small>${showLabel?day.label:''}</small>
   </div>`;
  }).join('');
  const totalActive=Math.max(1,d.active);
  const dist=[1,2,3,4,5].map(type=>{
   const count=d.counts[type]||0;
-  const width=Math.round(count/totalActive*100);
-  return `<div class="dist-row"><span>${STATUS_NAMES[type]}</span><div class="dist-track"><i style="width:${width}%"></i></div><b>${count}</b></div>`;
+  return `<div class="dist-row"><span>${STATUS_NAMES[type]}</span><div class="dist-track"><i style="width:${Math.round(count/totalActive*100)}%"></i></div><b>${count}</b></div>`;
  }).join('');
  const hourLabels=['凌晨 0-6','上午 6-12','下午 12-18','晚上 18-24'];
  const hourMax=Math.max(1,...d.hours);
  const hourRows=d.hours.map((value,index)=>`<div class="dist-row"><span>${hourLabels[index]}</span><div class="dist-track"><i style="width:${Math.round(value/hourMax*100)}%"></i></div><b>${value}</b></div>`).join('');
  const topRows=d.top.map((item,index)=>`<div class="top-row"><em>${index+1}</em><span>${esc(item.name)}</span><b>${item.count} 集</b></div>`).join('');
+ const chartTitle=d.period==='week'?'近 12 周':d.period==='month'?'近 12 个月':'近 14 天';
+ const chartNote=d.period==='week'?'每周看的集数':d.period==='month'?'每月看的集数':'每天看的集数';
  app.innerHTML=`<div class="page-title-bar"><h2>统计</h2><p>看番的节奏都在这儿</p></div>
   <div class="stat-cards">
    <div class="stat-card"><b>${d.total}</b><small>累计集数</small></div>
    <div class="stat-card"><b>${d.month}</b><small>近 30 天</small></div>
    <div class="stat-card"><b>${d.streak}</b><small>连续天数</small></div>
   </div>
+  <div class="sch-tabs stats-tabs">
+   <button type="button" class="${d.period==='day'?'on':''}" onclick="setStatsPeriod('day')">日</button>
+   <button type="button" class="${d.period==='week'?'on':''}" onclick="setStatsPeriod('week')">周</button>
+   <button type="button" class="${d.period==='month'?'on':''}" onclick="setStatsPeriod('month')">月</button>
+  </div>
   <section class="card chart-card">
-   <div class="chart-head"><b>近 14 天</b><small>每天看的集数</small></div>
+   <div class="chart-head"><b>${chartTitle}</b><small>${chartNote}</small></div>
    <div class="chart">${bars}</div>
   </section>
   <section class="card">
