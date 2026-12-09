@@ -160,6 +160,24 @@ function openOfflinePage(){
  if(window.AndroidPlayer?.scanMedia)window.AndroidPlayer.scanMedia();
  else renderOfflineLibrary({folders:[],ignored:0});   // 预览环境没有原生桥时直接渲染
 }
+function deleteOfflineFiles(episodes,question){
+ const list=episodes.filter(ep=>ep.source&&ep.target);
+ if(!list.length){toast('这些视频不在手机上，删不了');return}
+ if(!confirm(`${question}\n文件会从手机里移除，不能恢复。`))return;
+ if(!window.AndroidPlayer?.deleteLocalMedia){
+  toast('预览环境不能删除文件');
+  return;
+ }
+ let failed=0;
+ list.forEach(ep=>{
+  try{if(!window.AndroidPlayer.deleteLocalMedia(ep.source,ep.target))failed+=1}catch(error){failed+=1}
+ });
+ if(failed)toast(`${failed} 个文件没删掉，可能正被占用`);
+ else toast(list.length>1?`已删除 ${list.length} 个文件`:'已删除');
+ // 重新扫描拿最新结果，而不是本地删数组（SAF 目录和下载目录都要重新读）
+ if(window.AndroidPlayer?.scanMedia)window.AndroidPlayer.scanMedia();
+}
+
 function closeOfflinePage(){
  const node=document.querySelector('#offlinePage');
  if(!node||node.hidden)return false;
@@ -171,8 +189,19 @@ function mediaRootPicked(path){
  if(window.AndroidPlayer?.scanMedia)window.AndroidPlayer.scanMedia();
 }
 // 原生扫描结果：只含授权目录里手账归档的番剧文件夹；番外文件已在原生侧过滤进 ignored。
+let offlineManage=false;
+let offlineLastData=null;
+
+function setOfflineManage(on){
+ offlineManage=Boolean(on);
+ const button=document.querySelector('#mpOfflineManage');
+ if(button){button.textContent=offlineManage?'完成':'管理';button.setAttribute('aria-pressed',String(offlineManage))}
+ if(offlineLastData)renderOfflineLibrary(offlineLastData);
+}
+
 function renderOfflineLibrary(data){
  data=data&&typeof data==='object'?data:{};
+ if(!data.error)offlineLastData=data;
  const list=document.querySelector('#mpOfflineList'),hint=document.querySelector('#mpOfflineHint'),summary=document.querySelector('#mpOfflineSummary');
  if(!list)return;
  const pickHtml=`<button class="offline-pick" onclick="window.AndroidPlayer?window.AndroidPlayer.pickMediaRoot():toast('预览里没有原生目录选择')">选择手账视频目录</button>`;
@@ -192,12 +221,22 @@ function renderOfflineLibrary(data){
   const hit=animeHit||animeTable.find(a=>name(a)===folder.clean||(a.name||'')===folder.clean);
   const title=hit?name(hit):(folder.clean||folder.name);
   const eps=(folder.files||[]).slice().sort((x,y)=>(x.episode||0)-(y.episode||0)||x.name.localeCompare(y.name));
-  const items=eps.map((ep,i)=>`<button data-offline-ep="${esc(folder.name)}§${i}">${esc(ep.episode?`第 ${ep.episode} 集`:ep.name)}</button>`).join('');
-  const episodes=eps.map(ep=>({label:ep.episode?`第 ${ep.episode} 集`:ep.name,url:ep.url||''}));
+  const items=eps.map((ep,i)=>{
+   const label=esc(ep.episode?`第 ${ep.episode} 集`:ep.name);
+   if(!offlineManage)return `<button data-offline-ep="${esc(folder.name)}§${i}">${label}</button>`;
+   // 管理态：每个条目多一个删除入口，避免要长按或翻菜单才找得到。
+   return `<div class="offline-ep-cell">
+    <button data-offline-ep="${esc(folder.name)}§${i}">${label}</button>
+    <button class="offline-ep-delete" type="button" data-del-folder="${esc(folder.name)}" data-del-index="${i}" aria-label="删除 ${label}">删除</button>
+   </div>`;
+  }).join('');
+  const episodes=eps.map(ep=>({label:ep.episode?`第 ${ep.episode} 集`:ep.name,url:ep.url||'',
+   source:ep.source||'',target:ep.target||'',name:ep.name||''}));
   offlineEpisodes[folder.name]=episodes;
   return `<div class="card offline-anime">
    <div class="offline-head"><b>${esc(title)}</b><small>${hit?'':'未匹配到收藏 · '}${eps.length} 集</small></div>
-   <div class="rule-episodes">${items}</div>
+   ${offlineManage?`<button class="offline-folder-delete" type="button" data-del-folder="${esc(folder.name)}">删除这一部（${eps.length} 集）</button>`:''}
+   <div class="rule-episodes${offlineManage?' offline-manage':''}">${items}</div>
   </div>`;
  }).join('');
  list.innerHTML=cards;
@@ -213,6 +252,21 @@ function renderOfflineLibrary(data){
   const title=hit?name(hit):(folderData?.clean||folder);
   if(window.HandbookPlayer?.showOffline)window.HandbookPlayer.showOffline(title,eps);
   closeOfflinePage();
+ });
+
+ // 管理态：单个条目删除 / 整部删除
+ list.querySelectorAll('[data-del-index]').forEach(button=>button.onclick=()=>{
+  const folder=button.dataset.delFolder;
+  const ep=(offlineEpisodes[folder]||[])[Number(button.dataset.delIndex)];
+  if(!ep)return;
+  deleteOfflineFiles([ep],`删除「${ep.label}」？`);
+ });
+ // 只认「整部删除」那个按钮：单集按钮也带 data-del-folder，用属性选会把它一起选中，
+ // 结果点一集变成删一整部。
+ list.querySelectorAll('.offline-folder-delete').forEach(button=>button.onclick=()=>{
+  const eps=offlineEpisodes[button.dataset.delFolder]||[];
+  if(!eps.length)return;
+  deleteOfflineFiles(eps,`删除这一部的 ${eps.length} 集？`,button.dataset.delFolder);
  });
 }
 const offlineEpisodes={};
@@ -478,6 +532,7 @@ window.HandbookMobile={completeSync(raw,silent=false){const r=JSON.parse(raw);if
  }if(!silent)alert(r.pendingLocal?'同步已完成；期间的新修改已保留在手机，等待下次同步。':r.message||'同步完成')}};
 document.querySelectorAll('nav button[data-page]').forEach(b=>b.onclick=()=>showPage(b.dataset.page));document.querySelector('#sync').onclick=()=>requestSync();
 document.querySelector('#mpOfflineBack')?.addEventListener('click',closeOfflinePage);
+document.querySelector('#mpOfflineManage')?.addEventListener('click',()=>setOfflineManage(!offlineManage));
 document.querySelector('#mpOfflinePick')?.addEventListener('click',()=>{window.AndroidPlayer?window.AndroidPlayer.pickMediaRoot():toast('预览里没有原生目录选择')});
 document.querySelector('#syncConflict form')?.addEventListener('submit', event => {
  event.preventDefault();

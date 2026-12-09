@@ -751,6 +751,7 @@ PAGE = """<!DOCTYPE html>
   header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; }
   h1 { margin: 0; font-size: 19px; }
   header small { color: #6f7a73; }
+  header button { margin-left: auto; border: 0; background: transparent; color: #3f9a63; font: inherit; font-size: 13px; font-weight: 600; }
   .group { margin-bottom: 18px; }
   .group-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
   .group-head b { font-size: 15px; }
@@ -822,6 +823,12 @@ async function load() {
     document.getElementById("groups").append(section);
   }
 }
+loadSavedNames();
+document.getElementById("refreshVideos")?.addEventListener("click", () => {
+  loadSavedNames();
+  load().catch((error) => { document.getElementById("summary").textContent = "刷新失败：" + error.message; });
+});
+
 load().catch((error) => {
   document.getElementById("summary").textContent = "读取失败：" + error.message;
 });
@@ -860,12 +867,12 @@ VIDEO_PAGE = """<!DOCTYPE html>
   .ep .label small { display: block; color: #6f7a73; font-size: 11.5px; }
   .ep button { border: 0; border-radius: 999px; padding: 7px 14px; background: #e4ece2; color: #1f3a2b;
                font: inherit; font-size: 13px; font-weight: 600; }
-  .ep button[disabled] { opacity: .6; }
+  .ep button[disabled] { opacity: 1; background: #edf0e9; color: #7d857e; }
   .empty { color: #6f7a73; padding: 30px 0; text-align: center; }
   .note { margin: 12px 0 0; color: #6f7a73; font-size: 12px; }
 </style></head>
 <body>
-<header><h1>电脑视频库</h1><small id="summary">读取中…</small></header>
+<header><h1>电脑视频库</h1><small id="summary">读取中…</small><button type="button" id="refreshVideos">刷新</button></header>
 <div class="grid" id="grid"></div>
 <p class="note">只有封面和集数，不在手机上看电脑的视频；点「下载」存到手机的应用私有目录，只在本应用里能看到。</p>
 
@@ -880,6 +887,17 @@ const fmt = (bytes) => bytes >= 1073741824 ? (bytes / 1073741824).toFixed(1) + "
   : bytes >= 1048576 ? (bytes / 1048576).toFixed(0) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&quot;");
 
+let savedNames = new Set();
+
+function loadSavedNames() {
+  try {
+    const raw = window.AndroidVideos?.downloadedNames?.();
+    if (raw) savedNames = new Set(JSON.parse(raw));
+  } catch (error) {
+    savedNames = new Set();
+  }
+}
+
 function download(ep, button) {
   // 原生下载器要绝对地址；相对路径在 WebView 里没有 host，DownloadManager 会直接失败。
   const url = location.origin + base + "video?file=" + ep.file_id;
@@ -888,6 +906,7 @@ function download(ep, button) {
     const ok = window.AndroidVideos.download(url, name);
     button.textContent = ok ? "已加入下载" : "下载失败";
     button.disabled = ok;
+    if (ok) savedNames.add(name);
     return;
   }
   const link = document.createElement("a");
@@ -901,6 +920,8 @@ function openSheet(group) {
   document.getElementById("sheetTitle").textContent = group.title + " · " + group.count + " 集";
   const list = document.getElementById("eps");
   list.innerHTML = "";
+  // 先取「已下载」名单，再渲染按钮——放循环后面等于这一屏永远显示「下载」。
+  loadSavedNames();
   for (const ep of group.episodes) {
     const row = document.createElement("div");
     row.className = "ep";
@@ -911,6 +932,8 @@ function openSheet(group) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = "下载";
+    button.dataset.saveName = ep.save_name || (ep.label + ".mp4");
+    if (savedNames.has(button.dataset.saveName)) { button.textContent = "已下载"; button.disabled = true; }
     button.addEventListener("click", () => download(ep, button));
     row.append(label, button);
     list.append(row);

@@ -118,9 +118,17 @@ MOCK = """
       }, 350);
     },
     downloadCancel(id) { window.HandbookPlayer?.downloadState(JSON.stringify({id, status:"cancelled", percent:0, message:""})); },
+    deleteLocalMedia(source, target) {
+      window.__previewDeleted = window.__previewDeleted || [];
+      window.__previewDeleted.push(target);
+      return true;
+    },
     scanMedia() {
       const origin = location.origin + "/_build/sample.mp4";
-      const ep = (n) => ({ name: `葬送的芙莉莲 - 0${n}.mp4`, episode: n, size: 104857600 * n, url: `${origin}?ep=${n}` });
+      const gone = new Set(window.__previewDeleted || []);
+      const ep = (n) => ({ name: `葬送的芙莉莲 - 0${n}.mp4`, episode: n, size: 104857600 * n,
+        url: `${origin}?ep=${n}`, source: "pc", target: `/sdcard/pc/ep${n}.mp4` });
+      window.__previewEp = ep;
       const data = {
         name: "AnimeHandbook",
         folders: [
@@ -130,6 +138,12 @@ MOCK = """
         ],
         ignored: 2,
       };
+      data.folders.forEach(folder => {
+        // 每部番的 target 必须唯一，否则删一集会把别的番里同名集一起筛掉（测试数据问题）
+        folder.files.forEach((file, index) => { file.target = `/sdcard/pc/${folder.animeId}-${index + 1}.mp4`; });
+        folder.files = folder.files.filter(file => !gone.has(file.target));
+      });
+      data.folders = data.folders.filter(folder => folder.files.length);
       setTimeout(() => window.HandbookPlayer?.scanResult(JSON.stringify(data)), 250);
     },
     pickMediaRoot() {

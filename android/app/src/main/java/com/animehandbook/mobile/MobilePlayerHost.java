@@ -1,6 +1,7 @@
 package com.animehandbook.mobile;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.PictureInPictureParams;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -12,6 +13,7 @@ import android.os.Environment;
 import android.util.Rational;
 import android.view.View;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsResult;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -454,12 +456,28 @@ final class MobilePlayerHost extends WebChromeClient {
         file.put("token", token);
         file.put("url", "http://127.0.0.1:" + mediaServer.port() + "/m/" + token);
         file.put("downloaded", true);
+        file.put("source", "pc");
+        file.put("target", child.getAbsolutePath());
         folder.getJSONArray("files").put(file);
       }
       for (JSONObject folder : groups.values()) folders.put(folder);
     } catch (Exception error) {
       ignored[0] += 1;
     }
+  }
+
+  /** 递归删除：HLS 下载留下的是一个装着分片和 playlist 的目录。 */
+  private static boolean deleteRecursively(File file) {
+    if (file == null || !file.exists()) return true;
+    if (file.isDirectory()) {
+      File[] children = file.listFiles();
+      if (children != null) {
+        for (File child : children) {
+          if (!deleteRecursively(child)) return false;
+        }
+      }
+    }
+    return file.delete();
   }
 
   private void scanDownloaded(JSONArray folders, int[] ignored) throws Exception {
@@ -483,7 +501,7 @@ final class MobilePlayerHost extends WebChromeClient {
           try {
             String token = mediaServer.registerDir(child);
             if (token == null) { ignored[0] += 1; continue; }
-            files.put(downloadEntry(child.getName().replaceFirst("\\.hls$", ""), token, true));
+            files.put(downloadEntry(child, child.getName().replaceFirst("\\.hls$", ""), token, true));
           } catch (Exception unreadable) { ignored[0] += 1; }
           continue;
         }
@@ -492,7 +510,7 @@ final class MobilePlayerHost extends WebChromeClient {
         try {
           String token = mediaServer.registerFile(child, mime);
           if (token == null) { ignored[0] += 1; continue; }
-          files.put(downloadEntry(child.getName(), token, false));
+          files.put(downloadEntry(child, child.getName(), token, false));
         } catch (Exception unreadable) { ignored[0] += 1; }
       }
       if (files.length() == 0) continue;
@@ -514,7 +532,7 @@ final class MobilePlayerHost extends WebChromeClient {
     }
   }
 
-  private JSONObject downloadEntry(String fileName, String token, boolean hls) throws Exception {
+  private JSONObject downloadEntry(File target, String fileName, String token, boolean hls) throws Exception {
     String base = hls ? fileName : fileName.replaceFirst("(?i)\\.[a-z0-9]{2,5}$", "");
     java.util.regex.Matcher episode = java.util.regex.Pattern
       .compile("(?i)(?:S\\d{1,2}E|第)?\\s*0*(\\d{1,4})\\s*(?:话|話)?\\s*$").matcher(base);
@@ -524,6 +542,8 @@ final class MobilePlayerHost extends WebChromeClient {
     file.put("token", token);
     file.put("url", "http://127.0.0.1:" + mediaServer.port() + "/m/" + token + (hls ? "/playlist.m3u8" : ""));
     file.put("downloaded", true);
+    file.put("source", "download");
+    file.put("target", target == null ? "" : target.getAbsolutePath());
     return file;
   }
 
@@ -580,6 +600,9 @@ final class MobilePlayerHost extends WebChromeClient {
     file.put("size", doc.optLong("size", 0));
     file.put("token", token);
     file.put("url", "http://127.0.0.1:" + mediaServer.port() + "/m/" + token);
+    // 删除要区分来源：SAF 走文档 URI，应用私有目录走绝对路径。
+    file.put("source", "saf");
+    file.put("target", uri.toString());
     files.put(file);
   }
 
@@ -620,9 +643,53 @@ final class MobilePlayerHost extends WebChromeClient {
     script("window.HandbookPlayer?.scanResult(" + JSONObject.quote(result.toString()) + ")");
   }
 
+  /**
+   * WebView 默认不实现 confirm/alert：不写这两个方法，页面里的 confirm() 直接返回 false，
+   * 所有「删除/清除」的二次确认都变成点了没反应（2026-12-08 排查发现）。
+   */
+  @Override public boolean onJsConfirm(WebView view, String url, String message, final JsResult result) {
+    if (activity.isFinishing()) { result.cancel(); return true; }
+    new AlertDialog.Builder(activity)
+      .setMessage(message)
+      .setPositiveButton("确定", (dialog, which) -> result.confirm())
+      .setNegativeButton("取消", (dialog, which) -> result.cancel())
+      .setOnCancelListener(dialog -> result.cancel())
+      .show();
+    return true;
+  }
+
+  @Override public boolean onJsAlert(WebView view, String url, String message, final JsResult result) {
+    if (activity.isFinishing()) { result.cancel(); return true; }
+    new AlertDialog.Builder(activity)
+      .setMessage(message)
+      .setPositiveButton("知道了", (dialog, which) -> result.confirm())
+      .setOnCancelListener(dialog -> result.cancel())
+      .show();
+    return true;
+  }
+
   Object bridge() { return new PlayerBridge(); }
 
   final class PlayerBridge {
+    /**
+     * 删除一个已下载的视频。source 区分三种来源：
+     * pc / download 是应用私有目录里的普通文件（或 HLS 目录），saf 是用户授权目录里的文档。
+     */
+    @JavascriptInterface public boolean deleteLocalMedia(String source, String target) {
+      try {
+        if (target == null || target.isEmpty()) return false;
+        if ("saf".equals(source)) {
+          Uri uri = Uri.parse(target);
+          return DocumentsContract.deleteDocument(activity.getContentResolver(), uri);
+        }
+        File file = new File(target);
+        if (!file.exists()) return true;   // 已经没了，按成功处理，刷新后自然消失
+        return deleteRecursively(file);
+      } catch (Exception error) {
+        return false;
+      }
+    }
+
     @JavascriptInterface public void requestDanmaku(int id, String raw) {
       requests.execute(() -> {
         try {

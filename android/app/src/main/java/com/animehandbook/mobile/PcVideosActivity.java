@@ -22,6 +22,8 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
+
 /**
  * 电脑视频库：只看封面和集数，点下载把文件存进应用私有目录。
  *
@@ -100,6 +102,23 @@ public class PcVideosActivity extends Activity {
 
   /** 页面上的「下载」按钮调这里。 */
   class Bridge {
+    /** 已经下到手机的片段名字，页面用它把按钮标成「已下载」，免得重复下 200MB。 */
+    @JavascriptInterface
+    public String downloadedNames() {
+      org.json.JSONArray names = new org.json.JSONArray();
+      try {
+        File dir = new File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), "pc");
+        File[] files = dir.listFiles();
+        if (files != null) {
+          for (File file : files) {
+            if (file != null && file.isFile() && file.length() > 0) names.put(file.getName());
+          }
+        }
+      } catch (Exception ignored) {
+      }
+      return names.toString();
+    }
+
     @JavascriptInterface
     public boolean download(String url, String name) {
       try {
