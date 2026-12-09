@@ -664,6 +664,73 @@ window.HandbookBgm={
  }
 };
 
+// ---------------- 与电脑通信（只走已配对的那台） ----------------
+const pcPendingMap=new Map();
+let pcSequence=0;
+window.HandbookPc={
+ result(id,text,error){
+  const pending=pcPendingMap.get(id);
+  if(!pending)return;
+  pcPendingMap.delete(id);
+  if(error)pending.reject(new Error(error));
+  else pending.resolve(text);
+ }
+};
+
+function pcPost(path,payload){
+ return new Promise((resolve,reject)=>{
+  const host=window.AndroidPlayer;
+  if(!host?.pcPost){reject(new Error('这个安装包还不支持连电脑'));return;}
+  const id=++pcSequence;
+  const timer=setTimeout(()=>{if(pcPendingMap.delete(id))reject(new Error('电脑没有响应'));},9000);
+  pcPendingMap.set(id,{
+   resolve:text=>{clearTimeout(timer);resolve(text);},
+   reject:error=>{clearTimeout(timer);reject(error);}
+  });
+  try{host.pcPost(id,path,JSON.stringify(payload||{}));}
+  catch(error){pcPendingMap.delete(id);clearTimeout(timer);reject(new Error('无法连接电脑'));}
+ });
+}
+
+const PENDING_KEY='mobile-player:pending-status';
+function pendingStatusList(){return readLocal(PENDING_KEY,[])||[];}
+function queueStatus(id,status){
+ const list=pendingStatusList().filter(item=>Number(item.anime_id)!==Number(id));
+ list.push({anime_id:Number(id),status:Number(status),at:nowIso()});
+ writeLocal(PENDING_KEY,list);
+}
+function dropQueuedStatus(id){
+ writeLocal(PENDING_KEY,pendingStatusList().filter(item=>Number(item.anime_id)!==Number(id)));
+}
+
+// 电脑回来了就把离线期间的改动补发；失败就留着下次再试。
+let flushingStatus=false;
+async function flushPendingStatus(){
+ if(flushingStatus)return;
+ const list=pendingStatusList();
+ if(!list.length)return;
+ flushingStatus=true;
+ let sent=0;
+ try{
+  for(const item of list){
+   try{
+    await pcPost('api/collection-status',{anime_id:item.anime_id,status:item.status});
+    dropQueuedStatus(item.anime_id);
+    sent+=1;
+   }catch(_){break;}
+  }
+ }finally{flushingStatus=false;}
+ if(sent)toast(`已补同步 ${sent} 条收藏状态到电脑`);
+}
+
+// 写状态：本地先落地（界面立刻变），再交给电脑；电脑不在就排队。
+function syncStatusToPc(id,status){
+ const label=STATUS_NAMES[status]||'收藏';
+ pcPost('api/collection-status',{anime_id:id,status})
+  .then(()=>{dropQueuedStatus(id);toast(`已同步到电脑：${label}`);flushPendingStatus();})
+  .catch(()=>{queueStatus(id,status);toast(`已保存在手机：${label}，连上电脑后自动同步`);});
+}
+
 function bgmPost(path,body){
  return new Promise((resolve,reject)=>{
   const host=window.AndroidPlayer;
@@ -763,7 +830,6 @@ function applyAnimeStatus(id,status,items){
  const list=animes();
  const now=nowIso();
  let row=list.find(a=>Number(a.id)===Number(id));
- const existed=Boolean(row);
  if(row){
   row.collection_type=status;
   row.active=1;
@@ -781,9 +847,9 @@ function applyAnimeStatus(id,status,items){
   list.push(row);
  }
  if(!save()){toast('保存失败，稍后再试','error');return false;}
- toast(existed?`已改为「${STATUS_NAMES[status]||'收藏'}」`:`已加入「${STATUS_NAMES[status]||'收藏'}」`);
  if(window.__findCache)renderFindResults(window.__findCache);
  if(selected!==null&&Number(selected)===Number(id)){render();}
+ syncStatusToPc(Number(id),status);
  return true;
 }
 
@@ -815,6 +881,7 @@ async function runFindSearch(){
 function openFindPage(){
  const node=document.querySelector('#findPage');
  if(!node)return;
+ flushPendingStatus().catch(()=>{});
  node.hidden=false;
  document.body.classList.add('page-open');
  const input=document.querySelector('#findQuery');
@@ -1079,7 +1146,9 @@ function restorePosition(){window.scrollTo(0,Number(ui.positions[viewKey()])||0)
 let navOverride='';
 function syncNav(override){navOverride=override||'';document.querySelectorAll('nav button').forEach(b=>{const on=(navOverride||page)===b.dataset.page;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')})}
 
-function showPage(p){if(!mayLeave())return;if(p==='rules'){window.HandbookRules?.open('app');syncNav('rules');return}if(window.HandbookRules?.isOpen())window.HandbookRules.close();persistUi();page=p;selected=null;composerOpen=false;render();syncNav();restorePosition();persistUi()}
+function showPage(p){if(!mayLeave())return;if(p==='rules'){window.HandbookRules?.open('app');syncNav('rules');return}if(window.HandbookRules?.isOpen())window.HandbookRules.close();persistUi();page=p;selected=null;composerOpen=false;render();syncNav();restorePosition();
+// 上次离线时改过的收藏状态：启动后有空就补发给电脑（电脑不在就静默留着）。
+setTimeout(()=>{flushPendingStatus().catch(()=>{})},1200);persistUi()}
 function render(){rendering=true;try{if(selected!==null)return detail();if(composerOpen)return noteForm();if(page==='records')return records();if(page==='stats')return stats();if(page==='settings')return settings();home()}finally{rendering=false}}
 function setCat(c){persistUi();category=c;render();restorePosition();persistUi()}
 function openAnime(id){persistUi();selected=id;composerOpen=false;render();restorePosition();persistUi()}

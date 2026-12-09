@@ -170,6 +170,14 @@ MOCK = """
       toast("预览里没有原生目录选择，扫描数据是演示用的");
       window.HandbookPlayer?.mediaRootPicked("AnimeHandbook");
     },
+    pcPost(id, path, body) {
+      // 预览：默认成功；把 window.__previewPcOk 设成 false 可模拟「电脑不在」
+      const ok = window.__previewPcOk !== false;
+      setTimeout(() => {
+        if (ok) window.HandbookPc?.result(id, JSON.stringify({ ok: true, anime: JSON.parse(body || "{}") }), null);
+        else window.HandbookPc?.result(id, null, "电脑没有响应");
+      }, 120);
+    },
     bgmPost(id, path, body) {
       let keyword = "";
       try { keyword = JSON.parse(body || "{}").keyword || ""; } catch (_) {}

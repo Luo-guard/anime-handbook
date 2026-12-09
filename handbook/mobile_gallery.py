@@ -71,6 +71,8 @@ def token(asset_root: Path) -> str:
 
 _SYNC: Callable[[], dict[str, Any]] | None = None
 _SYNC_STATUS: Callable[[], dict[str, Any]] | None = None
+# 手机改收藏状态：交给电脑去写库 + 排队回写 Kazumi，手机端不直接碰 Kazumi 文件。
+_SET_STATUS: Callable[[int, int], dict[str, Any]] | None = None
 _SYNC_HITS: list[float] = []
 _SYNC_RATE = 10          # 每分钟最多触发几次
 _SYNC_WINDOW = 60.0
@@ -424,6 +426,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"ok": False, "message": "链接不正确或已失效"}, 403)
             return
         route = "/".join(parts[1:])
+        if route == "api/collection-status":
+            self._post_collection_status()
+            return
         if route != "api/sync":
             self._json({"ok": False, "message": "没有这个动作"}, 404)
             return
@@ -470,6 +475,54 @@ class _Handler(BaseHTTPRequestHandler):
             "message": str(result.get("message") or "已同步"),
             "kazumi": result.get("kazumi") or None,
             "status": (_SYNC_STATUS() if _SYNC_STATUS else {}) or {},
+        })
+
+    def _post_collection_status(self) -> None:
+        """手机改收藏状态：只收 JSON、只允许局域网/内网穿透，转给电脑写库。
+
+        不用 X-Action 头：跨站请求如果带 application/json 必须先过预检，
+        而这个服务不回 CORS 头，浏览器发不出来；配合 token + 来源校验足够。
+        """
+        if "application/json" not in str(self.headers.get("Content-Type") or "").lower():
+            self._json({"ok": False, "message": "请求格式不对"}, 415)
+            return
+        if not client_may_act(self.client_address[0], self.headers.get("X-Forwarded-For") or ""):
+            self._json({"ok": False, "message": "公网链接只能看图，改收藏请在局域网或 Tailscale 下操作"}, 403)
+            return
+        if _SET_STATUS is None:
+            self._json({"ok": False, "message": "电脑端还没接上收藏服务"}, 503)
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(min(length, 4096)) if length else b"{}"
+            body = json.loads(raw.decode("utf-8") or "{}")
+            anime_id = int(body.get("anime_id") or 0)
+            status = body.get("status")
+            if anime_id <= 0:
+                raise ValueError("番剧编号无效")
+            if type(status) is not int or status not in range(1, 6):
+                raise ValueError("收藏状态无效")
+        except ValueError as error:
+            self._json({"ok": False, "message": str(error)}, 400)
+            return
+        except Exception as error:  # noqa: BLE001
+            self._json({"ok": False, "message": f"请求读不出来：{error}"}, 400)
+            return
+        try:
+            result = _SET_STATUS(anime_id, status) or {}
+        except PermissionError as error:
+            self._json({"ok": False, "message": str(error)}, 403)
+            return
+        except ValueError as error:
+            self._json({"ok": False, "message": str(error)}, 400)
+            return
+        except Exception as error:  # noqa: BLE001 - 手机端要一句能看懂的话
+            self._json({"ok": False, "message": f"电脑改收藏失败：{error}"}, 500)
+            return
+        anime = result.get("anime") or {}
+        self._json({
+            "ok": True,
+            "anime": {key: anime.get(key) for key in ("id", "name", "name_cn", "collection_type", "active", "updated_at")},
         })
 
     # -- 路由 --
@@ -707,10 +760,11 @@ def apply(
     video_file: Callable[[int], tuple[Path, str] | None] | None = None,
     sync_provider: Callable[[], dict[str, Any]] | None = None,
     sync_status: Callable[[], dict[str, Any]] | None = None,
+    set_status: Callable[[int, int], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """按模式起停：off 全关；lan 只绑局域网地址；tailscale 只绑 100.x；
     both 两个都绑（同一端口、不同网卡，互不冲突）。"""
-    global _MODE, _PROVIDER, _WARNINGS, _VIDEO_PROVIDER, _VIDEO_FILE, _SYNC, _SYNC_STATUS
+    global _MODE, _PROVIDER, _WARNINGS, _VIDEO_PROVIDER, _VIDEO_FILE, _SYNC, _SYNC_STATUS, _SET_STATUS
     mode = mode if mode in MODES else "off"
     _PROVIDER = asset_root_provider
     # 切模式时前端只会传模式，别把已经接好的视频数据源清掉。
@@ -722,6 +776,8 @@ def apply(
         _SYNC = sync_provider
     if sync_status is not None:
         _SYNC_STATUS = sync_status
+    if set_status is not None:
+        _SET_STATUS = set_status
     stop()
     _MODE = mode
     warnings: list[str] = []

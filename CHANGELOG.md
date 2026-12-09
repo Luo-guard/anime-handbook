@@ -3,6 +3,40 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-12-09（手机改收藏改走电脑：写库+排队回写 Kazumi，离线补发，APK v1.0.46）
+
+### 背景（上一条记忆里发现的真问题）
+电脑端每次启动都会 `SYNC.start_background()` → `import_kazumi()`，用 Kazumi 的收藏列表
+**整表覆盖** `collection_type`，只有 `kazumi_outbox` 里排队中的 id 在「加入时间」上特殊处理。
+所以手机只改本地会出两种事故：
+1. 改的状态被改回去；
+2. 手机「找番」新加的番被 `UPDATE anime SET active = 0` 抹掉。
+
+### 改法
+- **电脑（局域网端口 43128）**新增 `POST /<token>/api/collection-status`：
+  只收 `application/json`、只允许局域网/Tailscale（`client_may_act`），转给
+  `desktop.set_collection_status()` —— 内部走 `change_collection_status` / `save_collection`，
+  这两条本来就会写 `kazumi_outbox`，等于「和电脑上点换收藏夹同一条路」；
+  本机没有这条番时先去 Bangumi 取条目再入库（顺带解决「找番」在电脑上不存在的问题）。
+- **手机原生**新增 `pcPost(id, apiPath, body)`：地址由本地保存的配对信息拼出来，
+  JS 只能传 `api/...` 路径，且再校验 host:port 与配对的电脑一致 —— 规则页拿不到内网能力。
+  为此把原来的 `httpPostJson` 拆成「域名校验 + `httpPostRaw`」两层；电脑写收藏可能顺带取 BGM，超时给到 25s。
+- **手机端**：`applyAnimeStatus` 本地先落地（界面立刻变），随后异步 `POST api/collection-status`；
+  成功 → toast「已同步到电脑：看过」；失败 → 写 `mobile-player:pending-status` 队列 + toast
+  「已保存在手机：X，连上电脑后自动同步」。启动 1.2s 后与打开「找番」页时各补发一次，
+  成功补发会提示「已补同步 N 条收藏状态到电脑」。
+
+### 测试
+- 接口实测（43128）：非 JSON → 415；`status=9` → 400；同状态请求 → `ok:true` 返回番剧；
+- 前端三条路径（Playwright + 预览桩）：成功 / 失败入队 / 队列补发，toast 与队列状态均正确；
+- `tests/test_cloud_state.py`：**同步字段加 summary/air_date/bgm_score/episode_count 后契约变了**，
+  两个用例按新契约更新（并把 seed 里 `'一段很长的简介' * 50` 这句写进 SQL 的错误改成参数绑定，
+  之前它被 SQLite 求值成 `0`）。
+
+### 已知未修
+- `test_hardening` 并发写、`test_offline_web_download` 分片并发（期望 7 实际 6）两条失败与本轮无关；
+  前者是记忆里的 K1（sqlite 并发），后者依赖机器核数。
+
 ## 2026-12-09（手机版新增「统计」页，底部导航第四项，APK v1.0.45）
 
 ### 页面（纯前端，数据全部来自 events）

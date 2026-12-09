@@ -166,12 +166,21 @@ final class MobilePlayerHost extends WebChromeClient {
     if (host.equals("localhost") || host.endsWith(".local") || host.endsWith(".localhost")
         || host.contains(":") || host.matches("\\d+(\\.\\d+){3}"))
       throw new IllegalArgumentException("不允许访问本机或 IP 地址");
+    return httpPostRaw(uri, body);
+  }
+
+  /** 不做域名限制的底层实现：只给「已配对电脑」那条通道用，调用方必须先校验主机。 */
+  private String httpPostRaw(URI uri, String body) throws Exception {
+    return httpPostRaw(uri, body, 15000);
+  }
+
+  private String httpPostRaw(URI uri, String body, int readTimeoutMs) throws Exception {
     HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
     try {
       connection.setRequestMethod("POST");
       connection.setInstanceFollowRedirects(false);
       connection.setConnectTimeout(8000);
-      connection.setReadTimeout(15000);
+      connection.setReadTimeout(readTimeoutMs);
       // Bangumi 要求 User-Agent 能标识应用，否则直接拒绝。
       connection.setRequestProperty("User-Agent", "AnimeHandbook/1.0 (Android)");
       connection.setRequestProperty("Content-Type", "application/json");
@@ -185,10 +194,25 @@ final class MobilePlayerHost extends WebChromeClient {
       int code = connection.getResponseCode();
       java.io.InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
       String text = stream == null ? "" : new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-      if (code >= 400) throw new IllegalStateException("Bangumi 返回 " + code);
+      if (code >= 400) {
+        String detail = text.trim();
+        throw new IllegalStateException(detail.isEmpty() ? "请求失败 " + code : detail);
+      }
       return text;
     } finally {
       connection.disconnect();
+    }
+  }
+
+  /** 手机本地保存的电脑地址；没有就是空串（说明还没配对过）。 */
+  private String savedPcUrl() {
+    try {
+      android.content.SharedPreferences prefs =
+        activity.getSharedPreferences("webdav", android.content.Context.MODE_PRIVATE);
+      String url = prefs.getString("pc_gallery_url", "");
+      return url == null ? "" : url.trim();
+    } catch (Exception error) {
+      return "";
     }
   }
 
@@ -731,6 +755,34 @@ final class MobilePlayerHost extends WebChromeClient {
         } catch (Exception error) {
           script("window.HandbookPlayer?.danmakuResult(" + id + ",null,"
             + JSONObject.quote(error.getMessage() == null ? "弹幕源请求失败" : error.getMessage()) + ")");
+        }
+      });
+    }
+
+    /**
+     * 只给「已配对的电脑」用的写接口：地址由手机本地保存的配对信息拼出来，
+     * JS 只能传 api 路径（如 api/collection-status），不能传整条 URL，
+     * 因此不存在被规则页当作内网跳板的风险。
+     */
+    @JavascriptInterface public void pcPost(int id, String apiPath, String body) {
+      requests.execute(() -> {
+        try {
+          String base = savedPcUrl();
+          if (base.isEmpty()) throw new IllegalStateException("还没连上电脑");
+          URI baseUri = URI.create(base.endsWith("/") ? base : base + "/");
+          String clean = String.valueOf(apiPath == null ? "" : apiPath).replaceFirst("^/+", "");
+          if (!clean.startsWith("api/")) throw new IllegalArgumentException("只允许访问电脑的手账接口");
+          URI target = baseUri.resolve(clean);
+          // 兜底再校验一次：主机和端口必须是配对的那台电脑。
+          if (!baseUri.getHost().equalsIgnoreCase(target.getHost())
+              || baseUri.getPort() != target.getPort())
+            throw new IllegalArgumentException("目标地址和已配对的电脑不一致");
+          // 电脑可能要顺带去 Bangumi 取条目（新番），多等一会儿。
+          String text = httpPostRaw(target, body == null ? "{}" : body, 25000);
+          script("window.HandbookPc?.result(" + id + "," + JSONObject.quote(text) + ",null)");
+        } catch (Exception error) {
+          script("window.HandbookPc?.result(" + id + ",null,"
+            + JSONObject.quote(error.getMessage() == null ? "电脑没有响应" : error.getMessage()) + ")");
         }
       });
     }

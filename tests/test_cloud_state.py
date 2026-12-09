@@ -20,6 +20,7 @@ def seed(database_file: database.HandbookDB, *, grid_columns: str = "4") -> None
          "display_label": "OP 01", "name": "勇者", "name_cn": "勇者",
          "airdate": "2023-09-29", "duration": "00:01:30"},
     ]
+    summary = "一段很长的简介" * 50
     with database_file.connect() as db:
         db.execute(
             """
@@ -29,13 +30,13 @@ def seed(database_file: database.HandbookDB, *, grid_columns: str = "4") -> None
                 progress_initialized, created_at, updated_at, episodes, bgm_score,
                 personal_score, personal_rating_text, collection_added_at,
                 custom_sort_order, kazumi_position, episode_titles_synced
-            ) VALUES (100, 'Sousou no Frieren', '葬送的芙莉莲', '一段很长的简介' * 50,
+            ) VALUES (100, 'Sousou no Frieren', '葬送的芙莉莲', ?,
                       '2023-09-29', 'https://lain.bgm.tv/pic/cover/l/aa/bb/100.jpg', 1, '',
                       1, 28, '["bgm:1"]', 1, '2026-01-01T10:00:00+08:00',
                       '2026-01-02T10:00:00+08:00', ?, 8.6, 9.0, '神作',
                       '2026-01-01T10:00:00+08:00', 3, 2, 1)
             """,
-            (json.dumps(episodes, ensure_ascii=False),),
+            (summary, json.dumps(episodes, ensure_ascii=False)),
         )
     database_file.add_note("第一集很好看", anime_id=100, theme="剧情", episode_keys=["bgm:1"])
     database_file.set_setting("record_themes", [{"id": "剧情", "name": "剧情"}])
@@ -54,10 +55,14 @@ class CloudStateFormatTests(unittest.TestCase):
         rows = state["tables"]["anime"]
         self.assertEqual(len(rows), 1)
         row = rows[0]
-        # 缓存类字段不再上传
-        for field in ("summary", "episode_count", "air_date", "bgm_score",
-                      "episode_titles_synced", "bgm_synced_at"):
+        # 纯缓存字段不再上传
+        for field in ("episode_titles_synced", "bgm_synced_at"):
             self.assertNotIn(field, row)
+        # 但详情页要显示的元信息必须随同步带给手机，否则手机端永远是空的
+        self.assertEqual(row["summary"], "一段很长的简介" * 50)
+        self.assertEqual(row["air_date"], "2023-09-29")
+        self.assertEqual(row["bgm_score"], 8.6)
+        self.assertEqual(row["episode_count"], 28)
         # 名称/封面保留（榜单、搜索、排序要用）
         self.assertEqual(row["name_cn"], "葬送的芙莉莲")
         self.assertIn("lain.bgm.tv", row["image_url"])
@@ -93,14 +98,14 @@ class CloudStateFormatTests(unittest.TestCase):
             self.assertEqual(anime["personal_score"], 9.0)
             self.assertEqual(anime["personal_rating_text"], "神作")
             self.assertEqual(list(anime["watched_episodes"]), ["bgm:1"])
-            # episode_count 故意不传（DB 里为 NULL），恢复后由 bgm 补全
+            # 详情字段随同步恢复（手机靠这些显示简介/首播/评分/集数）
             with target.connect() as raw_db:
                 stored = raw_db.execute(
                     "SELECT episode_count, bgm_rating_version FROM anime WHERE id = 100"
                 ).fetchone()
-            self.assertIsNone(stored[0])
-            self.assertEqual(stored[1], 0)          # < 2 → enrich_missing 会重新抓
-            self.assertEqual(anime["summary"], "")
+            self.assertEqual(stored[0], 28)
+            self.assertEqual(stored[1], 0)          # 评分版本不传 → enrich_missing 仍会刷新
+            self.assertEqual(anime["summary"], "一段很长的简介" * 50)
             # 分集键与集名保留，移动端选集仍可用
             episodes = anime["episodes"]
             self.assertEqual([item["key"] for item in episodes], ["bgm:1", "bgm:2", "bgm:9001"])

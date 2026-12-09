@@ -234,6 +234,38 @@ def refresh_hotkey_scope() -> None:
     SERVICE.start(key, trigger_quick_record)
 
 
+def set_collection_status(anime_id: int, status: int) -> dict[str, Any]:
+    """手机端改收藏状态：和电脑上点「换收藏夹」走同一条路（写库 + 排队回写 Kazumi）。
+
+    只写 handbook 的库不够——下次从 Kazumi 导入会把状态覆盖回去，
+    所以必须经过 change_collection_status / save_collection，它们会顺带写 kazumi_outbox。
+    """
+    from .collection import save_collection
+
+    database = DATABASE
+    if database.get_settings().get("kazumi_read_only"):
+        raise PermissionError("已开启只读 Kazumi 数据，先到设置里关闭后再改收藏")
+    anime = database.change_collection_status(anime_id, status)
+    if anime is None:
+        # 本机还没有这条番（手机「找番」刚加的）：先从 Bangumi 取条目再入库。
+        subject = SYNC.fetch_bgm(anime_id)
+        if int(subject.get("id") or 0) != anime_id:
+            raise ValueError("资料来源返回的番剧编号不一致")
+        with database.transaction():
+            anime = save_collection(database, subject, status)
+            if anime.get("episode_count") is None:
+                rating = subject.get("rating") or {}
+                database.update_bgm_metadata(
+                    anime_id,
+                    episode_count=int(subject.get("total_episodes") or subject.get("eps") or 0),
+                    rating_score=rating.get("score"),
+                    rating_rank=rating.get("rank"),
+                    rating_total=rating.get("total"),
+                    rating_synced=True,
+                )
+    return {"anime": anime}
+
+
 def main(*, open_browser: bool = True) -> None:
     configure_logging(DATA_ROOT)
     # 给浏览器用 localhost 而不是 127.0.0.1：Edge 157 起禁止扩展往 IP 字面量源注入脚本，
@@ -276,6 +308,7 @@ def main(*, open_browser: bool = True) -> None:
             # 手机远程触发同步：只是「替你点了下同步按钮」，冲突仍要回电脑处理。
             sync_provider=lambda: WEBDAV.sync(DATABASE),
             sync_status=lambda: WEBDAV.status(),
+            set_status=set_collection_status,
         )
         # 局域网里每 3 秒喊一声，手机 App 打开时能自己找到电脑，不用手填地址。
         mobile_gallery.start_beacon(lambda: str(DATABASE.asset_root))
