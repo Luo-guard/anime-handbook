@@ -266,6 +266,67 @@ def set_collection_status(anime_id: int, status: int) -> dict[str, Any]:
     return {"anime": anime}
 
 
+_AS_CALENDAR = None
+
+
+def schedule_week(week: str = "") -> dict[str, Any]:
+    """给手机用的精简周表：只要「周几 / 几点 / 番名 / 是否在追」，不带简介等富文本。
+
+    一周原始数据 200 KB 上下，精简后 20 KB 左右，手机端才缓存得下整季。
+    """
+    global _AS_CALENDAR
+    from .animeschedule import AnimeScheduleService
+    from .as_calendar import ASCalendar
+
+    service = AnimeScheduleService(DATABASE.asset_root / "animeschedule")
+    if _AS_CALENDAR is None or getattr(_AS_CALENDAR, "service", None) is not service:
+        _AS_CALENDAR = ASCalendar(service)
+    document = _AS_CALENDAR.get("", week=str(week or ""))
+    # 关键：把「这条番在不在我的收藏里」贴上去，手机端才知道哪些要标「在追」。
+    from schedule import attach_collection
+    document = attach_collection(document, DATABASE.list_anime())
+    raw_items = document.get("items") or []
+    buckets: dict[int, list[dict[str, Any]]] = {day: [] for day in range(1, 8)}
+    for row in raw_items:
+        try:
+            day = int(row.get("bj_weekday") or row.get("weekday") or 0)
+        except (TypeError, ValueError):
+            continue
+        if day not in buckets:
+            continue
+        title = str(row.get("title") or "").strip()
+        if not title:
+            continue
+        buckets[day].append({
+            "t": str(row.get("bj_time") or ""),
+            "title": title,
+            "bgm": int(row["local_id"]) if str(row.get("local_id") or "").isdigit() else None,
+            "mine": int(row.get("collection_type") or 0),
+            "delayed": bool(row.get("delayed")),
+        })
+    for rows in buckets.values():
+        rows.sort(key=lambda item: (item["t"] or "99:99", item["title"]))
+    monday = str(document.get("week_monday") or "")
+    days = []
+    for day in range(1, 8):
+        date = ""
+        if monday:
+            try:
+                from datetime import date as _date, timedelta as _delta
+                base = _date.fromisoformat(monday)
+                date = (base + _delta(days=day - 1)).isoformat()
+            except ValueError:
+                date = ""
+        days.append({"day": day, "date": date, "items": buckets[day]})
+    return {
+        "week": str(document.get("week") or ""),
+        "monday": monday,
+        "fetched_at": document.get("fetched_at") or 0,
+        "total": sum(len(rows) for rows in buckets.values()),
+        "days": days,
+    }
+
+
 def main(*, open_browser: bool = True) -> None:
     configure_logging(DATA_ROOT)
     # 给浏览器用 localhost 而不是 127.0.0.1：Edge 157 起禁止扩展往 IP 字面量源注入脚本，
@@ -309,6 +370,7 @@ def main(*, open_browser: bool = True) -> None:
             sync_provider=lambda: WEBDAV.sync(DATABASE),
             sync_status=lambda: WEBDAV.status(),
             set_status=set_collection_status,
+            schedule_week=schedule_week,
         )
         # 局域网里每 3 秒喊一声，手机 App 打开时能自己找到电脑，不用手填地址。
         mobile_gallery.start_beacon(lambda: str(DATABASE.asset_root))

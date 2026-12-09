@@ -204,6 +204,26 @@ final class MobilePlayerHost extends WebChromeClient {
     }
   }
 
+  /** 只给「已配对电脑」用的 GET：同样是先拼地址、再校验主机，规则页用不到。 */
+  private String httpGetRaw(URI uri) throws Exception {
+    HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
+    try {
+      connection.setRequestMethod("GET");
+      connection.setInstanceFollowRedirects(false);
+      connection.setConnectTimeout(8000);
+      connection.setReadTimeout(20000);
+      connection.setRequestProperty("User-Agent", "AnimeHandbook/1.0 (Android)");
+      connection.setRequestProperty("Accept", "application/json");
+      int code = connection.getResponseCode();
+      java.io.InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
+      String text = stream == null ? "" : new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+      if (code >= 400) throw new IllegalStateException(text.trim().isEmpty() ? "请求失败 " + code : text.trim());
+      return text;
+    } finally {
+      connection.disconnect();
+    }
+  }
+
   /** 手机本地保存的电脑地址；没有就是空串（说明还没配对过）。 */
   private String savedPcUrl() {
     try {
@@ -755,6 +775,28 @@ final class MobilePlayerHost extends WebChromeClient {
         } catch (Exception error) {
           script("window.HandbookPlayer?.danmakuResult(" + id + ",null,"
             + JSONObject.quote(error.getMessage() == null ? "弹幕源请求失败" : error.getMessage()) + ")");
+        }
+      });
+    }
+
+    /** 读接口（周表等）：路径同样只能是 api/...，地址锁死在已配对的电脑上。 */
+    @JavascriptInterface public void pcGet(int id, String apiPath) {
+      requests.execute(() -> {
+        try {
+          String base = savedPcUrl();
+          if (base.isEmpty()) throw new IllegalStateException("还没连上电脑");
+          URI baseUri = URI.create(base.endsWith("/") ? base : base + "/");
+          String clean = String.valueOf(apiPath == null ? "" : apiPath).replaceFirst("^/+", "");
+          if (!clean.startsWith("api/")) throw new IllegalArgumentException("只允许访问电脑的手账接口");
+          URI target = baseUri.resolve(clean);
+          if (!baseUri.getHost().equalsIgnoreCase(target.getHost())
+              || baseUri.getPort() != target.getPort())
+            throw new IllegalArgumentException("目标地址和已配对的电脑不一致");
+          String text = httpGetRaw(target);
+          script("window.HandbookPc?.result(" + id + "," + JSONObject.quote(text) + ",null)");
+        } catch (Exception error) {
+          script("window.HandbookPc?.result(" + id + ",null,"
+            + JSONObject.quote(error.getMessage() == null ? "电脑没有响应" : error.getMessage()) + ")");
         }
       });
     }

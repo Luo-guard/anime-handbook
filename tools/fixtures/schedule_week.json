@@ -1,0 +1,947 @@
+{
+ "ok": true,
+ "week": "2026-W50",
+ "monday": "2026-12-07",
+ "fetched_at": 1796816133.0579593,
+ "total": 128,
+ "days": [
+  {
+   "day": 1,
+   "date": "2026-12-07",
+   "items": [
+    {
+     "t": "00:05",
+     "title": "女友的朋友",
+     "bgm": 647220,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "00:20",
+     "title": "黑暗召唤师在地下恋爱中",
+     "bgm": 630160,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "一斩苍穹",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "无上神帝 第二季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "欢迎光临游之家！from Yu-hachi",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "灵武大陆",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "逆天至尊",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "18:00",
+     "title": "吞噬星空 第四季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "20:30",
+     "title": "你好，我是受心上人所托来做恋爱药的魔女。",
+     "bgm": 624923,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "21:00",
+     "title": "转生哥布林有问题吗？",
+     "bgm": 634587,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "22:00",
+     "title": "PSYREN -决战游戏-",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    }
+   ]
+  },
+  {
+   "day": 2,
+   "date": "2026-12-08",
+   "items": [
+    {
+     "t": "01:00",
+     "title": "魔法少女育成计划 restart",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "Wan Jie Du Zun 3",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "Wushen Zhuzai 3",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "炼气十万年",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "18:00",
+     "title": "一念永恒 完结季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "19:30",
+     "title": "冷淡的佐藤同学只对我撒娇",
+     "bgm": 634708,
+     "mine": 2,
+     "delayed": false
+    },
+    {
+     "t": "20:25",
+     "title": "乱世千金倪亚‧利斯顿转生为娇弱千金的弑神武人华丽无双录",
+     "bgm": 624085,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "22:00",
+     "title": "弹珠汽水瓶里的千岁同学 第2部分",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "22:00",
+     "title": "超巡！超条前辈",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "22:30",
+     "title": "幻想水浒传",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "23:00",
+     "title": "被放逐的作弊赋予魔术师享受随心所欲的第二人生。",
+     "bgm": 625799,
+     "mine": 1,
+     "delayed": false
+    }
+   ]
+  },
+  {
+   "day": 3,
+   "date": "2026-12-09",
+   "items": [
+    {
+     "t": "00:29",
+     "title": "天是红河岸",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "00:45",
+     "title": "暗机 DARK MACHINE",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "07:00",
+     "title": "Mofusand",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "遮天",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "都市古仙医",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "20:30",
+     "title": "侦探已经死了。 第二季",
+     "bgm": 393010,
+     "mine": 3,
+     "delayed": false
+    },
+    {
+     "t": "21:00",
+     "title": "世界最强的魔女，就此开始",
+     "bgm": 646154,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "21:00",
+     "title": "佐佐木与文鸟小哔 第二季",
+     "bgm": 486456,
+     "mine": 5,
+     "delayed": false
+    },
+    {
+     "t": "22:30",
+     "title": "紫禁·御喵房",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "22:45",
+     "title": "魔法骑士雷阿斯",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "23:00",
+     "title": "新网球王子 U-17 世界杯 决赛成员选拔赛",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "23:00",
+     "title": "转生就是剑 第二季",
+     "bgm": 412008,
+     "mine": 5,
+     "delayed": false
+    },
+    {
+     "t": "23:30",
+     "title": "兽王武神丹帝拜恩",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "23:45",
+     "title": "归还者的魔法要特别 第二季",
+     "bgm": 471844,
+     "mine": 5,
+     "delayed": false
+    }
+   ]
+  },
+  {
+   "day": 4,
+   "date": "2026-12-10",
+   "items": [
+    {
+     "t": "09:00",
+     "title": "逆天邪神 年番",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "东大高武学院",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "17:30",
+     "title": "ぷちきゅあ～Precure Fairies～ シーズン4",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "18:00",
+     "title": "诛仙 最终季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "20:30",
+     "title": "FX战士久留美",
+     "bgm": 622288,
+     "mine": 2,
+     "delayed": false
+    },
+    {
+     "t": "22:56",
+     "title": "冰之城墙 第二季",
+     "bgm": 665390,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "23:00",
+     "title": "铁旅！meet with 铁道少女",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "23:00",
+     "title": "黑化吧！圣女大人 第二季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "23:26",
+     "title": "遭到流放的转生重骑士凭借游戏知识大开无双",
+     "bgm": 511177,
+     "mine": 5,
+     "delayed": false
+    }
+   ]
+  },
+  {
+   "day": 5,
+   "date": "2026-12-11",
+   "items": [
+    {
+     "t": "00:28",
+     "title": "冰剑的魔术师将要统一世界 第二季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "03:00",
+     "title": "苍蓝传承 威尔什&榭达",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "08:00",
+     "title": "剧场版 药屋少女的呢喃 亡妃的秘宝",
+     "bgm": 599894,
+     "mine": 3,
+     "delayed": false
+    },
+    {
+     "t": "09:00",
+     "title": "大主宰 年番2",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "09:55",
+     "title": "面包超人",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "无上神帝 第二季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "欢迎光临游之家！from Yu-hachi",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "沧元图 第三季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "灵武大陆",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "逆天至尊",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "镇魂街 王国纷争篇",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "17:40",
+     "title": "神秘面包小子",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "17:55",
+     "title": "宝可梦 地平线",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "18:00",
+     "title": "斗罗大陆2绝世唐门",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "18:00",
+     "title": "火旺",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "18:00",
+     "title": "霸旋陀螺 极限突破",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "20:00",
+     "title": "恶魔纹章",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "20:25",
+     "title": "苍蓝传承 威尔什&榭达",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "22:00",
+     "title": "药屋少女的呢喃 第三季",
+     "bgm": 568244,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "22:30",
+     "title": "桃源暗鬼 ～日光・华严之泷篇～",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "22:30",
+     "title": "萤火虫的出嫁",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "23:00",
+     "title": "我家的弟弟们真是让您费心了",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    }
+   ]
+  },
+  {
+   "day": 6,
+   "date": "2026-12-12",
+   "items": [
+    {
+     "t": "00:23",
+     "title": "东京复仇者 三天战争篇",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "04:22",
+     "title": "暖暖日记",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "06:00",
+     "title": "泡泡糖忍战",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "07:00",
+     "title": "Ghost Meets Gal!",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "07:30",
+     "title": "パンの赤ちゃん",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "07:30",
+     "title": "巧虎 WAO！",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "08:25",
+     "title": "轻松熊",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "08:30",
+     "title": "Keroro军曹☆",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "08:30",
+     "title": "ねずみくんのチョッキ (TV) 第2期",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "09:00",
+     "title": "择日飞升",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "Wan Jie Du Zun 3",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "炼气十万年",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "11:00",
+     "title": "凡人修仙传 第五季",
+     "bgm": 607915,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "15:29",
+     "title": "しろたん",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "15:30",
+     "title": "蜡笔小新",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "16:00",
+     "title": "哆啦A梦",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "16:30",
+     "title": "朱色假面",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "17:00",
+     "title": "名侦探柯南",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "18:00",
+     "title": "光阴之外2",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "18:00",
+     "title": "武动乾坤 第7季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "20:00",
+     "title": "罗梅莉亚战记",
+     "bgm": 511936,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "21:00",
+     "title": "转生后的大圣女，极力隐瞒圣女的身份",
+     "bgm": 542007,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "21:30",
+     "title": "野生的大魔王出现了！第二季",
+     "bgm": 616808,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "22:00",
+     "title": "黑色五叶草 第二季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "22:30",
+     "title": "僵尸搜寻中",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "22:30",
+     "title": "至高之力",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "22:45",
+     "title": "恐怖收集者",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "23:00",
+     "title": "魔法★探险家",
+     "bgm": 456078,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "23:30",
+     "title": "学生会也有洞！",
+     "bgm": 554779,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "23:55",
+     "title": "乱马1/2 第三季",
+     "bgm": 637802,
+     "mine": 3,
+     "delayed": false
+    },
+    {
+     "t": "",
+     "title": "七叶树王国的七名骑士",
+     "bgm": null,
+     "mine": 0,
+     "delayed": true
+    }
+   ]
+  },
+  {
+   "day": 7,
+   "date": "2026-12-13",
+   "items": [
+    {
+     "t": "00:30",
+     "title": "用【循环利息】强制收回借出的魔力",
+     "bgm": 606716,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "06:00",
+     "title": "小3阿贝 QQ小芝麻",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "06:00",
+     "title": "小狸猫与小狐狸",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "06:00",
+     "title": "小鲨鱼去郊游 第二季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "07:00",
+     "title": "正能量企鹅",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "07:30",
+     "title": "名侦探光之美少女！",
+     "bgm": 611077,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "08:30",
+     "title": "拜托了偶像公主",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "Wushen Zhuzai 3",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "仙逆",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "10:00",
+     "title": "都市古仙医",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "11:00",
+     "title": "牧神记",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "15:30",
+     "title": "青之箱 第二季",
+     "bgm": 548156,
+     "mine": 3,
+     "delayed": false
+    },
+    {
+     "t": "16:00",
+     "title": "夜樱家的大作战 第二季 第2部分",
+     "bgm": 664389,
+     "mine": 3,
+     "delayed": false
+    },
+    {
+     "t": "16:00",
+     "title": "青之芦苇 第二季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "16:30",
+     "title": "钻石王牌 act2 第二季 第2部分",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "17:00",
+     "title": "holo的涂鸦",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "17:00",
+     "title": "樱桃小丸子",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "17:30",
+     "title": "海螺小姐",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "20:30",
+     "title": "一觉醒来就有了最强装备跟太空船 决定以自家独栋建筑为目标当佣兵自由过活",
+     "bgm": 536270,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "21:00",
+     "title": "大叔喜欢可爱小玩意",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "21:30",
+     "title": "轻松优俊 Full Gate！",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "21:30",
+     "title": "魔法姐妹露露特莉莉 第2部分",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "22:00",
+     "title": "战车椅子",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "22:16",
+     "title": "龙珠超 比鲁斯",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "22:30",
+     "title": "和没有信徒的女神大人一起攻略异世界",
+     "bgm": 621073,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "22:30",
+     "title": "极致软弱千金小姐，不小心答应了精明未婚夫的赌局",
+     "bgm": 596771,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "22:30",
+     "title": "装备我最强",
+     "bgm": 657656,
+     "mine": 1,
+     "delayed": false
+    },
+    {
+     "t": "22:45",
+     "title": "杀手旅店 第二季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "23:00",
+     "title": "来自远方",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    },
+    {
+     "t": "23:00",
+     "title": "转生贵族凭鉴定技能扭转人生 第三季",
+     "bgm": null,
+     "mine": 0,
+     "delayed": false
+    }
+   ]
+  }
+ ]
+}

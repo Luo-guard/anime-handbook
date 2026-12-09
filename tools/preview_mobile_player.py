@@ -170,6 +170,12 @@ MOCK = """
       toast("预览里没有原生目录选择，扫描数据是演示用的");
       window.HandbookPlayer?.mediaRootPicked("AnimeHandbook");
     },
+    pcGet(id, path) {
+      // 预览：读构建目录里的周表样本（和电脑返回的结构一致）
+      fetch("schedule_week.json").then(r => r.text())
+        .then(text => window.HandbookPc?.result(id, text, null))
+        .catch(() => window.HandbookPc?.result(id, null, "预览里没有周表样本"));
+    },
     pcPost(id, path, body) {
       // 预览：默认成功；把 window.__previewPcOk 设成 false 可模拟「电脑不在」
       const ok = window.__previewPcOk !== false;
@@ -277,6 +283,10 @@ def build() -> None:
     vendor = ROOT / "static" / "vendor" / "hls"
     if vendor.exists():
         shutil.copytree(vendor, BUILD / "vendor" / "hls")
+    fixtures = ROOT / "tools" / "fixtures"
+    if fixtures.is_dir():
+        for item in fixtures.glob("*.json"):
+            shutil.copy(item, BUILD / item.name)
     sample = OUT / "sample.mp4"
     if not sample.exists():
         make_sample(sample)

@@ -1056,3 +1056,46 @@ body.page-open { overflow: hidden; }
 }
 .top-row span { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top-row b { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
+
+/* 周表 */
+.week-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.week-bar > button {
+  width: 38px; height: 38px; flex: 0 0 auto; border-radius: 12px;
+  background: var(--bg-2); color: var(--text); font-size: 18px; line-height: 1;
+}
+.week-label { flex: 1; text-align: center; }
+.week-label b { display: block; font-size: 14.5px; font-weight: 700; }
+.week-label small { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted); }
+
+.sch-day { margin-bottom: 12px; }
+.sch-day header {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 0 4px 6px;
+}
+.sch-day header b { font-size: 13px; font-weight: 700; }
+.sch-day header small { font-size: 11.5px; color: var(--muted); }
+.sch-day header em { margin-left: auto; font-style: normal; font-size: 11px; font-weight: 700; color: var(--accent); }
+.sch-day.is-today header b { color: var(--accent); }
+
+.sch-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; margin-bottom: 6px; border-radius: 14px;
+  background: var(--card); border: 1px solid var(--line);
+}
+.sch-row.is-mine { border-color: color-mix(in srgb, var(--accent) 38%, var(--line)); }
+.sch-time { flex: 0 0 46px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.sch-title { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.35;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sch-title em { font-style: normal; font-size: 10.5px; color: var(--muted); }
+.sch-badge {
+  flex: 0 0 auto; padding: 2px 7px; border-radius: 7px; font-size: 10.5px; font-weight: 700;
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+/* 周表：全部 / 只看在追 */
+.sch-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+.sch-tabs button {
+  height: 32px; padding: 0 14px; border-radius: 10px;
+  font-size: 12.5px; font-weight: 600; color: var(--muted); background: var(--bg-2);
+}
+.sch-tabs button.on { color: #fff; background: var(--accent); }

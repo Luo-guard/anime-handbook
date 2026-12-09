@@ -407,6 +407,138 @@ function statsData(){
  return {total,month,streak,days,peak,counts,active,hours,top,watching:events.filter(e=>e.event_type==='watch').length};
 }
 
+// ---------------- 周表 ----------------
+const SCHEDULE_PREFIX='mobile-player:schedule:';
+const WEEKDAY_NAMES=['周一','周二','周三','周四','周五','周六','周日'];
+let scheduleWeek='', scheduleData=null, scheduleError='', scheduleLoading=false;
+let scheduleMineOnly=readLocal('mobile-player:schedule-mine',false)===true;
+function toggleScheduleMine(){
+ scheduleMineOnly=!scheduleMineOnly;
+ writeLocal('mobile-player:schedule-mine',scheduleMineOnly);
+ renderSchedule();
+}
+
+function isoWeekKey(date){
+ const d=new Date(Date.UTC(date.getFullYear(),date.getMonth(),date.getDate()));
+ const day=d.getUTCDay()||7;
+ d.setUTCDate(d.getUTCDate()+4-day);
+ const year=d.getUTCFullYear();
+ const week=Math.ceil(((d-Date.UTC(year,0,1))/86400000+1)/7);
+ return `${year}-W${String(week).padStart(2,'0')}`;
+}
+
+function weekToDate(key){
+ const [year,week]=String(key).split('-W');
+ const simple=new Date(Number(year),0,4);
+ const day=simple.getDay()||7;
+ const monday=new Date(simple);
+ monday.setDate(simple.getDate()-day+1+(Number(week)-1)*7);
+ return monday;
+}
+
+function shiftWeek(key,delta){
+ const date=weekToDate(key);
+ date.setDate(date.getDate()+delta*7);
+ return isoWeekKey(date);
+}
+
+function currentWeekKey(){return scheduleWeek||isoWeekKey(new Date());}
+
+function cachedWeek(key){
+ const saved=readLocal(SCHEDULE_PREFIX+key,null);
+ if(!saved||!saved.data)return null;
+ return saved;
+}
+
+function saveWeek(key,data){
+ try{localStorage.setItem(SCHEDULE_PREFIX+key,JSON.stringify({at:Date.now(),data}));}catch(_){/* 存不下就算了，不阻塞显示 */}
+}
+
+function scheduleSubText(){
+ const saved=cachedWeek(currentWeekKey());
+ if(!saved)return '还没有缓存，连上电脑后拉一次';
+ const when=new Date(saved.at);
+ const stamp=`${when.getMonth()+1}-${String(when.getDate()).padStart(2,'0')} ${String(when.getHours()).padStart(2,'0')}:${String(when.getMinutes()).padStart(2,'0')}`;
+ const days=Math.floor((Date.now()-saved.at)/86400000);
+ return days>=7?`数据截至 ${stamp}（已 ${days} 天没更新，建议连电脑刷新）`:`数据截至 ${stamp}`;
+}
+
+function scheduleDayBlock(day){
+ const todayKey=new Date();
+ const today=`${todayKey.getFullYear()}-${String(todayKey.getMonth()+1).padStart(2,'0')}-${String(todayKey.getDate()).padStart(2,'0')}`;
+ const isToday=day.date===today;
+ const label=day.date?day.date.slice(5).replace('-','/'):'';
+ const rows=(day.items||[]).map(item=>`
+  <div class="sch-row${item.mine?' is-mine':''}">
+   <span class="sch-time">${esc(item.t||'--:--')}</span>
+   <span class="sch-title">${esc(item.title)}${item.delayed?' <em>延期</em>':''}</span>
+   ${item.mine?'<span class="sch-badge">在追</span>':''}
+  </div>`).join('');
+ if(!rows)return '';
+ return `<section class="sch-day${isToday?' is-today':''}">
+  <header><b>${WEEKDAY_NAMES[day.day-1]}</b><small>${label}</small>${isToday?'<em>今天</em>':''}</header>
+  ${rows}
+ </section>`;
+}
+
+function renderSchedule(){
+ const week=currentWeekKey();
+ const cached=cachedWeek(week);
+ let data=scheduleData||(cached?cached.data:null);
+ if(data&&scheduleMineOnly){
+  data={...data,days:(data.days||[]).map(day=>({...day,items:(day.items||[]).filter(item=>item.mine)}))};
+ }
+ const [year,wk]=week.split('-W');
+ const head=`<div class="page-title-bar"><h2>周表</h2><p>${esc(scheduleSubText())}</p></div>
+  <div class="sch-tabs"><button type="button" class="${scheduleMineOnly?'':'on'}" onclick="if(scheduleMineOnly)toggleScheduleMine()">全部新番</button><button type="button" class="${scheduleMineOnly?'on':''}" onclick="if(!scheduleMineOnly)toggleScheduleMine()">只看在追</button></div>
+  <div class="week-bar">
+   <button type="button" data-week="${shiftWeek(week,-1)}" aria-label="上一周">‹</button>
+   <div class="week-label"><b>${year} 第 ${Number(wk)} 周</b><small>${data?`${(data.days||[]).reduce((n,d)=>n+(d.items||[]).length,0)} 部`:'—'}</small></div>
+   <button type="button" data-week="${shiftWeek(week,1)}" aria-label="下一周">›</button>
+  </div>`;
+ let body='';
+ if(scheduleLoading&&!data)body='<div class="empty">正在从电脑读取周表…</div>';
+ else if(!data)body=`<div class="empty">${esc(scheduleError||'这条周还没缓存')}<br>连上电脑后再打开一次，或点上面的箭头换一周。</div>`;
+ else{
+  const blocks=(data.days||[]).map(scheduleDayBlock).join('');
+  body=blocks||'<div class="empty">这一周没有排期数据。</div>';
+  if(scheduleError)body=`<p class="hint is-error">${esc(scheduleError)}</p>`+body;
+ }
+ app.innerHTML=head+body;
+ app.querySelectorAll('[data-week]').forEach(button=>button.onclick=()=>{scheduleWeek=button.dataset.week;scheduleData=null;scheduleError='';renderSchedule();loadSchedule(scheduleWeek);});
+}
+
+async function loadSchedule(week,quiet){
+ const key=week||currentWeekKey();
+ const cached=cachedWeek(key);
+ if(cached){scheduleData=cached.data;scheduleError='';}
+ scheduleLoading=true;
+ if(!quiet&&page==='schedule')renderSchedule();
+ try{
+  const text=await pcGet(`api/schedule?week=${encodeURIComponent(key)}`);
+  const payload=JSON.parse(text);
+  if(!payload.ok)throw new Error(payload.message||'电脑返回异常');
+  saveWeek(key,payload);
+  if(key===currentWeekKey()){scheduleData=payload;scheduleError='';}
+ }catch(error){
+  scheduleError=error.message||'没读到周表';
+ }finally{
+  scheduleLoading=false;
+  if(page==='schedule')renderSchedule();
+ }
+}
+
+function schedule(){
+ if(!scheduleWeek)scheduleWeek=isoWeekKey(new Date());
+ const cached=cachedWeek(scheduleWeek);
+ if(cached)scheduleData=cached.data;
+ renderSchedule();
+ loadSchedule(scheduleWeek,true);
+ // 顺手把下一周也拉下来，切周时不用等
+ const next=shiftWeek(scheduleWeek,1);
+ if(!cachedWeek(next))loadSchedule(next,true);
+}
+
 function stats(){
  const d=statsData();
  if(!d.total){
@@ -688,6 +820,21 @@ function pcPost(path,payload){
    reject:error=>{clearTimeout(timer);reject(error);}
   });
   try{host.pcPost(id,path,JSON.stringify(payload||{}));}
+  catch(error){pcPendingMap.delete(id);clearTimeout(timer);reject(new Error('无法连接电脑'));}
+ });
+}
+
+function pcGet(path){
+ return new Promise((resolve,reject)=>{
+  const host=window.AndroidPlayer;
+  if(!host?.pcGet){reject(new Error('这个安装包还不支持连电脑'));return;}
+  const id=++pcSequence;
+  const timer=setTimeout(()=>{if(pcPendingMap.delete(id))reject(new Error('电脑没有响应'));},12000);
+  pcPendingMap.set(id,{
+   resolve:text=>{clearTimeout(timer);resolve(text);},
+   reject:error=>{clearTimeout(timer);reject(error);}
+  });
+  try{host.pcGet(id,path);}
   catch(error){pcPendingMap.delete(id);clearTimeout(timer);reject(new Error('无法连接电脑'));}
  });
 }
@@ -1149,7 +1296,7 @@ function syncNav(override){navOverride=override||'';document.querySelectorAll('n
 function showPage(p){if(!mayLeave())return;if(p==='rules'){window.HandbookRules?.open('app');syncNav('rules');return}if(window.HandbookRules?.isOpen())window.HandbookRules.close();persistUi();page=p;selected=null;composerOpen=false;render();syncNav();restorePosition();
 // 上次离线时改过的收藏状态：启动后有空就补发给电脑（电脑不在就静默留着）。
 setTimeout(()=>{flushPendingStatus().catch(()=>{})},1200);persistUi()}
-function render(){rendering=true;try{if(selected!==null)return detail();if(composerOpen)return noteForm();if(page==='records')return records();if(page==='stats')return stats();if(page==='settings')return settings();home()}finally{rendering=false}}
+function render(){rendering=true;try{if(selected!==null)return detail();if(composerOpen)return noteForm();if(page==='records')return records();if(page==='stats')return stats();if(page==='schedule')return schedule();if(page==='settings')return settings();home()}finally{rendering=false}}
 function setCat(c){persistUi();category=c;render();restorePosition();persistUi()}
 function openAnime(id){persistUi();selected=id;composerOpen=false;render();restorePosition();persistUi()}
 function backHome(){persistUi();selected=null;page='home';render();syncNav();restorePosition();persistUi()}
@@ -1201,7 +1348,7 @@ window.HandbookMobile.mediaRootPicked=mediaRootPicked;window.HandbookMobile.rend
 window.HandbookMobile.refreshOfflineLibrary=()=>{const node=document.querySelector('#offlinePage');if(node&&!node.hidden&&window.AndroidPlayer?.scanMedia)window.AndroidPlayer.scanMedia()};
 applyTheme(readLocal(THEME_KEY,'auto'));
 const themeMedia=window.matchMedia?.('(prefers-color-scheme: dark)');themeMedia?.addEventListener?.('change',()=>{if(readLocal(THEME_KEY,'auto')==='auto')applyTheme('auto')});
-if(['home','records','settings'].includes(ui.page))page=ui.page;
+if(['home','schedule','records','stats','settings'].includes(ui.page))page=ui.page;
 if([1,2,3,4,5].includes(ui.category))category=ui.category;
 selected=ui.selected??null;composerOpen=ui.composer===true&&selected===null;
 render();syncNav();restorePosition();

@@ -73,6 +73,8 @@ _SYNC: Callable[[], dict[str, Any]] | None = None
 _SYNC_STATUS: Callable[[], dict[str, Any]] | None = None
 # 手机改收藏状态：交给电脑去写库 + 排队回写 Kazumi，手机端不直接碰 Kazumi 文件。
 _SET_STATUS: Callable[[int, int], dict[str, Any]] | None = None
+# 手机看周表：电脑算好、精简后给手机，手机自己缓存整季。
+_SCHEDULE_WEEK: Callable[[str], dict[str, Any]] | None = None
 _SYNC_HITS: list[float] = []
 _SYNC_RATE = 10          # 每分钟最多触发几次
 _SYNC_WINDOW = 60.0
@@ -603,6 +605,21 @@ class _Handler(BaseHTTPRequestHandler):
                 except Exception as error:  # noqa: BLE001
                     self._json({"ok": False, "message": f"取不到这条规则：{error}"}, 502)
                 return
+            if route == "api/schedule":
+                if _SCHEDULE_WEEK is None:
+                    self._json({"ok": False, "message": "电脑端还没接上周表服务"}, 503)
+                    return
+                week = str(query.get("week", [""])[0])
+                try:
+                    data = _SCHEDULE_WEEK(week)
+                except ValueError as error:
+                    self._json({"ok": False, "message": str(error)}, 400)
+                    return
+                except Exception as error:  # noqa: BLE001 - 手机端要一句能看懂的话
+                    self._json({"ok": False, "message": f"电脑取周表失败：{error}"}, 502)
+                    return
+                self._json({"ok": True, **data})
+                return
             if route == "api/sync-status":
                 data = _SYNC_STATUS() if _SYNC_STATUS else {}
                 self._json({"ok": True, "status": data or {}})
@@ -761,10 +778,11 @@ def apply(
     sync_provider: Callable[[], dict[str, Any]] | None = None,
     sync_status: Callable[[], dict[str, Any]] | None = None,
     set_status: Callable[[int, int], dict[str, Any]] | None = None,
+    schedule_week: Callable[[str], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """按模式起停：off 全关；lan 只绑局域网地址；tailscale 只绑 100.x；
     both 两个都绑（同一端口、不同网卡，互不冲突）。"""
-    global _MODE, _PROVIDER, _WARNINGS, _VIDEO_PROVIDER, _VIDEO_FILE, _SYNC, _SYNC_STATUS, _SET_STATUS
+    global _MODE, _PROVIDER, _WARNINGS, _VIDEO_PROVIDER, _VIDEO_FILE, _SYNC, _SYNC_STATUS, _SET_STATUS, _SCHEDULE_WEEK
     mode = mode if mode in MODES else "off"
     _PROVIDER = asset_root_provider
     # 切模式时前端只会传模式，别把已经接好的视频数据源清掉。
@@ -778,6 +796,8 @@ def apply(
         _SYNC_STATUS = sync_status
     if set_status is not None:
         _SET_STATUS = set_status
+    if schedule_week is not None:
+        _SCHEDULE_WEEK = schedule_week
     stop()
     _MODE = mode
     warnings: list[str] = []
