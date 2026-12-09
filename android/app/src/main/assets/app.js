@@ -492,7 +492,7 @@ function stats(){
   return;
  }
  // 柱高按像素算，数字才能贴着柱子顶走；0 就什么都不画
- const CHART_HEIGHT=104;
+ const CHART_HEIGHT=100;
  const max=Math.max(1,d.peak);
  const bars=d.days.map((day,index)=>{
   const height=day.value?Math.max(4,Math.round(day.value/max*CHART_HEIGHT)):0;
