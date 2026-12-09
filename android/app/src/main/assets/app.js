@@ -8,6 +8,8 @@ const ICON={
  theme:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>',
  cloud:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-8 6 6 0 0 0-11.4 1.6A3.2 3.2 0 0 0 7 18z"/></svg>',
  info:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>',
+ sort:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M4 12h13M4 17h6"/></svg>',
+ search:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>',
  film:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M8 5v14M16 5v14M3.5 12h17"/></svg>',
 };
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); const name=a=>a.name_cn||a.name||(a.id?`Bangumi #${a.id}`:'未关联番剧');
@@ -62,7 +64,7 @@ function balanceText(){const value=balance();if(value===null)return '';return va
 function animeCard(a){
  const total=episodeList(a).length, seen=arrayValue(a.watched_episodes).length;
  const percent=total?Math.min(100,Math.round(seen/total*100)):0;
- return `<button class="anime" onclick="openAnime(${a.id})">
+ return `<button class="anime" data-name="${esc(name(a))}" onclick="openAnime(${a.id})">
   <div class="cover" ${cover(a)}>${total?`<span class="cover-badge">${seen}/${total}</span>`:''}</div>
   <div class="info"><b>${esc(name(a))}</b><small>${total?`已看 ${seen} / ${total} 集`:`已看 ${seen} 集`}</small>${percent?`<span class="progress"><i style="width:${percent}%"></i></span>`:''}</div>
  </button>`;
@@ -82,6 +84,77 @@ const LAYOUT_ICON={
  list:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="5" width="5" height="6" rx="1.5"/><path d="M11 6.5h10M11 10h7"/><rect x="3" y="14" width="5" height="6" rx="1.5"/><path d="M11 15.5h10M11 19h7"/></svg>',
 };
 
+let collectionQuery="", collectionSearchOpen=false;
+
+function toggleCollectionSearch(){
+ collectionSearchOpen=!collectionSearchOpen;
+ if(!collectionSearchOpen)collectionQuery="";
+ home();
+ const input=document.querySelector('#collectionSearch');
+ if(input)input.focus();
+}
+
+// 只在网格上切换显隐，避免整页重渲染导致输入框失焦
+function filterCollectionCards(value){
+ collectionQuery=String(value||"");
+ const keyword=collectionQuery.trim().toLowerCase();
+ let shown=0;
+ document.querySelectorAll('.grid .anime').forEach(card=>{
+  const hit=!keyword||String(card.dataset.name||"").toLowerCase().includes(keyword);
+  card.hidden=!hit;
+  if(hit)shown+=1;
+ });
+ const empty=document.querySelector('#collectionEmpty');
+ if(empty)empty.hidden=shown>0;
+ const button=document.querySelector('[data-tool="search"]');
+ if(button)button.classList.toggle('on',Boolean(keyword));
+}
+
+function openSortSheet(){
+ const sheet=document.querySelector('#sortSheet');
+ if(!sheet)return;
+ const pref=collectionSortPref()||{mode:(settingMap().collection_sort_modes||{})[String(category)]||'name',direction:(settingMap().collection_sort_directions||{})[String(category)]||'asc'};
+ sheet.hidden=false;
+ sheet.dataset.mode=pref.mode;
+ sheet.dataset.direction=pref.direction;
+ sheet.querySelectorAll('[data-sort-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.sortMode===pref.mode)));
+ sheet.querySelectorAll('[data-sort-dir]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.sortDir===pref.direction)));
+}
+
+function closeSortSheet(){
+ const sheet=document.querySelector('#sortSheet');
+ if(sheet)sheet.hidden=true;
+}
+
+function pickSortMode(mode){
+ saveCollectionSort({mode});
+ closeSortSheet();
+ home();
+ toast(`按${(SORT_MODES.find(item=>item[0]===mode)||[,'名称'])[1]}排序`);
+}
+
+function pickSortDir(direction){
+ saveCollectionSort({direction});
+ closeSortSheet();
+ home();
+ toast(direction==='desc'?'改为降序':'改为升序');
+}
+
+function sortSheetMarkup(){
+ const pref=collectionSortPref()||{mode:(settingMap().collection_sort_modes||{})[String(category)]||'name',direction:(settingMap().collection_sort_directions||{})[String(category)]||'asc'};
+ return `<div class="tool-sheet" id="sortSheet" hidden>
+  <div class="tool-sheet-mask" onclick="closeSortSheet()"></div>
+  <div class="tool-sheet-card" role="dialog" aria-label="排序方式">
+   <header><b>排序方式</b><button type="button" onclick="closeSortSheet()">关闭</button></header>
+   <div class="tool-sheet-list">${SORT_MODES.map(([key,title])=>`<button type="button" data-sort-mode="${key}" aria-pressed="${pref.mode===key}" onclick="pickSortMode('${key}')">${title}</button>`).join('')}</div>
+   <div class="tool-sheet-dir">
+    <button type="button" data-sort-dir="asc" aria-pressed="${pref.direction==='asc'}" onclick="pickSortDir('asc')">升序 ↑</button>
+    <button type="button" data-sort-dir="desc" aria-pressed="${pref.direction==='desc'}" onclick="pickSortDir('desc')">降序 ↓</button>
+   </div>
+  </div>
+ </div>`;
+}
+
 function home(){
  const cats=[[1,'在看'],[2,'想看'],[3,'搁置'],[4,'看过'],[5,'抛弃']];
  const list=collectionItems(), label=cats.find(x=>x[0]===category)?.[1]||'收藏';
@@ -93,12 +166,23 @@ function home(){
   <button class="quick" onclick="openRulesPage()"><span class="quick-icon">${ICON.rule}</span><span class="quick-text">规则找片源<small>按番名搜站点</small></span></button>
  </div>
  <div class="section-title"><h2>${label}</h2>
-  <div class="layout-switch" role="group" aria-label="卡片显示方式">${LAYOUTS.map(([key,title])=>`<button type="button" data-layout="${key}" aria-pressed="${cardLayout===key}" aria-label="${title}" title="${title}">${LAYOUT_ICON[key]}</button>`).join('')}</div>
+  <div class="list-tools">
+   <button class="tool-btn" type="button" data-tool="sort" aria-label="排序" title="排序" onclick="openSortSheet()">${ICON.sort}</button>
+   <button class="tool-btn${collectionQuery?' on':''}" type="button" data-tool="search" aria-label="搜索" title="搜索" onclick="toggleCollectionSearch()">${ICON.search}</button>
+   <div class="layout-switch" role="group" aria-label="卡片显示方式">${LAYOUTS.map(([key,title])=>`<button type="button" data-layout="${key}" aria-pressed="${cardLayout===key}" aria-label="${title}" title="${title}">${LAYOUT_ICON[key]}</button>`).join('')}</div>
+  </div>
  </div>
+ ${collectionSearchOpen?`<label class="search-input"><input id="collectionSearch" type="search" value="${esc(collectionQuery)}" placeholder="搜索${esc(label)}里的番剧" autocomplete="off" /><span>${ICON.search}</span></label>`:''}
  ${balanceText()?`<div class="balance">${balanceText()}</div>`:''}
  <div class="chips">${cats.map(x=>`<button class="chip ${x[0]===category?'active':''}" onclick="setCat(${x[0]})">${x[1]}<small>${counts[x[0]]||0}</small></button>`).join('')}</div>
- ${list.length?`<div class="grid layout-${cardLayout}">${list.map(animeCard).join('')}</div>`:'<div class="empty">这里还没有番剧。<br>先在电脑端同步收藏，再到手机点右上角同步。</div>'}`;
+ ${list.length?`<div class="grid layout-${cardLayout}">${list.map(animeCard).join('')}</div><p class="empty" id="collectionEmpty" hidden>没有匹配的番剧</p>`:'<div class="empty">这里还没有番剧。<br>先在电脑端同步收藏，再到手机点右上角同步。</div>'}
+ ${sortSheetMarkup()}`;
  app.querySelectorAll('[data-layout]').forEach(button=>button.onclick=()=>setCardLayout(button.dataset.layout));
+ const search=document.querySelector('#collectionSearch');
+ if(search){
+  search.addEventListener('input',()=>filterCollectionCards(search.value));
+  if(collectionQuery)filterCollectionCards(collectionQuery);
+ }
 }
 function arrayValue(value){try{const result=typeof value==='string'?JSON.parse(value):value;return Array.isArray(result)?result:[]}catch(_){return []}}
 // 桌面端同步来的格式 2 分集是紧凑三元组 [bgm编号或key, 集名, 类型]，这里还原成对象

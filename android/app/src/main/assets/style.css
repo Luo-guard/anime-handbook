@@ -875,3 +875,52 @@ body.page-open { overflow: hidden; }
 .grid.layout-list .anime .info { flex: 1 1 auto; min-width: 0; padding: 0; }
 .grid.layout-list .anime b { font-size: 14px; -webkit-line-clamp: 2; }
 .grid.layout-list .progress { margin-top: 8px; }
+
+/* 收藏页工具条：排序 / 搜索 / 布局 */
+.list-tools { display: flex; align-items: center; gap: 8px; }
+.tool-btn {
+  width: 34px; height: 34px; border-radius: 11px;
+  display: grid; place-items: center; color: var(--muted);
+  background: var(--bg-2);
+}
+.tool-btn svg { width: 17px; height: 17px; }
+.tool-btn.on { color: #fff; background: var(--accent); }
+.section-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+/* 搜索框 */
+.search-input { position: relative; display: block; margin: 2px 0 12px; }
+.search-input input {
+  width: 100%; height: 42px; padding: 0 40px 0 14px; border-radius: 13px;
+  background: var(--bg-2); font-size: 14px;
+}
+.search-input span { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); display: grid; }
+.search-input svg { width: 17px; height: 17px; }
+
+/* 排序弹层 */
+.tool-sheet { position: fixed; inset: 0; z-index: 40; }
+.tool-sheet[hidden] { display: none; }
+.tool-sheet-mask { position: absolute; inset: 0; background: rgba(16, 12, 24, .42); }
+.tool-sheet-card {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  background: var(--card); border-radius: 20px 20px 0 0;
+  padding: 14px 16px calc(18px + env(safe-area-inset-bottom));
+  box-shadow: 0 -12px 32px rgba(20, 12, 34, .18);
+}
+.tool-sheet-card header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.tool-sheet-card header b { font-size: 15px; }
+.tool-sheet-card header button { font-size: 13px; color: var(--muted); padding: 6px 4px; }
+.tool-sheet-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tool-sheet-list button {
+  height: 40px; border-radius: 12px; font-size: 13.5px; font-weight: 600;
+  background: var(--bg-2); color: var(--text);
+}
+.tool-sheet-list button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.tool-sheet-dir { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.tool-sheet-dir button {
+  height: 40px; border-radius: 12px; font-size: 13.5px; font-weight: 600;
+  background: var(--bg-2); color: var(--text);
+}
+.tool-sheet-dir button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
+/* hidden 属性被 .anime{display:block} 覆盖，导致搜索过滤后卡片仍在 */
+.grid .anime[hidden] { display: none !important; }
