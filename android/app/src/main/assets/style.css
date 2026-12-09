@@ -988,3 +988,19 @@ body.page-open { overflow: hidden; }
 }
 .detail-summary.is-open p { -webkit-line-clamp: unset; }
 .detail-summary button { margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--accent); }
+
+/* 筛选弹层 */
+.sheet-label { margin: 10px 2px 8px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.filter-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.filter-chips button {
+  height: 34px; padding: 0 13px; border-radius: 11px;
+  font-size: 13px; font-weight: 600; color: var(--text); background: var(--bg-2);
+}
+.filter-chips button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.sheet-clear { width: 100%; margin-top: 14px; height: 40px; border-radius: 12px; font-size: 13.5px; font-weight: 600; color: var(--muted); background: var(--bg-2); }
+.link-btn { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--accent); }
+
+/* 记录卡片上的「编辑」 */
+.record-head { display: flex; align-items: center; gap: 8px; }
+.record-edit { margin-left: 8px; font-size: 12.5px; font-weight: 600; color: var(--accent); padding: 2px 4px; }
+.record-head .record-date { margin-left: auto; }

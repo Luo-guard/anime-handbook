@@ -8,6 +8,7 @@ const ICON={
  theme:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>',
  cloud:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-8 6 6 0 0 0-11.4 1.6A3.2 3.2 0 0 0 7 18z"/></svg>',
  info:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>',
+ filter:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5h16l-6.2 7.4v5.4l-3.6 1.7v-7.1z"/></svg>',
  sort:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M4 12h13M4 17h6"/></svg>',
  search:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>',
  film:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M8 5v14M16 5v14M3.5 12h17"/></svg>',
@@ -86,6 +87,87 @@ const LAYOUT_ICON={
 
 let collectionQuery="", collectionSearchOpen=false;
 
+// 收藏页筛选：年份 + 评分（Kazumi 的筛选面板也是这两类最常用）
+const FILTER_KEY='mobile-player:collection-filter';
+function collectionFilters(){
+ try{
+  const saved=JSON.parse(localStorage.getItem(FILTER_KEY)||'null');
+  if(saved&&typeof saved==='object')return {year:String(saved.year||'all'),score:String(saved.score||'all')};
+ }catch(_){}
+ return {year:'all',score:'all'};
+}
+function saveCollectionFilters(patch){
+ const next={...collectionFilters(),...patch};
+ try{localStorage.setItem(FILTER_KEY,JSON.stringify(next))}catch(_){}
+ return next;
+}
+function filterActive(){const f=collectionFilters();return f.year!=='all'||f.score!=='all';}
+
+function matchesFilter(a){
+ const f=collectionFilters();
+ if(f.year!=='all'){
+  const year=String(a.air_date||'').slice(0,4);
+  if(f.year==='none'){if(year)return false;}
+  else if(year!==f.year)return false;
+ }
+ if(f.score!=='all'){
+  const score=Number(a.bgm_score||a.bgm_rating)||0;
+  if(f.score==='8'&&!(score>=8))return false;
+  if(f.score==='7'&&!(score>=7&&score<8))return false;
+  if(f.score==='low'&&!(score>0&&score<7))return false;
+  if(f.score==='none'&&score>0)return false;
+ }
+ return true;
+}
+
+function availableYears(){
+ const years=new Set();
+ for(const a of animes()){const y=String(a.air_date||'').slice(0,4);if(/^\d{4}$/.test(y))years.add(y);}
+ return [...years].sort().reverse().slice(0,6);
+}
+
+function openFilterSheet(){
+ const sheet=document.querySelector('#filterSheet');
+ if(!sheet)return;
+ const f=collectionFilters();
+ sheet.hidden=false;
+ sheet.querySelectorAll('[data-filter-year]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.filterYear===f.year)));
+ sheet.querySelectorAll('[data-filter-score]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.filterScore===f.score)));
+}
+function closeFilterSheet(){const sheet=document.querySelector('#filterSheet');if(sheet)sheet.hidden=true;}
+function pickFilter(kind,value){
+ saveCollectionFilters(kind==='year'?{year:value}:{score:value});
+ closeFilterSheet();
+ home();
+}
+function clearFilters(){saveCollectionFilters({year:'all',score:'all'});closeFilterSheet();home();}
+
+function filterSheetMarkup(){
+ const f=collectionFilters();
+ const years=availableYears();
+ return `<div class="tool-sheet" id="filterSheet" hidden>
+  <div class="tool-sheet-mask" onclick="closeFilterSheet()"></div>
+  <div class="tool-sheet-card" role="dialog" aria-label="筛选">
+   <header><b>筛选</b><button type="button" onclick="closeFilterSheet()">关闭</button></header>
+   <p class="sheet-label">首播年份</p>
+   <div class="filter-chips">
+    <button type="button" data-filter-year="all" aria-pressed="${f.year==='all'}" onclick="pickFilter('year','all')">全部</button>
+    ${years.map(y=>`<button type="button" data-filter-year="${y}" aria-pressed="${f.year===y}" onclick="pickFilter('year','${y}')">${y}</button>`).join('')}
+    <button type="button" data-filter-year="none" aria-pressed="${f.year==='none'}" onclick="pickFilter('year','none')">未知年份</button>
+   </div>
+   <p class="sheet-label">Bangumi 评分</p>
+   <div class="filter-chips">
+    <button type="button" data-filter-score="all" aria-pressed="${f.score==='all'}" onclick="pickFilter('score','all')">全部</button>
+    <button type="button" data-filter-score="8" aria-pressed="${f.score==='8'}" onclick="pickFilter('score','8')">8 分以上</button>
+    <button type="button" data-filter-score="7" aria-pressed="${f.score==='7'}" onclick="pickFilter('score','7')">7–8 分</button>
+    <button type="button" data-filter-score="low" aria-pressed="${f.score==='low'}" onclick="pickFilter('score','low')">7 分以下</button>
+    <button type="button" data-filter-score="none" aria-pressed="${f.score==='none'}" onclick="pickFilter('score','none')">暂无评分</button>
+   </div>
+   <button type="button" class="sheet-clear" onclick="clearFilters()">清除全部筛选</button>
+  </div>
+ </div>`;
+}
+
 function toggleCollectionSearch(){
  collectionSearchOpen=!collectionSearchOpen;
  if(!collectionSearchOpen)collectionQuery="";
@@ -157,7 +239,8 @@ function sortSheetMarkup(){
 
 function home(){
  const cats=[[1,'在看'],[2,'想看'],[3,'搁置'],[4,'看过'],[5,'抛弃']];
- const list=collectionItems(), label=cats.find(x=>x[0]===category)?.[1]||'收藏';
+ const all=collectionItems(), label=cats.find(x=>x[0]===category)?.[1]||'收藏';
+ const list=filterActive()?all.filter(matchesFilter):all;
  const counts={};
  for(const item of animes()){const type=Number(item.collection_type);if(item.active!==0&&type)counts[type]=(counts[type]||0)+1}
  app.innerHTML=`
@@ -168,6 +251,7 @@ function home(){
  </div>
  <div class="section-title"><h2>${label}</h2>
   <div class="list-tools">
+   <button class="tool-btn${filterActive()?' on':''}" type="button" data-tool="filter" aria-label="筛选" title="筛选" onclick="openFilterSheet()">${ICON.filter}</button>
    <button class="tool-btn" type="button" data-tool="sort" aria-label="排序" title="排序" onclick="openSortSheet()">${ICON.sort}</button>
    <button class="tool-btn${collectionQuery?' on':''}" type="button" data-tool="search" aria-label="搜索" title="搜索" onclick="toggleCollectionSearch()">${ICON.search}</button>
    <div class="layout-switch" role="group" aria-label="卡片显示方式">${LAYOUTS.map(([key,title])=>`<button type="button" data-layout="${key}" aria-pressed="${cardLayout===key}" aria-label="${title}" title="${title}">${LAYOUT_ICON[key]}</button>`).join('')}</div>
@@ -176,8 +260,11 @@ function home(){
  ${collectionSearchOpen?`<label class="search-input"><input id="collectionSearch" type="search" value="${esc(collectionQuery)}" placeholder="搜索${esc(label)}里的番剧" autocomplete="off" /><span>${ICON.search}</span></label>`:''}
  ${balanceText()?`<div class="balance">${balanceText()}</div>`:''}
  <div class="chips">${cats.map(x=>`<button class="chip ${x[0]===category?'active':''}" onclick="setCat(${x[0]})">${x[1]}<small>${counts[x[0]]||0}</small></button>`).join('')}</div>
- ${list.length?`<div class="grid layout-${cardLayout}">${list.map(animeCard).join('')}</div><p class="empty" id="collectionEmpty" hidden>没有匹配的番剧</p>`:'<div class="empty">这里还没有番剧。<br>先在电脑端同步收藏，再到手机点右上角同步。</div>'}
- ${sortSheetMarkup()}`;
+ ${list.length?`<div class="grid layout-${cardLayout}">${list.map(animeCard).join('')}</div><p class="empty" id="collectionEmpty" hidden>没有匹配的番剧</p>`
+  :all.length?`<div class="empty">没有符合筛选的番剧。<br><button type="button" class="link-btn" onclick="clearFilters()">清除筛选</button></div>`
+  :'<div class="empty">这里还没有番剧。<br>先在电脑端同步收藏，再到手机点右上角同步。</div>'}
+ ${sortSheetMarkup()}
+ ${filterSheetMarkup()}`;
  app.querySelectorAll('[data-layout]').forEach(button=>button.onclick=()=>setCardLayout(button.dataset.layout));
  const search=document.querySelector('#collectionSearch');
  if(search){
@@ -251,7 +338,7 @@ function records(){
   const episode=eventEpisodeText(e);
   const title=e.event_type==='watch'?'观看记录':e.event_type==='anime_comment'?'番剧评论':e.event_type==='note'?'随手记录':'其他记录';
   return `<article class="card record">
-   <div class="record-head"><span class="record-type">${title}</span><span class="record-date">${esc(formatTime(e.created_at))}</span></div>
+   <div class="record-head"><span class="record-type">${title}</span><span class="record-date">${esc(formatTime(e.created_at))}</span>${e.content?`<button class="record-edit" type="button" onclick="editNote(${e.id})">编辑</button>`:''}</div>
    ${episode?`<h3>${esc(episode)}</h3>`:''}
    <b>${esc(name(animes().find(a=>a.id===e.anime_id)||{})||'未关联番剧')}</b>
    ${e.content?`<p>${esc(e.content)}</p>`:''}
@@ -263,6 +350,49 @@ function noteForm(){
  app.innerHTML=`<div class="detail-top"><button class="back" onclick="showPage('records')">${ICON.back}<span>记录</span></button></div><div class="form"><h2>写记录</h2><label>内容</label><textarea id="content" placeholder="今天看了什么？"></textarea><button class="primary" onclick="addNote()">保存到手机</button></div>`;
  document.querySelector('#content').value=ui.noteDraft||'';if(opening){restorePosition();persistUi()}
 }
+let editingNoteId=null;
+
+function editNote(id){
+ const event=(tables().events||[]).find(e=>Number(e.id)===Number(id));
+ if(!event){toast('这条记录已经不在了','error');return;}
+ editingNoteId=Number(id);
+ composerOpen=true;
+ persistUi();
+ app.innerHTML=`<div class="detail-top"><button class="back" onclick="cancelNoteEdit()">${ICON.back}<span>记录</span></button></div>
+  <div class="form"><h2>编辑记录</h2><label>内容</label><textarea id="content" placeholder="改一改这段记录"></textarea>
+  <button class="primary" onclick="saveNoteEdit()">保存修改</button></div>`;
+ document.querySelector('#content').value=event.content||'';
+ const area=document.querySelector('#content');
+ if(area){area.focus();area.setSelectionRange(area.value.length,area.value.length);}
+ restorePosition();
+}
+
+function cancelNoteEdit(){
+ editingNoteId=null;
+ composerOpen=false;
+ showPage('records');
+}
+
+// 就地改内容：保留 record_uid 与 created_at，只把 updated_at 推新，
+// 电脑端合并时同一条记录取较新的版本，不会变成两条。
+function saveNoteEdit(){
+ const id=editingNoteId;
+ if(!id)return;
+ const text=String(document.querySelector('#content')?.value||'').trim();
+ if(!text){toast('内容不能为空');return;}
+ const event=(tables().events||[]).find(e=>Number(e.id)===Number(id));
+ if(!event){toast('这条记录已经不在了','error');return;}
+ event.content=text;
+ event.updated_at=nowIso();
+ if(!save())return;
+ editingNoteId=null;
+ composerOpen=false;
+ const area=document.querySelector('#content');
+ if(area)area.value='';   // 不清空的话 mayLeave 会误判成「还有未保存草稿」
+ showPage('records');
+ toast('记录已更新');
+}
+
 function readLocal(key,fallback){try{const raw=localStorage.getItem(key);return raw===null?fallback:JSON.parse(raw)}catch(_){return fallback}}
 function writeLocal(key,value){try{localStorage.setItem(key,JSON.stringify(value))}catch(_){/* 存储不可写时不影响其它功能 */}}
 const PREF_KEY='mobile-player:prefs',DM_KEY='handbook.danmaku.settings',THEME_KEY='mobile-app:theme';
@@ -832,6 +962,8 @@ function handleBack(){
  const conflict = document.querySelector('#syncConflict');
  if (conflict?.open) { conflict.close(); return true; }
  if(!document.querySelector('#statusSheet')?.hidden){closeStatusSheet();return true;}
+ if(!document.querySelector('#filterSheet')?.hidden){closeFilterSheet();return true;}
+ if(!document.querySelector('#sortSheet')?.hidden){closeSortSheet();return true;}
  if(document.querySelector('#findPage')&&!document.querySelector('#findPage').hidden){findBack();return true;}
  if(window.HandbookMobile.closeOfflinePage&&window.HandbookMobile.closeOfflinePage())return true;
  if(window.HandbookRules?.back())return true;

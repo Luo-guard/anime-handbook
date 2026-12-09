@@ -32,9 +32,9 @@ MOCK = """
       name_cn: i === 0 ? "冒险的结束" : "",
     }))) };
   const extras = [
-    { id: 9002, name_cn: "迷宫饭", collection_type: 1, episode_count: 24, watched_episodes: '["01","02","03","04","05"]' },
-    { id: 9003, name_cn: "孤独摇滚！", collection_type: 1, episode_count: 12, watched_episodes: '["01","02","03","04","05","06","07","08"]' },
-    { id: 9004, name_cn: "药屋少女的呢喃", collection_type: 1, episode_count: 24, watched_episodes: '["01","02"]' },
+    { id: 9002, name_cn: "迷宫饭", collection_type: 1, episode_count: 24, air_date: "2024-01-04", bgm_score: 8.2, watched_episodes: '["01","02","03","04","05"]' },
+    { id: 9003, name_cn: "孤独摇滚！", collection_type: 1, episode_count: 12, air_date: "2022-10-09", bgm_score: 8.7, watched_episodes: '["01","02","03","04","05","06","07","08"]' },
+    { id: 9004, name_cn: "药屋少女的呢喃", collection_type: 1, episode_count: 24, air_date: "2023-10-22", bgm_score: 7.6, watched_episodes: '["01","02"]' },
     { id: 9005, name_cn: "蓝色管弦乐", collection_type: 2, episode_count: 24, watched_episodes: '[]' },
     { id: 9006, name_cn: "地。-关于地球的运动-", collection_type: 2, episode_count: 25, watched_episodes: '[]' },
     { id: 9007, name_cn: "胆大党", collection_type: 4, episode_count: 12, watched_episodes: '["01","02","03","04","05","06","07","08","09","10","11","12"]' },
