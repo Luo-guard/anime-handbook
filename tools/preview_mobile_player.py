@@ -100,7 +100,7 @@ MOCK = """
     volume() {},
     pip() { window.HandbookPlayer?.pictureInPicture(true); },
     saveImage(name) { window.__previewNotices.push("截图已生成：" + name); alert("预览里不落盘，截图已生成：\\n" + name); },
-    external(url) { window.open(url, "_blank"); },
+    external(url) { window.__previewExternal = url; },
     requestDanmaku(id, raw) {
       const path = JSON.parse(raw).path;
       const body = path.startsWith("/api/v2/search/")

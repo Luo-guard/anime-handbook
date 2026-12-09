@@ -301,6 +301,7 @@ function detail(){
  <div class="detail-cover" ${cover(a)}><div class="hero-text"><h2>${esc(name(a))}</h2><div class="hero-meta">${meta.map(text=>`<span>${esc(text)}</span>`).join('')}</div></div></div>
  ${a.summary?`<div class="detail-summary" id="detailSummary"><p>${esc(a.summary)}</p>${String(a.summary).length>90?'<button type="button" id="summaryToggle">展开全部</button>':''}</div>`:''}
  <div class="status-row" role="group" aria-label="收藏状态">${[1,2,3,4,5].map(n=>`<button type="button" class="chip ${Number(a.collection_type)===n?'active':''}" onclick="setAnimeStatus(${n})">${STATUS_NAMES[n]}</button>`).join('')}</div>
+ <button type="button" class="bgm-link" onclick="openBgmPage(${a.id})">在 Bangumi 查看详情与评论<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5h5v5"/><path d="M19 5l-7.5 7.5"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></button>
  ${groups.size?[...groups].map(([type,eps])=>`<div class="panel"><div class="episode-heading"><b>${typeLabel(type)}</b><small data-group-count="${type}"></small></div><div class="episode">${eps.map(e=>`<button data-episode-key="${esc(e.key)}" data-episode-type="${type}" class="${done.has(String(e.key))?'done':''}" aria-pressed="${done.has(String(e.key))}">${esc(e.display_label||e.key)}</button>`).join('')}</div></div>`).join(''):'<div class="empty">剧集资料暂缺，暂无可标记的集数。</div>'}`;
  app.querySelectorAll('[data-episode-key]').forEach(button=>button.onclick=()=>toggleEpisode(a.id,button.dataset.episodeKey));
  const summaryToggle=document.querySelector('#summaryToggle');
@@ -580,6 +581,18 @@ async function bgmSearch(keyword){
   score:Number(item.rating&&item.rating.score)||0,
   eps:Number(item.eps||item.total_episodes)||0,
  }));
+}
+
+// 详情页跳 Bangumi：用系统浏览器打开，不依赖应用内网络。
+function openBgmPage(id){
+ const subject=Number(id);
+ if(!Number.isInteger(subject)||subject<=0){toast('这条番没有 Bangumi 编号','error');return;}
+ const url=`https://bgm.tv/subject/${subject}`;
+ const host=window.AndroidPlayer;
+ try{
+  if(host?.external){host.external(url);return;}
+ }catch(_){/* 落到下面的兜底 */}
+ window.open(url,'_blank');
 }
 
 function findItemName(item){return item.name_cn||item.name||`#${item.id}`;}
