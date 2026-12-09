@@ -24,8 +24,26 @@ function save(){
 }
 function cover(a){return a.image_url?`style="background-image:url('${esc('https://covers.animehandbook.local/?url='+encodeURIComponent(a.image_url))}')"`:''} function animes(){return tables().anime||[]}
 function settingMap(){const result={};for(const item of tables().settings||[]){try{result[item.key]=JSON.parse(item.value)}catch(_){result[item.key]=item.value}}return result}
+// 收藏页排序：手机上的选择优先；没选过才用电脑端按分类的排序。
+// 选项与电脑版「筛选与排序 › 排序方式」同名同义（最新一集需要分集播出时间，手机同步数据里没有）。
+const SORT_MODES=[['name','名称'],['rank','评分'],['popularity','热度'],['airdate','首播'],['kazumi','加入时间'],['custom','自定义']];
+const SORT_KEY='mobile-player:collection-sort';
+function collectionSortPref(){
+ try{
+  const saved=JSON.parse(localStorage.getItem(SORT_KEY)||'null');
+  if(saved&&SORT_MODES.some(item=>item[0]===saved.mode)){return {mode:saved.mode,direction:saved.direction==='desc'?'desc':'asc'}}
+ }catch(_){}
+ return null;
+}
+function saveCollectionSort(patch){
+ const next={...(collectionSortPref()||{mode:'name',direction:'asc'}),...patch};
+ try{localStorage.setItem(SORT_KEY,JSON.stringify(next))}catch(_){}
+ return next;
+}
 function collectionComparator(){
- const settings=settingMap(), key=String(category), mode=(settings.collection_sort_modes||{})[key]||'name', direction=(settings.collection_sort_directions||{})[key]||'asc';
+ const settings=settingMap(), key=String(category), pref=collectionSortPref();
+ const mode=pref?pref.mode:((settings.collection_sort_modes||{})[key]||'name');
+ const direction=pref?pref.direction:((settings.collection_sort_directions||{})[key]||'asc');
  const byName=(a,b)=>name(a).localeCompare(name(b),'zh-CN'); let compare=byName;
  if(mode==='rank')compare=(a,b)=>(Number(a.bgm_rank)||999999999)-(Number(b.bgm_rank)||999999999)||byName(a,b);
  if(mode==='popularity')compare=(a,b)=>(Number(b.bgm_rating_total)||0)-(Number(a.bgm_rating_total)||0)||byName(a,b);
@@ -301,6 +319,7 @@ function settings(){
  const pref=playerPrefs(),dm={...dmPrefs()},theme=readLocal(THEME_KEY,'auto');
  const rules=window.HandbookRules?.count?.()||0;
  const pcUrl=(typeof native.pcGalleryUrl==='function'?native.pcGalleryUrl():'')||'';
+ const sortPref=collectionSortPref()||{mode:(settingMap().collection_sort_modes||{})[String(category)]||'name',direction:(settingMap().collection_sort_directions||{})[String(category)]||'asc'};
  app.innerHTML=`<div class="page-title-bar"><h2>设置</h2><p>播放、弹幕、规则和同步都在这里</p></div>
 
 <section class="group"><h3>${ICON.play}播放</h3><div class="group-body">
@@ -323,6 +342,12 @@ function settings(){
 
 <section class="group"><h3>${ICON.theme}外观</h3><div class="group-body">
  <label class="setting-row"><span>深色模式</span><select id="setTheme">${options([['auto','跟随系统'],['light','浅色'],['dark','深色']],theme)}</select></label>
+</div></section>
+
+<section class="group"><h3>${ICON.film}收藏夹</h3><div class="group-body">
+ <label class="setting-row"><span>排序方式</span><select id="setSortMode">${options(SORT_MODES,sortPref.mode)}</select></label>
+ <label class="setting-row"><span>排序方向</span><select id="setSortDir">${options([['asc','升序（↑）'],['desc','降序（↓）']],sortPref.direction)}</select></label>
+ <p class="hint">和电脑版「筛选与排序」里的选项一致。「自定义」沿用电脑端拖好的顺序；这里选过之后，手机不再跟随电脑端按分类的排序。</p>
 </div></section>
 
 <section class="group"><h3>${ICON.rule}规则</h3><div class="group-body">
@@ -487,6 +512,8 @@ function bindSettings(){
  range('setDmDuration','duration','setDmDurationValue');
  document.querySelector('#setDmShield')?.addEventListener('change',event=>saveDm({shield:event.target.value.trim()}));
  change('setTheme',()=>{applyTheme(document.querySelector('#setTheme').value);toast('外观已更新')});
+ change('setSortMode',()=>{saveCollectionSort({mode:document.querySelector('#setSortMode').value});toast('收藏夹排序已更新')});
+ change('setSortDir',()=>{saveCollectionSort({direction:document.querySelector('#setSortDir').value});toast('收藏夹排序已更新')});
  document.querySelector('#clearResume')?.addEventListener('click',()=>{if(!confirm('清除所有已记住的播放进度？'))return;
   if(window.HandbookPlayer?.clearResume)window.HandbookPlayer.clearResume();else writeLocal('mobile-player:resume',{});toast('播放进度已清除')});
  document.querySelector('#clearSources')?.addEventListener('click',()=>{if(!confirm('清除手动添加的视频线路和分集规则？已下载的本机视频不受影响。'))return;
