@@ -266,6 +266,7 @@ def set_collection_status(anime_id: int, status: int) -> dict[str, Any]:
     return {"anime": anime}
 
 
+_AS_SERVICE = None
 _AS_CALENDAR = None
 
 
@@ -278,9 +279,12 @@ def schedule_week(week: str = "") -> dict[str, Any]:
     from .animeschedule import AnimeScheduleService
     from .as_calendar import ASCalendar
 
-    service = AnimeScheduleService(DATABASE.asset_root / "animeschedule")
-    if _AS_CALENDAR is None or getattr(_AS_CALENDAR, "service", None) is not service:
-        _AS_CALENDAR = ASCalendar(service)
+    # 复用同一个 service/calendar：每次新建会各起一套刷新线程和缓存，手机连点几下就打架。
+    global _AS_SERVICE
+    if _AS_SERVICE is None:
+        _AS_SERVICE = AnimeScheduleService(DATABASE.asset_root / "animeschedule")
+        _AS_CALENDAR = ASCalendar(_AS_SERVICE)
+    service = _AS_SERVICE
     document = _AS_CALENDAR.get("", week=str(week or ""))
     # 关键：把「这条番在不在我的收藏里」贴上去，手机端才知道哪些要标「在追」。
     from schedule import attach_collection

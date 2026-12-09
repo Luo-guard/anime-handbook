@@ -452,6 +452,14 @@ function cachedWeek(key){
 
 function saveWeek(key,data){
  try{localStorage.setItem(SCHEDULE_PREFIX+key,JSON.stringify({at:Date.now(),data}));}catch(_){/* 存不下就算了，不阻塞显示 */}
+ try{
+  const keys=Object.keys(localStorage).filter(name=>name.startsWith(SCHEDULE_PREFIX));
+  if(keys.length>20){
+   const sorted=keys.map(name=>{let at=0;try{at=JSON.parse(localStorage.getItem(name)).at||0}catch(_){}return {name,at};})
+     .sort((left,right)=>left.at-right.at);
+   sorted.slice(0,keys.length-20).forEach(item=>localStorage.removeItem(item.name));
+  }
+ }catch(_){}
 }
 
 function scheduleSubText(){
@@ -502,10 +510,10 @@ function renderSchedule(){
  else{
   const blocks=(data.days||[]).map(scheduleDayBlock).join('');
   body=blocks||'<div class="empty">这一周没有排期数据。</div>';
-  if(scheduleError)body=`<p class="hint is-error">${esc(scheduleError)}</p>`+body;
+  if(scheduleError&&!cached)body=`<p class="hint is-error">${esc(scheduleError)}</p>`+body;
  }
  app.innerHTML=head+body;
- app.querySelectorAll('[data-week]').forEach(button=>button.onclick=()=>{scheduleWeek=button.dataset.week;scheduleData=null;scheduleError='';renderSchedule();loadSchedule(scheduleWeek);});
+ app.querySelectorAll('[data-week]').forEach(button=>button.onclick=()=>{scheduleWeek=button.dataset.week;scheduleData=null;scheduleError='';writeLocal('mobile-player:schedule-week',scheduleWeek);renderSchedule();loadSchedule(scheduleWeek);});
 }
 
 async function loadSchedule(week,quiet){
@@ -529,7 +537,7 @@ async function loadSchedule(week,quiet){
 }
 
 function schedule(){
- if(!scheduleWeek)scheduleWeek=isoWeekKey(new Date());
+ if(!scheduleWeek)scheduleWeek=readLocal('mobile-player:schedule-week','')||isoWeekKey(new Date());
  const cached=cachedWeek(scheduleWeek);
  if(cached)scheduleData=cached.data;
  renderSchedule();
@@ -814,7 +822,7 @@ function pcPost(path,payload){
   const host=window.AndroidPlayer;
   if(!host?.pcPost){reject(new Error('这个安装包还不支持连电脑'));return;}
   const id=++pcSequence;
-  const timer=setTimeout(()=>{if(pcPendingMap.delete(id))reject(new Error('电脑没有响应'));},9000);
+  const timer=setTimeout(()=>{if(pcPendingMap.delete(id))reject(new Error('电脑没有响应'));},20000);
   pcPendingMap.set(id,{
    resolve:text=>{clearTimeout(timer);resolve(text);},
    reject:error=>{clearTimeout(timer);reject(error);}
