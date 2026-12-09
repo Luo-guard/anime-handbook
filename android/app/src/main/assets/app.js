@@ -390,7 +390,9 @@ function renderOfflineLibrary(data){
  });
 }
 const offlineEpisodes={};
-function openRulesPage(){if(window.HandbookRules?.isOpen())return;window.HandbookRules?.open('app');syncNav('rules')}
+// 规则页是收藏页的二级页（不再占底部导航一格）：进来时保持当前导航高亮，
+// 返回后由关闭动作恢复，用户不会再被一个全屏页「困住」。
+function openRulesPage(){if(window.HandbookRules?.isOpen())return;window.HandbookRules?.open('app');syncNav()}
 function playAnime(id){
  // Kazumi「开始观看」：详情页悬浮键只负责规则播放（聚合搜索所有规则）；
  // 本地视频统一走主界面的「本机视频」。

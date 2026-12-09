@@ -246,8 +246,10 @@ async function main() {
     assert.equal(await page.locator("#mobilePlayer").isVisible(),false);
     assert.equal(await page.locator("video").getAttribute("src"),null);
 
-    // 14) 规则：导航「规则」→ 装规则 → 按番名找源 → 解析直链播放
-    await page.locator("nav").getByRole("button",{name:"规则",exact:true}).click();
+    // 14) 规则：底部导航已只剩 收藏/记录/设置；规则从收藏页的「规则找片源」进入
+    assert.deepEqual(await page.locator("nav button").evaluateAll(nodes => nodes.map(n => n.dataset.page)),
+      ["home", "records", "settings"], "底部导航应只有三项");
+    await page.locator(".quick-row .quick", { hasText: "规则找片源" }).click();
     await page.locator("#rulesPage").waitFor();
     await page.locator('[data-rule-tab="repo"]').click();
     await page.locator("#mpRuleRefresh").click();
