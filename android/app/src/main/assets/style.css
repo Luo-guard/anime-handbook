@@ -1114,3 +1114,72 @@ body.page-open { overflow: hidden; }
 .bar-col.is-today .bar { background: var(--accent); }
 .bar-col.is-today .bar-value { color: var(--accent); font-weight: 700; }
 .stats-tabs { margin: 0 0 14px; }
+
+/* ---------------- 详情页（新） ---------------- */
+.dt-head { padding: 10px 14px 4px; }
+.dt-back {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 13px; color: var(--muted); background: none;
+}
+.dt-back svg { width: 16px; height: 16px; }
+
+.dt-hero { display: flex; gap: 13px; padding: 6px 14px 0; }
+.dt-cover {
+  position: relative; width: 112px; height: 150px; flex: 0 0 auto;
+  border-radius: 13px; background: linear-gradient(150deg, #ddd6f0, #a58fc9);
+  background-size: cover; background-position: center;
+}
+.dt-bgm {
+  position: absolute; top: 6px; right: 6px;
+  width: 27px; height: 27px; border-radius: 50%;
+  background: rgba(255,255,255,.94); color: #5b4a7a;
+  font-size: 13px; font-weight: 700; line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 1px 4px rgba(30,20,55,.18);
+}
+.dt-info { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.dt-info h2 { font-size: 16px; font-weight: 700; line-height: 1.35; letter-spacing: .2px; }
+.dt-meta { margin-top: 6px; font-size: 11.5px; color: var(--muted); }
+.dt-progress { display: flex; align-items: baseline; gap: 5px; margin-top: 9px; }
+.dt-progress b { font-size: 23px; font-weight: 800; color: var(--accent); line-height: 1; }
+.dt-progress span { font-size: 11.5px; color: var(--muted); }
+.dt-track { height: 3px; border-radius: 999px; background: var(--bg-2); margin-top: 7px; overflow: hidden; }
+.dt-track i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+
+.dt-actions { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 12px; }
+.dt-status {
+  height: 31px; padding: 0 12px; border-radius: 999px;
+  background: var(--bg-2); color: var(--accent);
+  font-size: 12.5px; font-weight: 700;
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.dt-status em { font-style: normal; font-size: 10px; opacity: .7; }
+.dt-play {
+  height: 31px; padding: 0 15px; border-radius: 999px;
+  background: var(--bg-2); color: var(--text);
+  font-size: 13px; font-weight: 700;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.dt-play svg { width: 13px; height: 13px; }
+
+.dt-summary { margin: 14px 14px 0; }
+.dt-summary p {
+  font-size: 12.5px; line-height: 1.65; color: var(--text);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  white-space: pre-wrap;
+}
+.dt-summary.is-open p { -webkit-line-clamp: unset; }
+.dt-summary button { margin-top: 5px; font-size: 12px; font-weight: 600; color: var(--accent); }
+
+.ep-block { padding: 0 14px; margin-top: 16px; }
+.ep-block header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 9px; }
+.ep-block header b { font-size: 13px; font-weight: 700; }
+.ep-block header small { font-size: 11.5px; color: var(--muted); }
+.ep-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px; }
+.ep-grid button {
+  height: 36px; border-radius: 10px;
+  background: var(--bg-2); color: var(--muted);
+  font-size: 12.5px; font-variant-numeric: tabular-nums;
+}
+.ep-grid button.done { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.ep-grid button.done::after { content: ""; }

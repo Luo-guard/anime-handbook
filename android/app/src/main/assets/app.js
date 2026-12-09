@@ -286,23 +286,52 @@ function episodeList(anime){
 }
 function episodeType(e){const n=Number(e.type??String(e.key).match(/^(\d+):/)?.[1]??0);return Number.isFinite(n)?n:0}
 function typeLabel(type){return ({0:'本篇',1:'特别篇',2:'OP',3:'ED',4:'预告',5:'MAD',6:'其他'})[type]||'其他'}
+function episodeNumber(ep,index){
+ // 格子里只显示数字：本篇 25 / OP 02 都取末尾的数字，取不到就退回序号
+ const raw=String((ep&&(ep.display_label||ep.label))||'');
+ const match=raw.match(/(\d+)(?!.*\d)/);
+ return match?String(Number(match[1])):String(index+1);
+}
+
 function detail(){
  const a=animes().find(x=>Number(x.id)===Number(selected));if(!a){selected=null;home();return}
  const list=episodeList(a), groups=new Map();
  for(const e of list){const type=episodeType(e);if(!groups.has(type))groups.set(type,[]);groups.get(type).push(e)}
  const done=new Set(arrayValue(a.watched_episodes).map(String));
- const meta=[`${done.size} / ${list.length||'?'} 集`];
+ const total=list.length||Number(a.episode_count)||0;
+ const percent=total?Math.min(100,Math.round(done.size/total*100)):0;
  const airDate=String(a.air_date||'').slice(0,10);
  const score=Number(a.bgm_score||a.bgm_rating)||0;
- if(airDate)meta.push(airDate);
- if(score)meta.push(`★ ${score.toFixed(1)}`);
+ const status=Number(a.collection_type)||0;
+ const meta=[score?`★ ${score.toFixed(1)}`:'',airDate].filter(Boolean).join(' · ');
+ const groupHtml=[...groups].map(([type,eps])=>{
+  const watched=eps.filter(e=>done.has(String(e.key))).length;
+  return `<section class="ep-block">
+   <header><b>${typeLabel(type)}</b><small data-group-count="${type}">已看 ${watched} / ${eps.length}</small></header>
+   <div class="ep-grid">${eps.map((e,index)=>`<button type="button" data-episode-key="${esc(e.key)}" data-episode-type="${type}" class="${done.has(String(e.key))?'done':''}" aria-pressed="${done.has(String(e.key))}">${episodeNumber(e,index)}</button>`).join('')}</div>
+  </section>`;
+ }).join('');
  app.innerHTML=`
- <div class="detail-top"><button class="back" onclick="backHome()">${ICON.back}<span>收藏</span></button></div>
- <div class="detail-cover" ${cover(a)}><div class="hero-text"><h2>${esc(name(a))}</h2><div class="hero-meta">${meta.map(text=>`<span>${esc(text)}</span>`).join('')}</div></div></div>
- ${a.summary?`<div class="detail-summary" id="detailSummary"><p>${esc(a.summary)}</p>${String(a.summary).length>90?'<button type="button" id="summaryToggle">展开全部</button>':''}</div>`:''}
- <div class="status-row" role="group" aria-label="收藏状态">${[1,2,3,4,5].map(n=>`<button type="button" class="chip ${Number(a.collection_type)===n?'active':''}" onclick="setAnimeStatus(${n})">${STATUS_NAMES[n]}</button>`).join('')}</div>
- <button type="button" class="bgm-link" onclick="openBgmPage(${a.id})">在 Bangumi 查看详情与评论<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5h5v5"/><path d="M19 5l-7.5 7.5"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></button>
- ${groups.size?[...groups].map(([type,eps])=>`<div class="panel"><div class="episode-heading"><b>${typeLabel(type)}</b><small data-group-count="${type}"></small></div><div class="episode">${eps.map(e=>`<button data-episode-key="${esc(e.key)}" data-episode-type="${type}" class="${done.has(String(e.key))?'done':''}" aria-pressed="${done.has(String(e.key))}">${esc(e.display_label||e.key)}</button>`).join('')}</div></div>`).join(''):'<div class="empty">剧集资料暂缺，暂无可标记的集数。</div>'}`;
+ <div class="dt-head">
+  <button class="dt-back" type="button" onclick="backHome()">${ICON.back}<span>收藏</span></button>
+ </div>
+ <div class="dt-hero">
+  <div class="dt-cover" ${cover(a)}>
+   <button class="dt-bgm" type="button" onclick="openBgmPage(${a.id})" aria-label="在 Bangumi 查看详情与评论">↗</button>
+  </div>
+  <div class="dt-info">
+   <h2>${esc(name(a))}</h2>
+   ${meta?`<div class="dt-meta">${esc(meta)}</div>`:''}
+   <div class="dt-progress"><b>${done.size}</b><span>/ ${total||'?'} 集已看</span></div>
+   <div class="dt-track"><i style="width:${percent}%"></i></div>
+   <div class="dt-actions">
+    <button class="dt-status" type="button" onclick="openStatusSheetById(${a.id})">${STATUS_NAMES[status]||'未收藏'}<em>⌄</em></button>
+    <button class="dt-play" type="button" onclick="playAnime(${a.id})">${ICON.play}<span>播放</span></button>
+   </div>
+  </div>
+ </div>
+ ${a.summary?`<div class="dt-summary" id="detailSummary"><p>${esc(a.summary)}</p><button type="button" id="summaryToggle">展开全部</button></div>`:''}
+ ${groupHtml||'<div class="empty">剧集资料暂缺，暂无可标记的集数。</div>'}`;
  app.querySelectorAll('[data-episode-key]').forEach(button=>button.onclick=()=>toggleEpisode(a.id,button.dataset.episodeKey));
  const summaryToggle=document.querySelector('#summaryToggle');
  if(summaryToggle){
@@ -312,20 +341,24 @@ function detail(){
    summaryToggle.textContent=open?'收起':'展开全部';
   };
  }
- // Kazumi 式播放入口：固定在视口右下角的悬浮键，滚动时不随内容移动
- const fab=document.createElement('button');
- fab.className='play-fab';
- fab.setAttribute('aria-label',`播放 ${name(a)}`);
- fab.innerHTML=`${ICON.play}<span>播放</span>`;
- fab.onclick=()=>playAnime(a.id);
- app.append(fab);
  updateEpisodeButtons();
 }
+
 function updateEpisodeButtons(){
  const a=animes().find(x=>Number(x.id)===Number(selected));if(!a)return;
  const done=new Set(arrayValue(a.watched_episodes).map(String));
  app.querySelectorAll('[data-episode-key]').forEach(button=>{const watched=done.has(button.dataset.episodeKey);button.classList.toggle('done',watched);button.setAttribute('aria-pressed',String(watched))});
  app.querySelectorAll('[data-group-count]').forEach(label=>{const buttons=[...app.querySelectorAll('[data-episode-key]')].filter(b=>b.dataset.episodeType===label.dataset.groupCount);label.textContent=`已看 ${buttons.filter(b=>done.has(b.dataset.episodeKey)).length} / ${buttons.length}`});
+ // 顶部的「9 / 26 集已看」和进度条也要跟着走，不然点完格子数字不动
+ const all=[...app.querySelectorAll('[data-episode-key]')];
+ const total=all.length||0;
+ const seen=all.filter(b=>done.has(b.dataset.episodeKey)).length;
+ const countNode=app.querySelector('.dt-progress b');
+ const totalNode=app.querySelector('.dt-progress span');
+ const track=app.querySelector('.dt-track i');
+ if(countNode)countNode.textContent=String(seen);
+ if(totalNode)totalNode.textContent=`/ ${total||'?'} 集已看`;
+ if(track)track.style.width=`${total?Math.min(100,Math.round(seen/total*100)):0}%`;
 }
 function eventEpisodeText(e){
  const keys=arrayValue(e.episodes);if(!keys.length)return '';
@@ -877,6 +910,12 @@ function openStatusSheet(item){
  sheet.dataset.animeName=findItemName(item);
  sheet.querySelector('[data-status-name]').textContent=findItemName(item);
  sheet.hidden=false;
+}
+
+// 详情页的状态胶囊：番名可能带引号，只传 id 再查，别拼进 HTML
+function openStatusSheetById(id){
+ const anime=animes().find(item=>Number(item.id)===Number(id));
+ openStatusSheet({id:Number(id),name:anime?anime.name:'',name_cn:anime?anime.name_cn:''});
 }
 
 function closeStatusSheet(){

@@ -269,7 +269,7 @@ async function main() {
     // 15) 详情页悬浮「播放」只管规则播放：即使已有线路也聚合搜规则（Kazumi 式）
     await page.evaluate(() => window.HandbookMobile.handleBack());
     await page.getByRole("button",{name:/测试番剧/}).click();
-    await page.locator(".play-fab").click();
+    await page.locator(".dt-play").click();
     await page.locator("#rulesPage").waitFor();
     await page.waitForFunction(() => document.querySelector("#mpRuleQuery").value === "测试番剧", null, {timeout:5000});
     await page.waitForFunction(() => document.querySelectorAll("#mpRuleEpisodes [data-play]").length === 2, null, {timeout:8000});
