@@ -14,6 +14,16 @@ const BASE = process.env.HANDBOOK_TEST_URL || 'http://127.0.0.1:43127';
     await page.addInitScript(() => {
       window.__closed = 0;
       window.close = () => { window.__closed += 1; };
+      if (new URLSearchParams(location.search).get('chrome') === 'qt') {
+        window.__moves = [];
+        window.qt = { webChannelTransport: {} };
+        window.QWebChannel = function(_transport, ready) {
+          ready({ objects: { hb: {
+            moveBy: (x, y) => window.__moves.push([x, y]),
+            closeWindow: () => { window.__closed += 1; },
+          } } });
+        };
+      }
     });
     await page.goto(`${BASE}/#quick-record`, { waitUntil: 'load', timeout: 30000 });
     await page.waitForFunction(() => typeof state !== 'undefined' && state.settings, null, { timeout: 20000 });
@@ -52,10 +62,10 @@ const BASE = process.env.HANDBOOK_TEST_URL || 'http://127.0.0.1:43127';
     const heading = card.locator('.composer-heading');
     assert.equal(await card.evaluate(node => getComputedStyle(node, '::backdrop').backdropFilter), 'none');
     const start = await card.boundingBox();
-    const title = await heading.boundingBox();
-    await page.mouse.move(title.x + title.width / 2, title.y + title.height / 2);
+    assert.equal((await heading.boundingBox()).y, start.y);
+    await page.mouse.move(start.x + start.width / 2, start.y + 3);
     await page.mouse.down();
-    await page.mouse.move(title.x + title.width / 2 + 44, title.y + title.height / 2 + 33, { steps: 5 });
+    await page.mouse.move(start.x + start.width / 2 + 44, start.y + 36, { steps: 5 });
     await page.mouse.up();
     const moved = await card.boundingBox();
     assert.equal(Math.round(moved.x - start.x), 44);
@@ -69,6 +79,21 @@ const BASE = process.env.HANDBOOK_TEST_URL || 'http://127.0.0.1:43127';
     await card.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => !document.querySelector('#quickRecordDialog').classList.contains('quick-record-moved'));
     assert.equal(await page.evaluate(() => window.__closed), 0);
+
+    await page.goto(`${BASE}/?window=quick&chrome=qt#quick-record`);
+    await card.waitFor({ state: 'visible' });
+    assert.equal(await card.evaluate(node => getComputedStyle(node).borderTopLeftRadius), '20px');
+    assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert.equal(await page.locator('body').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert.equal((await heading.boundingBox()).y, 0);
+    await page.mouse.move(330, 3);
+    await page.mouse.down();
+    await page.mouse.move(370, 28, { steps: 5 });
+    await page.mouse.up();
+    const offset = await page.evaluate(() => window.__moves.reduce(([x, y], [dx, dy]) => [x + dx, y + dy], [0, 0]));
+    assert.deepEqual(offset, [40, 25]);
+    await card.getByRole('button', { name: '关闭' }).click();
+    await page.waitForFunction(() => window.__closed === 1);
 
     assert.deepEqual(errors, [], '页面有未捕获错误: ' + errors.join(' | '));
     console.log('\n独立小窗验证通过。');

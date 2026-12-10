@@ -1618,8 +1618,9 @@ h1 {
 }
 
 .note-composer {
+  --composer-padding: 25px;
   margin: 24px 0 34px;
-  padding: 25px;
+  padding: var(--composer-padding);
   border: 1px solid #cddbd1;
   border-radius: var(--radius);
   background: var(--green-50);
@@ -1628,6 +1629,7 @@ h1 {
 
 .quick-record-dialog .note-composer {
   margin: 0;
+  padding-block-start: 0;
   border: 0;
   box-shadow: none;
 }
@@ -8013,8 +8015,10 @@ body.schedule-picking [data-floating-view="schedule"] {
 .torrent-picker-file small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .torrent-picker-size { flex: 0 0 auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
-/* 「写记录」卡片共用标题行作为拖动区域。 */
+/* 标题区从卡片上沿开始，内边距保留原来的文字位置。 */
 .quick-record-dialog .composer-heading {
+  margin-inline: calc(-1 * var(--composer-padding));
+  padding: var(--composer-padding) var(--composer-padding) 0;
   cursor: move;
   user-select: none;
   touch-action: none;
@@ -8057,11 +8061,21 @@ body.quick-window .quick-record-dialog[open] {
   padding: 0;
   overflow: auto;
 }
-body.quick-window.quick-native .quick-record-dialog[open] {
+:root.quick-native,
+:root.quick-native body {
+  background: transparent;
+}
+:root.quick-native body::before,
+:root.quick-native body::after,
+:root.quick-native .app-shell {
+  display: none;
+}
+:root.quick-native .quick-record-dialog[open] {
   width: 100vw;
   height: 100dvh;
   margin: 0;
-  border-radius: 0;
+  border-radius: 20px;
+  background: var(--green-50);
   box-shadow: none;
 }
 body.quick-window .quick-record-dialog::backdrop {
@@ -8074,7 +8088,7 @@ body.quick-window .quick-record-dialog .note-composer {
   flex: 1;
   min-height: 0;
 }
-body.quick-window.quick-native .quick-record-dialog .note-composer { border-radius: 0; }
+:root.quick-native .quick-record-dialog .note-composer { border-radius: 0; background: transparent; }
 body.quick-window .quick-record-dialog textarea {
   flex: 1;
   min-height: 120px;

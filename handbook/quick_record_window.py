@@ -6,7 +6,7 @@
 由独立进程承载（`python -m handbook.quick_record_window <url> <w> <h> <ppid>`），
 热键触发时不必依赖任何已打开的浏览器页面；主程序退出后窗口自己也退。
 
-拖动由卡片标题行发起，正文可以照常选字。
+拖动从卡片最上沿到标题区都可发起，正文可以照常选字。
 重复触发不再开第二个窗口，而是把已有窗口提到前面（命名互斥量 + 本地端口唤醒）。
 """
 from __future__ import annotations
@@ -166,9 +166,9 @@ def main(argv: list[str]) -> int:
             return 0
 
     try:
-        from PySide6.QtCore import QFile, QIODevice, QObject, QRectF, Qt, QUrl, Signal, Slot
+        from PySide6.QtCore import QFile, QIODevice, QObject, Qt, QUrl, Signal, Slot
         from PySide6.QtWebChannel import QWebChannel
-        from PySide6.QtGui import QColor, QPainterPath, QRegion
+        from PySide6.QtGui import QColor
         from PySide6.QtWebEngineCore import QWebEngineScript
         from PySide6.QtWebEngineWidgets import QWebEngineView
         from PySide6.QtWidgets import QApplication, QSizeGrip, QVBoxLayout, QWidget
@@ -184,6 +184,8 @@ def main(argv: list[str]) -> int:
         def __init__(self):
             super().__init__()
             self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+            # 让网页绘制带抗锯齿的圆角，系统窗口只负责合成透明像素。
+            self.setAttribute(Qt.WA_TranslucentBackground)
             self.setWindowTitle("写记录")
             self.resize(width, height)
             self.setMinimumSize(420, 340)
@@ -193,7 +195,7 @@ def main(argv: list[str]) -> int:
             layout.setSpacing(0)
 
             self.view = QWebEngineView(self)
-            self.view.page().setBackgroundColor(QColor(253, 248, 239))
+            self.view.page().setBackgroundColor(QColor(Qt.transparent))
             self.view.page().windowCloseRequested.connect(self.close)
             layout.addWidget(self.view, 1)
 
@@ -203,11 +205,8 @@ def main(argv: list[str]) -> int:
             self.parent_gone.connect(self.close)
 
         def resizeEvent(self, event):  # noqa: N802
-            outline = QPainterPath()
-            # Match the record card's 20px radius while clipping the window itself.
-            outline.addRoundedRect(QRectF(self.rect()), 20, 20)
-            self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
-            self.grip.move(self.width() - 16, self.height() - 16)
+            self.grip.move(self.width() - self.grip.width() - 6,
+                           self.height() - self.grip.height() - 6)
             super().resizeEvent(event)
 
         def _raise(self):

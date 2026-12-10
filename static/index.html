@@ -7,7 +7,12 @@
     <title>动漫手账</title>
     <script id="initialAppearance" type="application/json">{}</script>
     <script src="/appearance.js?v=20261104-theme-studio"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261210-quick-record" />
+    <script>
+      if (window.qt?.webChannelTransport && new URLSearchParams(location.search).get("window") === "quick") {
+        document.documentElement.classList.add("quick-native");
+      }
+    </script>
+    <link rel="stylesheet" href="/styles.css?v=20261210-quick-record-corners" />
   </head>
   <body>
     <div class="app-shell">
