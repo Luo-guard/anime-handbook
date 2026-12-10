@@ -2674,6 +2674,12 @@ dialog::backdrop {
   backdrop-filter: blur(5px);
 }
 
+/* 写记录弹窗：背景保持清晰（不模糊），只留一点点压暗让卡片浮出来 */
+#quickRecordDialog::backdrop {
+  background: rgb(10 24 17 / 0.16);
+  backdrop-filter: none;
+}
+
 .modal {
   /* Size the dialog, so the centered box and its visible surface share a width. */
   width: min(var(--modal-width, 740px), calc(100vw - 28px));
@@ -8007,8 +8013,20 @@ body.schedule-picking [data-floating-view="schedule"] {
 .torrent-picker-file small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .torrent-picker-size { flex: 0 0 auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
-/* ---------------- 独立「写记录」窗口（pywebview 无边框窗） ----------------
-   窗口里不显示侧栏/顶栏，让记录框铺满；遮罩去掉，背景保持清晰不模糊。 */
+/* 「写记录」卡片共用标题行作为拖动区域。 */
+.quick-record-dialog .composer-heading {
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+.quick-record-dialog .composer-heading button { cursor: pointer; }
+.quick-record-dialog.quick-record-moved {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+}
+
+/* 独立窗沿用同一张卡片。 */
 body.quick-window {
   margin: 0;
   padding: 0;
@@ -8024,18 +8042,27 @@ body.quick-window .offline-bar,
 body.quick-window .toast-region {
   display: none !important;
 }
-body.quick-window .quick-record-dialog {
-  width: 100vw;
+/* 独立窗口：卡片直接浮在桌面上，没有额外标题栏 */
+body.quick-window .quick-record-dialog[open] {
+  width: calc(100vw - 20px);
   max-width: none;
-  height: 100vh;
+  height: calc(100vh - 20px);
   max-height: none;
-  margin: 0;
-  border-radius: 0;
+  margin: 10px;
+  border-radius: 18px;
   background: var(--card, #fff);
-  box-shadow: none;
+  box-shadow: 0 12px 36px rgb(40 30 60 / 0.16);
   display: flex;
   flex-direction: column;
   padding: 0;
+  overflow: auto;
+}
+body.quick-window.quick-native .quick-record-dialog[open] {
+  width: 100vw;
+  height: 100dvh;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 body.quick-window .quick-record-dialog::backdrop {
   background: transparent;
@@ -8046,53 +8073,10 @@ body.quick-window .quick-record-dialog .note-composer {
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding-top: 34px;   /* 浏览器窗口里给网页拖动条让位 */
 }
-/* Qt 原生壳自带拖动栏，网页这边不用再留位置 */
-body.quick-window.quick-native .quick-record-dialog .note-composer { padding-top: 0; }
-/* 原生壳已经有自己的 × 了，页面里这个就不必再露一次 */
-body.quick-window.quick-native #closeComposer { display: none; }
-body.quick-window.quick-native .quick-record-dialog { height: 100vh; }
+body.quick-window.quick-native .quick-record-dialog .note-composer { border-radius: 0; }
 body.quick-window .quick-record-dialog textarea {
   flex: 1;
   min-height: 120px;
 }
 
-/* 顶部拖动条：只有这一条能拖窗口，文本框里照常选字 */
-.quick-drag-handle {
-  display: none;
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 32px;
-  z-index: 9999;
-  cursor: move;
-  align-items: center;
-  justify-content: center;
-  background: var(--card, #fff);
-  border-bottom: 1px solid var(--line, #e7e3ee);
-}
-body.quick-window .quick-drag-handle { display: flex; }
-.quick-drag-handle::before {
-  content: "";
-  width: 42px;
-  height: 4px;
-  border-radius: 999px;
-  background: var(--line, #d9d4e3);
-}
-.quick-drag-handle .quick-drag-close {
-  position: absolute;
-  right: 6px;
-  top: 4px;
-  width: 24px;
-  height: 24px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted, #6b6678);
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-}
-.quick-drag-handle .quick-drag-close:hover { background: var(--green-50, #eef3ee); }

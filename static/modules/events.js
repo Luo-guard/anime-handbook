@@ -359,6 +359,7 @@ function openQuickRecord() {
   quickRecordDialog.returnValue = "";
   quickRecordDialog.append(noteComposer);
   noteComposer.classList.remove("hidden");
+  enableComposerDrag(quickRecordDialog);
   quickRecordDialog.showModal();
   updateNoteDraftActions();
   if (playing) video.pause();

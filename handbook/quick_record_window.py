@@ -6,12 +6,13 @@
 由独立进程承载（`python -m handbook.quick_record_window <url> <w> <h> <ppid>`），
 热键触发时不必依赖任何已打开的浏览器页面；主程序退出后窗口自己也退。
 
-拖动只由顶部那条原生栏负责：网页里选字不受影响。
+拖动由卡片标题行发起，正文可以照常选字。
 重复触发不再开第二个窗口，而是把已有窗口提到前面（命名互斥量 + 本地端口唤醒）。
 """
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import socket
 import subprocess
@@ -25,7 +26,6 @@ ERROR_ALREADY_EXISTS = 183
 SINGLETON_HOST = "127.0.0.1"
 # 43127 主服务 / 43128 局域网图库 / 43129 图库回环口都在用，别撞上
 SINGLETON_PORT = 43131
-BAR_HEIGHT = 34
 PID_FILE = os.path.join(os.environ.get("TEMP") or os.environ.get("TMP") or ".", "anime-handbook-quick-record.pid")
 
 
@@ -62,24 +62,25 @@ def _take_over_stale() -> bool:
     没有这一步，一次失败就会把单实例锁永久占住——之后每次按热键都静默退出，
     表现就是「快捷键怎么按都没反应」。
     """
-    import time
+    try:
+        import psutil
 
-    try:
         with open(PID_FILE, "r", encoding="utf-8") as handle:
-            pid = int(handle.read().strip() or 0)
-    except (OSError, ValueError):
+            owner = json.load(handle)
+        if not isinstance(owner, dict):
+            return False
+        process = psutil.Process(owner["pid"])
+        args = process.cmdline()
+        if process.create_time() != owner["started"] or len(args) < 2:
+            return False
+        if os.path.normcase(os.path.abspath(args[1])) != os.path.normcase(os.path.abspath(__file__)):
+            return False
+        process.terminate()
+        process.wait(timeout=2)
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
         return False
-    if pid <= 0:
+    except psutil.Error:
         return False
-    try:
-        os.kill(pid, 15)
-    except OSError:
-        pass
-    time.sleep(0.6)
-    try:
-        os.remove(PID_FILE)
-    except OSError:
-        pass
     return True
 
 
@@ -110,6 +111,22 @@ def _watch_parent(ppid: int, on_dead) -> None:
         return
 
     def loop() -> None:
+        if ON_WINDOWS:
+            import _winapi
+
+            try:
+                process = _winapi.OpenProcess(0x00100000, False, ppid)  # SYNCHRONIZE
+            except OSError as error:
+                if error.winerror == 87:  # Parent already exited.
+                    on_dead()
+                return
+            try:
+                if _winapi.WaitForSingleObject(process, _winapi.INFINITE) == _winapi.WAIT_OBJECT_0:
+                    on_dead()
+            finally:
+                _winapi.CloseHandle(process)
+            return
+
         import time
 
         while True:
@@ -149,83 +166,41 @@ def main(argv: list[str]) -> int:
             return 0
 
     try:
-        from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+        from PySide6.QtCore import QFile, QIODevice, QObject, Qt, QUrl, Signal, Slot
+        from PySide6.QtWebChannel import QWebChannel
         from PySide6.QtGui import QColor
+        from PySide6.QtWebEngineCore import QWebEngineScript
         from PySide6.QtWebEngineWidgets import QWebEngineView
-        from PySide6.QtWidgets import (
-            QApplication, QHBoxLayout, QLabel, QSizeGrip, QToolButton, QVBoxLayout, QWidget,
-        )
+        from PySide6.QtWidgets import QApplication, QSizeGrip, QVBoxLayout, QWidget
     except Exception as error:  # noqa: BLE001 - 没装 Qt 就退回浏览器
         print(f"QtWebEngine 不可用：{error}", file=sys.stderr)
         _open_in_browser(url)
         return 0
 
-    class DragBar(QWidget):
-        """顶部原生栏：按住就能拖窗口，右边一个关闭键。"""
-
-        def __init__(self, on_close):
-            super().__init__()
-            self._offset = None
-            self.setObjectName("bar")
-            self.setAttribute(Qt.WA_StyledBackground, True)   # 否则 QWidget 子类不吃 stylesheet 背景
-            self.setFixedHeight(BAR_HEIGHT)
-            self.setStyleSheet(
-                "QWidget#bar { background:#f3f0f9; border-bottom:1px solid #e2dcee; }"
-            )
-            row = QHBoxLayout(self)
-            row.setContentsMargins(10, 0, 6, 0)
-            row.setSpacing(6)
-            title = QLabel("写记录")
-            title.setStyleSheet("color:#6b6678; font-size:12px;")
-            row.addWidget(title)
-            row.addStretch(1)
-            close = QToolButton()
-            close.setText("×")
-            close.setCursor(Qt.PointingHandCursor)
-            close.setStyleSheet(
-                "QToolButton { border:0; color:#6b6678; font-size:16px; padding:0 6px; }"
-                "QToolButton:hover { background:#e6e0f0; border-radius:7px; }"
-            )
-            close.clicked.connect(on_close)
-            row.addWidget(close)
-
-        def mousePressEvent(self, event):  # noqa: N802 - Qt 命名
-            if event.button() == Qt.LeftButton:
-                self._offset = event.globalPosition().toPoint() - self.window().frameGeometry().topLeft()
-                event.accept()
-
-        def mouseMoveEvent(self, event):  # noqa: N802
-            if self._offset is not None and event.buttons() & Qt.LeftButton:
-                self.window().move(event.globalPosition().toPoint() - self._offset)
-                event.accept()
-
-        def mouseReleaseEvent(self, event):  # noqa: N802
-            self._offset = None
-
     class Shell(QWidget):
         wake = Signal()
+        parent_gone = Signal()
 
         def __init__(self):
             super().__init__()
             self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+            self.setWindowTitle("写记录")
             self.resize(width, height)
             self.setMinimumSize(420, 340)
 
             layout = QVBoxLayout(self)
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(0)
-            self.bar = DragBar(self.close)
-            layout.addWidget(self.bar)
 
             self.view = QWebEngineView(self)
-            self.view.page().setBackgroundColor(QColor("#f7f5fb"))
-            self.view.load(QUrl(url))
+            self.view.page().setBackgroundColor(QColor(253, 248, 239))
             self.view.page().windowCloseRequested.connect(self.close)
             layout.addWidget(self.view, 1)
 
             self.grip = QSizeGrip(self)
             self.grip.setFixedSize(16, 16)
             self.wake.connect(self._raise)
+            self.parent_gone.connect(self.close)
 
         def resizeEvent(self, event):  # noqa: N802
             self.grip.move(self.width() - 16, self.height() - 16)
@@ -240,14 +215,34 @@ def main(argv: list[str]) -> int:
             QApplication.instance().quit()
             super().closeEvent(event)
 
-    try:
-        with open(PID_FILE, "w", encoding="utf-8") as handle:
-            handle.write(str(os.getpid()))
-    except OSError:
-        pass
+    class Bridge(QObject):
+        """页面拖动卡片标题 → 移动整个窗口；页面里的 × 也能关窗。"""
+
+        @Slot(int, int)
+        def moveBy(self, dx: int, dy: int) -> None:  # noqa: N802 - 给 JS 调的驼峰名
+            shell.move(shell.x() + int(dx), shell.y() + int(dy))
+
+        @Slot()
+        def closeWindow(self) -> None:  # noqa: N802
+            shell.close()
 
     app = QApplication(sys.argv)
     shell = Shell()
+    bridge = Bridge()
+    channel = QWebChannel(shell.view.page())
+    channel.registerObject("hb", bridge)
+    shell.view.page().setWebChannel(channel)
+    # Inject Qt's bundled client into the page instead of asking HTTP to load a qrc URL.
+    channel_client = QFile(":/qtwebchannel/qwebchannel.js")
+    if channel_client.open(QIODevice.ReadOnly):
+        script = QWebEngineScript()
+        script.setName("handbook-quick-webchannel")
+        script.setInjectionPoint(QWebEngineScript.DocumentCreation)
+        script.setWorldId(QWebEngineScript.MainWorld)
+        script.setSourceCode(bytes(channel_client.readAll()).decode("utf-8"))
+        shell.view.page().scripts().insert(script)
+        channel_client.close()
+    shell.view.load(QUrl(url))
     shell.show()
     shell.raise_()
     shell.activateWindow()
@@ -272,8 +267,16 @@ def main(argv: list[str]) -> int:
                     pass
                 shell.wake.emit()
 
+    try:
+        import psutil
+
+        with open(PID_FILE, "w", encoding="utf-8") as handle:
+            json.dump({"pid": os.getpid(), "started": psutil.Process().create_time()}, handle)
+    except (ImportError, OSError):
+        pass
+
     threading.Thread(target=serve, name="quick-record-singleton", daemon=True).start()
-    _watch_parent(ppid, lambda: QTimer.singleShot(0, app.quit))
+    _watch_parent(ppid, shell.parent_gone.emit)
 
     code = app.exec()
     try:

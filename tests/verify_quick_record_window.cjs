@@ -47,6 +47,29 @@ const BASE = process.env.HANDBOOK_TEST_URL || 'http://127.0.0.1:43127';
     assert.equal(normal.dialog, false, '普通打开页面不应该自动弹记录框');
     assert.equal(normal.closed, 0, '普通页面不该调用 window.close');
 
+    await page.evaluate(() => openQuickRecord());
+    const card = page.locator('#quickRecordDialog');
+    const heading = card.locator('.composer-heading');
+    assert.equal(await card.evaluate(node => getComputedStyle(node, '::backdrop').backdropFilter), 'none');
+    const start = await card.boundingBox();
+    const title = await heading.boundingBox();
+    await page.mouse.move(title.x + title.width / 2, title.y + title.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(title.x + title.width / 2 + 44, title.y + title.height / 2 + 33, { steps: 5 });
+    await page.mouse.up();
+    const moved = await card.boundingBox();
+    assert.equal(Math.round(moved.x - start.x), 44);
+    assert.equal(Math.round(moved.y - start.y), 33);
+
+    const content = card.locator('#noteContent');
+    await content.fill('拖动卡片后仍能编辑');
+    await content.press('Control+a');
+    assert.equal(await content.evaluate(node => node.selectionEnd - node.selectionStart), '拖动卡片后仍能编辑'.length);
+    await card.getByRole('button', { name: '关闭' }).click();
+    await card.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => !document.querySelector('#quickRecordDialog').classList.contains('quick-record-moved'));
+    assert.equal(await page.evaluate(() => window.__closed), 0);
+
     assert.deepEqual(errors, [], '页面有未捕获错误: ' + errors.join(' | '));
     console.log('\n独立小窗验证通过。');
   } finally {

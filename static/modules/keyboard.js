@@ -296,36 +296,18 @@ function applyHotkeyScope() {
     hotkeyChannel = null;
   }
 }
-// 独立窗口：后台用 pywebview 开无边框窗，带上 ?window=quick#quick-record。
-// 这种窗口只显示记录框，去掉侧栏与遮罩，并给一条只在顶部生效的拖动条。
+// 独立窗口只显示记录卡片，桌面壳通过 Qt WebChannel 接收拖动和关闭。
 let quickRecordStandalone = false;
 function quickRecordWindowMode() {
   const params = new URLSearchParams(location.search);
   return params.get("window") === "quick";
 }
 
-// 原生窗口（Qt 壳）自己有一条原生拖动栏，网页里就不要再画一条
-function quickRecordNativeChrome() {
-  return new URLSearchParams(location.search).get("chrome") === "qt";
-}
-
-function mountQuickWindowChrome() {
-  document.body.classList.add("quick-window");
-  if (document.querySelector(".quick-drag-handle")) return;
-  const bar = document.createElement("div");
-  bar.className = "quick-drag-handle";
-  bar.setAttribute("aria-hidden", "true");
-  const close = document.createElement("button");
-  close.type = "button";
-  close.className = "quick-drag-close";
-  close.textContent = "×";
-  close.title = "关闭";
-  close.addEventListener("click", () => closeQuickRecordWindow());
-  bar.append(close);
-  document.body.append(bar);
-}
-
 function closeQuickRecordWindow() {
+  if (window.__quickBridge) {
+    window.__quickBridge.closeWindow();
+    return;
+  }
   const api = window.pywebview && window.pywebview.api;
   if (api && typeof api.close_window === "function") {
     api.close_window();
@@ -334,14 +316,78 @@ function closeQuickRecordWindow() {
   try { window.close(); } catch (error) { /* 浏览器不让关就留着 */ }
 }
 
+function setupQuickBridge() {
+  new window.QWebChannel(window.qt.webChannelTransport, (channel) => {
+    window.__quickBridge = channel.objects.hb || null;
+  });
+}
+
+// 卡片标题行当拖动条：按住它就能挪窗口（浏览器里挪卡片本身）
+function enableComposerDrag(dialog) {
+  const handle = dialog.querySelector(".composer-heading");
+  if (!handle || handle.dataset.dragReady) return;
+  handle.dataset.dragReady = "1";
+  let session = null;
+  handle.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button !== 0 || session) return;
+    if (event.target.closest("button, a, input, textarea, select")) return;
+    const bridge = window.__quickBridge;
+    if (document.body.classList.contains("quick-native") && !bridge) return;
+    const rect = dialog.getBoundingClientRect();
+    session = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      lastX: event.screenX,
+      lastY: event.screenY,
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      bridge,
+    };
+    if (!session.bridge) {
+      // 网页内：把它从「居中」切成固定定位再跟着走
+      dialog.classList.add("quick-record-moved");
+      dialog.style.left = `${rect.left}px`;
+      dialog.style.top = `${rect.top}px`;
+    }
+    handle.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (session?.pointerId !== event.pointerId) return;
+    if (session.bridge) {
+      session.bridge.moveBy(
+        Math.round(event.screenX - session.lastX),
+        Math.round(event.screenY - session.lastY),
+      );
+      session.lastX = event.screenX;
+      session.lastY = event.screenY;
+      return;
+    }
+    const left = Math.min(innerWidth - session.width, session.left + event.clientX - session.startX);
+    const top = Math.min(innerHeight - session.height, session.top + event.clientY - session.startY);
+    dialog.style.left = `${Math.max(0, left)}px`;
+    dialog.style.top = `${Math.max(0, top)}px`;
+  });
+  handle.addEventListener("lostpointercapture", () => { session = null; });
+  dialog.addEventListener("close", () => {
+    session = null;
+    dialog.classList.remove("quick-record-moved");
+    dialog.style.removeProperty("left");
+    dialog.style.removeProperty("top");
+  });
+}
+
 function openQuickRecordFromLocation() {
   const windowMode = quickRecordWindowMode();
-  const nativeChrome = quickRecordNativeChrome();
+  const nativeChrome = Boolean(window.qt?.webChannelTransport && window.QWebChannel);
   if (!windowMode && location.hash !== "#quick-record") return;
   if (windowMode) {
     document.body.classList.add("quick-window");
     if (nativeChrome) document.body.classList.add("quick-native");
-    else mountQuickWindowChrome();
+    if (nativeChrome) setupQuickBridge();
   } else {
     history.replaceState(null, "", location.pathname + location.search);
   }
@@ -355,8 +401,10 @@ function openQuickRecordFromLocation() {
     }, 120);
   });
   const attempt = (tries) => {
-    if (typeof openQuickRecord === "function" && document.querySelector("#quickRecordDialog")) openQuickRecord();
-    else if (tries < 40) setTimeout(() => attempt(tries + 1), 150);
+    const dialog = document.querySelector("#quickRecordDialog");
+    if (typeof openQuickRecord === "function" && dialog) {
+      openQuickRecord();
+    } else if (tries < 40) setTimeout(() => attempt(tries + 1), 150);
   };
   attempt(0);
 }
