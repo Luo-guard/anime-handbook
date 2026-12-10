@@ -166,9 +166,9 @@ def main(argv: list[str]) -> int:
             return 0
 
     try:
-        from PySide6.QtCore import QFile, QIODevice, QObject, Qt, QUrl, Signal, Slot
+        from PySide6.QtCore import QFile, QIODevice, QObject, QRectF, Qt, QUrl, Signal, Slot
         from PySide6.QtWebChannel import QWebChannel
-        from PySide6.QtGui import QColor
+        from PySide6.QtGui import QColor, QPainterPath, QRegion
         from PySide6.QtWebEngineCore import QWebEngineScript
         from PySide6.QtWebEngineWidgets import QWebEngineView
         from PySide6.QtWidgets import QApplication, QSizeGrip, QVBoxLayout, QWidget
@@ -203,6 +203,10 @@ def main(argv: list[str]) -> int:
             self.parent_gone.connect(self.close)
 
         def resizeEvent(self, event):  # noqa: N802
+            outline = QPainterPath()
+            # Match the record card's 20px radius while clipping the window itself.
+            outline.addRoundedRect(QRectF(self.rect()), 20, 20)
+            self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
             self.grip.move(self.width() - 16, self.height() - 16)
             super().resizeEvent(event)
 
