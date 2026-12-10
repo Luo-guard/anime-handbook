@@ -3,6 +3,32 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-12-10（独立「写记录」窗口：不再借浏览器）
+
+需求：热键/入口弹出的应是独立应用窗口，可拖动、背景清晰无模糊遮罩，功能与原来一致。
+
+### 做法
+- 新增 `handbook/quick_record_window.py`：pywebview 无边框窗口（`frameless` + `on_top`），
+  加载 `/?window=quick#quick-record`，记完或按 Esc 自己退场。
+- `global_hotkey.open_quick_record_window()` 改为拉起这个进程；没装 pywebview 才退回浏览器。
+- `desktop.trigger_quick_record()` 不再「页面开着就发 SSE」——**任何界面下都弹独立窗口**。
+- 新增 `POST /api/quick-record/open`，设置 → 快捷键里加「打开写记录窗口」按钮，主界面也能唤起。
+- 页面侧：`?window=quick` 时给 body 加 `.quick-window`，隐藏侧栏/顶栏，记录框铺满，
+  **`::backdrop` 去掉遮罩与 blur**；顶部 32px 拖动条（`.quick-drag-handle`）只让它能拖，
+  文本框里照常选字（`easy_drag=False` + `DRAG_REGION_SELECTOR`）。
+- 单实例：Windows 命名互斥量（`Local\AnimeHandbookQuickRecord`）；重复触发只把窗口叫到前面。
+  一开始用端口 bind 做锁，Windows 上 `SO_REUSEADDR` 允许重复绑定，锁形同虚设——已改。
+
+### 已知问题（必须说明）
+这台机器的会话里 **WebView2 渲染不出任何内容**：连 `data:text/html,<h1>HELLO</h1>` 都只显示白框，
+DOM 能加载（`readyState=complete`）但画面空白，所以基于 DOM 的健康检查也识别不出来。
+判断是环境限制（远程桌面/合成器），不是代码问题，但**无法在这里验证真实外观**。
+因此保留两条兜底：
+1. `ANIME_HANDBOOK_QUICK_WINDOW=browser` 环境变量强制走浏览器 `--app` 无边框窗口；
+2. 页面 9 秒内没加载出来（DOM 层面失败）→ 自动关窗并开 `--app` 窗口。
+
+`--app` 兜底已实测：无地址栏、写记录表单正常、背景不模糊（截图确认）。
+
 ## 2026-12-10（使用指南加图：四张实机示意图）
 
 指南原本是纯文字，11 章读起来费劲。这次给最容易卡住的几处配了真机截图。

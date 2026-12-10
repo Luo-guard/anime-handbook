@@ -122,6 +122,10 @@ class PostRoutes:
                     resolution=str(body.get("resolution") or ""),
                     codec=str(body.get("codec") or ""),
                 ))
+            elif path == "/api/quick-record/open":
+                # 主界面里的入口：同样弹独立窗口，而不是页面内对话框
+                _desktop().trigger_quick_record()
+                self.send_json({"ok": True})
             elif path == "/api/offline/torrent/preview":
                 # 磁力/种子先暂停加入，拿到文件树让用户挑
                 service = OfflineService(self.database)

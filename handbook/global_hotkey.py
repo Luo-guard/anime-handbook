@@ -14,6 +14,7 @@ bring_browsers_to_front / open_quick_record_window（把人叫到前面的两种
 from __future__ import annotations
 
 import ctypes
+import os
 import queue
 import subprocess
 import sys
@@ -21,6 +22,7 @@ import threading
 import time
 import webbrowser
 from ctypes import wintypes
+from pathlib import Path
 
 ON_WINDOWS = sys.platform == "win32"
 
@@ -413,8 +415,34 @@ def _dress_when_ready(existing: set, width: int, height: int) -> None:
         _dress_window(hwnd, width, height)
 
 
-def open_quick_record_window(url: str, width: int = 880, height: int = 480) -> bool:
-    """没有已打开的手账页面时，弹一个只有记录框的置顶小窗。"""
+def _spawn_native_window(url: str, width: int, height: int) -> bool:
+    """用项目自带的窗口壳开独立进程；没装 pywebview 就返回 False 让调用方回退。"""
+    try:
+        import importlib.util
+
+        if importlib.util.find_spec("webview") is None:
+            return False
+        script = Path(__file__).with_name("quick_record_window.py")
+        if not script.is_file():
+            return False
+        subprocess.Popen(
+            [sys.executable, str(script), url, str(width), str(height), str(os.getpid())],
+            cwd=str(Path(__file__).resolve().parent.parent),
+            close_fds=True,
+            creationflags=0x08000000 if ON_WINDOWS else 0,
+        )
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def open_quick_record_window(url: str, width: int = 620, height: int = 520) -> bool:
+    """弹一个独立的「写记录」窗口：优先 pywebview，缺依赖才退回浏览器无边框窗口。"""
+    # 窗口壳在某些机器上会白屏（WebView2 渲染不出来，连纯 HTML 都画不出）。
+    # 遇到这种机器设 ANIME_HANDBOOK_QUICK_WINDOW=browser 强制走浏览器无边框窗口。
+    if str(os.environ.get("ANIME_HANDBOOK_QUICK_WINDOW") or "").lower() != "browser":
+        if _spawn_native_window(url, width, height):
+            return True
     executable = _browser_executable() if ON_WINDOWS else ""
     if executable:
         try:

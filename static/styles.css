@@ -8006,3 +8006,92 @@ body.schedule-picking [data-floating-view="schedule"] {
 .torrent-picker-file b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .torrent-picker-file small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .torrent-picker-size { flex: 0 0 auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* ---------------- 独立「写记录」窗口（pywebview 无边框窗） ----------------
+   窗口里不显示侧栏/顶栏，让记录框铺满；遮罩去掉，背景保持清晰不模糊。 */
+body.quick-window {
+  margin: 0;
+  padding: 0;
+  background: var(--bg, #f7f5fb);
+  overflow: hidden;
+}
+body.quick-window .sidebar,
+body.quick-window .topbar,
+body.quick-window .page-header,
+body.quick-window .offline-bar,
+body.quick-window main > *:not(.quick-record-dialog) {
+  display: none !important;
+}
+body.quick-window main {
+  padding: 0;
+  margin: 0;
+  height: 100vh;
+  overflow: hidden;
+}
+body.quick-window .quick-record-dialog {
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+  background: var(--card, #fff);
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+body.quick-window .quick-record-dialog::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+body.quick-window .quick-record-dialog .note-composer {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding-top: 34px;   /* 给顶部拖动条让位 */
+}
+body.quick-window .quick-record-dialog textarea {
+  flex: 1;
+  min-height: 120px;
+}
+
+/* 顶部拖动条：只有这一条能拖窗口，文本框里照常选字 */
+.quick-drag-handle {
+  display: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 32px;
+  z-index: 9999;
+  cursor: move;
+  align-items: center;
+  justify-content: center;
+  background: var(--card, #fff);
+  border-bottom: 1px solid var(--line, #e7e3ee);
+}
+body.quick-window .quick-drag-handle { display: flex; }
+.quick-drag-handle::before {
+  content: "";
+  width: 42px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line, #d9d4e3);
+}
+.quick-drag-handle .quick-drag-close {
+  position: absolute;
+  right: 6px;
+  top: 4px;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted, #6b6678);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.quick-drag-handle .quick-drag-close:hover { background: var(--green-50, #eef3ee); }

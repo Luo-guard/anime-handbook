@@ -208,15 +208,14 @@ def quick_record_binding(settings):
 
 
 def trigger_quick_record() -> None:
-    """全局快捷键按下：页面开着就复用它，没开才弹独立小窗。"""
-    from .global_hotkey import HUB, bring_browsers_to_front, open_quick_record_window
-    # SSE 每 25 秒断一次再重连，空档里 clients() 会是 0；seen_recently() 兜住这段时间，
-    # 否则正好在那 1-2 秒里按键就会莫名多开一个窗口。
-    if HUB.clients() > 0 or HUB.seen_recently():
-        bring_browsers_to_front()
-        HUB.publish()
-        return
-    open_quick_record_window(f"http://localhost:{PORT}/#quick-record")
+    """全局快捷键 / 页面里的入口：一律弹独立的「写记录」窗口。
+
+    以前页面开着就复用页面内的弹窗，用户看到的其实是浏览器里的一个对话框；
+    现在统一走 pywebview 无边框窗口（重复触发只会把已有窗口叫到前面）。
+    """
+    from .global_hotkey import open_quick_record_window
+
+    open_quick_record_window(f"http://localhost:{PORT}/?window=quick#quick-record")
 
 
 def refresh_hotkey_scope() -> None:

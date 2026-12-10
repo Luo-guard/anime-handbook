@@ -296,18 +296,54 @@ function applyHotkeyScope() {
     hotkeyChannel = null;
   }
 }
-// 后台在「没有已打开页面」时会开一个带 #quick-record 的小窗，落地即弹记录框。
+// 独立窗口：后台用 pywebview 开无边框窗，带上 ?window=quick#quick-record。
+// 这种窗口只显示记录框，去掉侧栏与遮罩，并给一条只在顶部生效的拖动条。
 let quickRecordStandalone = false;
+function quickRecordWindowMode() {
+  const params = new URLSearchParams(location.search);
+  return params.get("window") === "quick";
+}
+
+function mountQuickWindowChrome() {
+  document.body.classList.add("quick-window");
+  if (document.querySelector(".quick-drag-handle")) return;
+  const bar = document.createElement("div");
+  bar.className = "quick-drag-handle";
+  bar.setAttribute("aria-hidden", "true");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "quick-drag-close";
+  close.textContent = "×";
+  close.title = "关闭";
+  close.addEventListener("click", () => closeQuickRecordWindow());
+  bar.append(close);
+  document.body.append(bar);
+}
+
+function closeQuickRecordWindow() {
+  const api = window.pywebview && window.pywebview.api;
+  if (api && typeof api.close_window === "function") {
+    api.close_window();
+    return;
+  }
+  try { window.close(); } catch (error) { /* 浏览器不让关就留着 */ }
+}
+
 function openQuickRecordFromLocation() {
-  if (location.hash !== "#quick-record") return;
-  history.replaceState(null, "", location.pathname + location.search);
+  const windowMode = quickRecordWindowMode();
+  if (!windowMode && location.hash !== "#quick-record") return;
+  if (windowMode) {
+    mountQuickWindowChrome();
+  } else {
+    history.replaceState(null, "", location.pathname + location.search);
+  }
   quickRecordStandalone = true;
-  // 这是为快捷键单独弹出来的置顶小窗：记完（或按 Esc 取消）就自己退场，
-  // 不用用户再去关一次窗口。
+  // 记完（或按 Esc 取消）就自己退场：独立窗口直接销毁，浏览器窗口退回原来那套
   document.querySelector("#quickRecordDialog")?.addEventListener("close", () => {
     if (!quickRecordStandalone) return;
     window.setTimeout(() => {
-      try { window.close(); } catch (error) { /* 浏览器不让关就留着 */ }
+      if (windowMode) closeQuickRecordWindow();
+      else { try { window.close(); } catch (error) { /* 浏览器不让关就留着 */ } }
     }, 120);
   });
   const attempt = (tries) => {
@@ -315,6 +351,23 @@ function openQuickRecordFromLocation() {
     else if (tries < 40) setTimeout(() => attempt(tries + 1), 150);
   };
   attempt(0);
+}
+
+// 设置页里的入口：弹独立的写记录窗口（和热键走同一条后端路径）
+function bindQuickRecordWindowButton() {
+  const button = document.querySelector("#openQuickRecordWindow");
+  if (!button || button.dataset.bound) return;
+  button.dataset.bound = "1";
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      await api("/api/quick-record/open", { method: "POST" });
+    } catch (error) {
+      toast(`打不开写记录窗口：${error.message || error}`, "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
 }
 
 function renderKeyboardSettings(value = keyboardPreferences()) {

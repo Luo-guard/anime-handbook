@@ -1516,6 +1516,10 @@
           <label class="setting-row"><span><strong>启用快捷键</strong><small>在手账页面生效，输入时暂停。快速写记录也可在内置播放器里使用。</small></span><span class="switch-row compact"><input type="checkbox" id="keyboardEnabledInput" /><span class="switch"></span></span></label>
           <label class="setting-row"><span><strong>快速写记录的生效范围</strong><small>「只在手账页面」时，页面有焦点才响应；选「任何地方」后由后台向 Windows 登记这个组合键，在别的软件里也能按。前台是管理员权限窗口、UAC 提示或锁屏时，系统不会投递。改完立即生效。</small><small id="hotkeyStatus" class="hotkey-state" hidden></small></span><select id="hotkeyScopeInput" aria-label="快速写记录的生效范围"><option value="app">只在手账页面</option><option value="global">任何地方</option></select></label>
           <div class="setting-row">
+            <span><strong>独立写记录窗口</strong><small>在自己的小窗口里写记录：可拖动、置顶，不经过浏览器。重复点只把已开的窗口叫到前面。</small></span>
+            <button type="button" class="secondary-button compact-button" id="openQuickRecordWindow">打开写记录窗口</button>
+          </div>
+          <div class="setting-row">
             <span><strong>单集鼠标手势</strong><small>设置单集格子的右键、长按和组合点击。</small></span>
             <button type="button" class="secondary-button compact-button" id="goToEpisodeMouseGestures">前往番剧详情设置</button>
           </div>
