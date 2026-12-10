@@ -7244,9 +7244,16 @@ body.schedule-picking [data-floating-view="schedule"] {
   color: var(--detail-hero-ink);
 }
 .progress-modal .progress-hero img { width: 100%; height: auto; aspect-ratio: 3 / 4; object-fit: cover; }
-.progress-hero > :is(#progressCover, .progress-hero-info) {
+/* 封面压在背景图上（z=1）；信息区要再高一层，因为 ⋯ 菜单从它的 details 里展开，
+   否则会被下方分集格子右上角的角标（同层、DOM 更靠后）盖住。
+   注意别写回 :is(#progressCover, …)，那样整套选择器都会被抬到 ID 优先级。 */
+.progress-hero > #progressCover {
   position: relative;
   z-index: 1;
+}
+.progress-hero > .progress-hero-info {
+  position: relative;
+  z-index: 3;
 }
 .progress-modal .progress-hero h2 {
   display: -webkit-box;
@@ -7339,7 +7346,7 @@ body.schedule-picking [data-floating-view="schedule"] {
 .modern-detail-menu-body {
   position: absolute;
   inset: calc(100% + 7px) 0 auto auto;
-  z-index: 5;
+  z-index: 20;
   width: 210px;
   max-height: min(360px, 55dvh);
   overflow: auto;
@@ -7555,6 +7562,8 @@ body.schedule-picking [data-floating-view="schedule"] {
   box-shadow: inset 0 0 0 1px var(--accent);
   color: var(--green-950);
 }
+/* 英雄信息区要比下面的分集面板高一层：else 冒出来的 ⋯ 菜单会被
+   集数格子右上角的下载/记录角标（同层、DOM 更靠后）盖住。 */
 .progress-modal .progress-hero-info { align-self: center; }
 
 .detail-record-on-change:not(.detail-record-pending) #cancelProgress { visibility: hidden; opacity: 0; }

@@ -3,6 +3,33 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-12-10（电脑版：⋯ 菜单被集数角标盖住）
+
+用户指出「单集右上角的下载角标会遮住三个点弹出的菜单」。
+
+### 根因（层叠上下文，不是简单的 z-index 不够）
+- `.progress-hero > :is(#progressCover, .progress-hero-info)` 给信息区设了 `z-index: 1`，
+  于是 info 形成**独立层叠上下文**，里面的 `.modern-detail-menu-body`（z-index 5）只在其中生效；
+- 下方 `.detail-panel` 是 static、z auto，但集数角标 `.episode-cell-badge` 是 `z-index: 1`，
+  与 info 的 1 打平 → 同层比 DOM 顺序，`.detail-panel` 更靠后，角标就画在菜单上面。
+- 窄窗口（≈1024）最明显，宽窗口菜单位置错开所以看不出来。
+
+### 改法
+把原来那条 `:is()` 拆成两条独立规则：
+```css
+.progress-hero > #progressCover { position: relative; z-index: 1; }
+.progress-hero > .progress-hero-info { position: relative; z-index: 3; }
+```
+菜单自身 z-index 5 → 20（同一上下文内更保险）。
+
+**踩坑提醒**：不要在 `:is()` 里放 ID 选择器——`:is()` 会把整套选择器抬到 ID 优先级（1,1,0），
+后面再写 `.progress-hero > .progress-hero-info { z-index: 3 }`（0,2,0）压不住，
+第一次改就是这样失效的，必须拆开写。
+
+### 验证（Playwright，1024 / 1150 / 1440 三档宽度）
+- 给全部集数格子加上 `downloaded` 角标后打开 ⋯：角标全部退到菜单下方；
+- 1024 截图确认：05/06 的绿色角标被白色菜单完全遮住，菜单完整可读。
+
 ## 2026-12-10（手机详情页按返回键没反应，APK v1.0.52）
 
 ### 现象
