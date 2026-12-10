@@ -73,6 +73,7 @@ public class PcGalleryActivity extends Activity {
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     root.addView(bar, new FrameLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, 6));
+    MainActivity.applySystemInsets(root);
     setContentView(root);
 
     if (url.isEmpty()) {

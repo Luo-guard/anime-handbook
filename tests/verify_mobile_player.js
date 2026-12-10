@@ -111,10 +111,11 @@ async function main() {
     await page.locator("#offlinePage").waitFor();
     await page.waitForFunction(() => document.querySelectorAll("#mpOfflineList [data-offline-ep]").length === 2);
     assert.match(await page.locator("#mpOfflineSummary").textContent(),/1 部番剧 · 2 集 · 忽略 1/);
-    await page.locator('[data-offline-ep]').first().click();
+    await page.locator('[data-offline-ep]').nth(1).click();
     await page.waitForFunction(() => document.querySelector("#offlineVideo").readyState >= 2);
     assert.match(await page.locator("#mpTitle").textContent(),/测试番剧/);
-    assert.match(await page.locator("#mpEpisodeLabel").textContent(),/第 1 集/);
+    assert.match(await page.locator("#mpEpisodeLabel").textContent(),/第 2 集/);
+    assert.match(await page.locator("#offlineVideo").evaluate(video => video.currentSrc), /\/off\/02\.mp4$/);
 
     // 1) 底栏只有 播放/进度/时间/全屏，上下集不再常驻
     assert.equal(await page.locator(".mp-bottom .mp-btn").count(), 2, "底栏应只有播放与全屏两个按钮");

@@ -48,7 +48,11 @@ function collectionComparator(){
  const mode=pref?pref.mode:((settings.collection_sort_modes||{})[key]||'name');
  const direction=pref?pref.direction:((settings.collection_sort_directions||{})[key]||'asc');
  const byName=(a,b)=>name(a).localeCompare(name(b),'zh-CN'); let compare=byName;
- if(mode==='rank')compare=(a,b)=>(Number(a.bgm_rank)||999999999)-(Number(b.bgm_rank)||999999999)||byName(a,b);
+ if(mode==='rank')return (a,b)=>{
+  const left=Number(a.bgm_score||a.bgm_rating)||0,right=Number(b.bgm_score||b.bgm_rating)||0;
+  if(Boolean(left)!==Boolean(right))return left?-1:1;
+  return (direction==='desc'?left-right:right-left)||byName(a,b);
+ };
  if(mode==='popularity')compare=(a,b)=>(Number(b.bgm_rating_total)||0)-(Number(a.bgm_rating_total)||0)||byName(a,b);
  if(mode==='airdate')compare=(a,b)=>String(a.air_date||'9999-99-99').localeCompare(String(b.air_date||'9999-99-99'))||byName(a,b);
  if(mode==='kazumi')compare=(a,b)=>{const at=x=>String(x.collection_added_at||x.kazumi_updated_at||''),l=at(a),r=at(b);return l===r?(Number(b.kazumi_position||0)-Number(a.kazumi_position||0)||byName(a,b)):(r>l?1:-1)};
@@ -56,8 +60,7 @@ function collectionComparator(){
  return direction==='desc'?(a,b)=>compare(b,a):compare;
 }
 function collectionItems(){
- const settings=settingMap(), customized=new Set((tables().custom_collection_items||[]).map(item=>Number(item.anime_id)));
- return animes().filter(a=>Number(a.collection_type)===category&&a.active!==0&&!(settings.hide_custom_collection_items_from_builtin!==false&&customized.has(Number(a.id)))).sort(collectionComparator());
+ return animes().filter(a=>Number(a.collection_type)===category&&Number(a.active??1)!==0).sort(collectionComparator());
 }
 function dayKey(value,dayStart){const d=new Date(value);d.setHours(d.getHours()-dayStart);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
 function balance(){const s=settingMap(), anchor=String(s.episode_balance_anchor||'');if(!/^\d{4}-\d{2}-\d{2}$/.test(anchor)||s.show_episode_balance===false)return null;const start=new Date(`${anchor}T00:00:00`), today=new Date(`${dayKey(new Date(),Number(s.day_start_hour??4))}T00:00:00`), days=Math.max(0,Math.round((today-start)/86400000)), watched=(tables().events||[]).filter(e=>e.event_type==='watch'&&dayKey(e.created_at,Number(s.day_start_hour??4))>=anchor).reduce((n,e)=>{try{return n+JSON.parse(e.episodes||'[]').length}catch(_){return n}},0);return Number(s.episode_balance_initial??237)+days*Number(s.episode_balance_daily_target??8)-watched}
@@ -66,8 +69,8 @@ function animeCard(a){
  const total=episodeList(a).length, seen=arrayValue(a.watched_episodes).length;
  const percent=total?Math.min(100,Math.round(seen/total*100)):0;
  return `<button class="anime" data-name="${esc(name(a))}" onclick="openAnime(${a.id})">
-  <div class="cover" ${cover(a)}>${total?`<span class="cover-badge">${seen}/${total}</span>`:''}</div>
-  <div class="info"><b>${esc(name(a))}</b><small>${total?`已看 ${seen} / ${total} 集`:`已看 ${seen} 集`}</small>${percent?`<span class="progress"><i style="width:${percent}%"></i></span>`:''}</div>
+  <div class="cover" ${cover(a)}>${cardLayout==='small'&&total?`<span class="cover-badge">${seen}/${total}</span>`:''}</div>
+  <div class="info"><b>${esc(name(a))}</b><small>${total?`已看 ${seen} / ${total} 集`:`已看 ${seen} 集`}</small>${total?`<span class="progress"><i style="width:${percent}%"></i></span>`:''}</div>
  </button>`;
 }
 const LAYOUTS=[['large','大卡片'],['small','小卡片'],['list','列表']];
@@ -86,6 +89,7 @@ const LAYOUT_ICON={
 };
 
 let collectionQuery="", collectionSearchOpen=false;
+const collectionRenderedCounts=new Map();
 
 // 收藏页筛选：年份 + 评分（Kazumi 的筛选面板也是这两类最常用）
 const FILTER_KEY='mobile-player:collection-filter';
@@ -103,8 +107,7 @@ function saveCollectionFilters(patch){
 }
 function filterActive(){const f=collectionFilters();return f.year!=='all'||f.score!=='all';}
 
-function matchesFilter(a){
- const f=collectionFilters();
+function matchesFilter(a,f){
  if(f.year!=='all'){
   const year=String(a.air_date||'').slice(0,4);
   if(f.year==='none'){if(year)return false;}
@@ -176,18 +179,23 @@ function toggleCollectionSearch(){
  if(input)input.focus();
 }
 
-// 只在网格上切换显隐，避免整页重渲染导致输入框失焦
-function filterCollectionCards(value){
+// 只更新匹配的网格，保留输入框焦点。
+function filterCollectionCards(value,list){
  collectionQuery=String(value||"");
  const keyword=collectionQuery.trim().toLowerCase();
- let shown=0;
- document.querySelectorAll('.grid .anime').forEach(card=>{
-  const hit=!keyword||String(card.dataset.name||"").toLowerCase().includes(keyword);
-  card.hidden=!hit;
-  if(hit)shown+=1;
- });
- const empty=document.querySelector('#collectionEmpty');
- if(empty)empty.hidden=shown>0;
+ const grid=app.querySelector('.grid');
+ if(grid){
+  window.__homeMore?.disconnect();
+  const matches=keyword?list.filter(item=>[name(item),item.name].some(text=>String(text||'').toLowerCase().includes(keyword))):list;
+  grid.innerHTML=matches.slice(0,90).map(animeCard).join('');
+  if(matches.length>90){
+   grid.insertAdjacentHTML('afterend','<div id="homeMore" class="home-more"></div>');
+   mountHomeMore(matches,90);
+  }
+  const empty=document.querySelector('#collectionEmpty');
+  if(empty)empty.hidden=matches.length>0;
+  app.querySelector('.collection-count').textContent=keyword?`${matches.length} 部匹配`:`${list.length} 部番剧`;
+ }
  const button=document.querySelector('[data-tool="search"]');
  if(button)button.classList.toggle('on',Boolean(keyword));
 }
@@ -240,13 +248,15 @@ function sortSheetMarkup(){
 function home(){
  const cats=[[1,'在看'],[2,'想看'],[3,'搁置'],[4,'看过'],[5,'抛弃']];
  const all=collectionItems(), label=cats.find(x=>x[0]===category)?.[1]||'收藏';
- const list=filterActive()?all.filter(matchesFilter):all;
+ const filters=collectionFilters();
+ const list=filterActive()?all.filter(item=>matchesFilter(item,filters)):all;
  const counts={};
- for(const item of animes()){const type=Number(item.collection_type);if(item.active!==0&&type)counts[type]=(counts[type]||0)+1}
+ for(const item of animes()){const type=Number(item.collection_type);if(Number(item.active??1)!==0&&type)counts[type]=(counts[type]||0)+1}
  // 收藏可能有几百部：先画一屏（90 张），剩下滚到底自动补，避免一次建几千个节点和几百个封面请求
  const BATCH=90;
- const paged=list.length>BATCH&&!collectionQuery;
- const shown=paged?list.slice(0,BATCH):list;
+ const limit=collectionRenderedCounts.get(category)||BATCH;
+ const paged=list.length>limit;
+ const shown=paged?list.slice(0,limit):list;
  if(window.__homeMore){try{window.__homeMore.disconnect()}catch(_){}window.__homeMore=null}
  app.innerHTML=`
  <div class="quick-row">
@@ -254,7 +264,7 @@ function home(){
   <button class="quick" type="button" onclick="openRulesPage()"><span class="quick-icon">${ICON.rule}</span><span class="quick-text">找片源</span></button>
   <button class="quick" type="button" onclick="openFindPage()"><span class="quick-icon">${ICON.search}</span><span class="quick-text">找番</span></button>
  </div>
- <div class="section-title"><h2>${label}</h2>
+ <div class="section-title collection-head"><div><h2>${label}</h2><small class="collection-count">${list.length} 部番剧</small></div>
   <div class="list-tools">
    <button class="tool-btn${filterActive()?' on':''}" type="button" data-tool="filter" aria-label="筛选" title="筛选" onclick="openFilterSheet()">${ICON.filter}</button>
    <button class="tool-btn" type="button" data-tool="sort" aria-label="排序" title="排序" onclick="openSortSheet()">${ICON.sort}</button>
@@ -262,24 +272,25 @@ function home(){
    <div class="layout-switch" role="group" aria-label="卡片显示方式">${LAYOUTS.map(([key,title])=>`<button type="button" data-layout="${key}" aria-pressed="${cardLayout===key}" aria-label="${title}" title="${title}">${LAYOUT_ICON[key]}</button>`).join('')}</div>
   </div>
  </div>
- ${collectionSearchOpen?`<label class="search-input"><input id="collectionSearch" type="search" value="${esc(collectionQuery)}" placeholder="搜索${esc(label)}里的番剧" autocomplete="off" /><span>${ICON.search}</span></label>`:''}
+ ${collectionSearchOpen?`<label class="search-input"><input id="collectionSearch" type="search" value="${esc(collectionQuery)}" aria-label="搜索收藏" placeholder="搜索${esc(label)}里的番剧…" autocomplete="off" /><span>${ICON.search}</span></label>`:''}
  ${balanceText()?`<div class="balance">${balanceText()}</div>`:''}
- <div class="chips">${cats.map(x=>`<button class="chip ${x[0]===category?'active':''}" onclick="setCat(${x[0]})">${x[1]}<small>${counts[x[0]]||0}</small></button>`).join('')}</div>
+ <div class="chips" role="group" aria-label="收藏分类">${cats.map(x=>`<button class="chip ${x[0]===category?'active':''}" aria-pressed="${x[0]===category}" onclick="setCat(${x[0]})">${x[1]}<small>${counts[x[0]]||0}</small></button>`).join('')}</div>
  ${list.length?`<div class="grid layout-${cardLayout}">${shown.map(animeCard).join('')}</div>${paged?'<div id="homeMore" class="home-more"></div>':''}<p class="empty" id="collectionEmpty" hidden>没有匹配的番剧</p>`
   :all.length?`<div class="empty">没有符合筛选的番剧。<br><button type="button" class="link-btn" onclick="clearFilters()">清除筛选</button></div>`
-  :'<div class="empty">这里还没有番剧。<br>先在电脑端同步收藏，再到手机点右上角同步。</div>'}
+  :'<div class="empty">这里还没有番剧。<br><button type="button" class="link-btn" onclick="openFindPage()">找番并加入收藏</button></div>'}
  ${sortSheetMarkup()}
  ${filterSheetMarkup()}`;
  app.querySelectorAll('[data-layout]').forEach(button=>button.onclick=()=>setCardLayout(button.dataset.layout));
- mountHomeMore(list,BATCH);
+ const renderedCategory=category;
+ mountHomeMore(list,shown.length,count=>collectionRenderedCounts.set(renderedCategory,count));
  const search=document.querySelector('#collectionSearch');
  if(search){
-  search.addEventListener('input',()=>filterCollectionCards(search.value));
-  if(collectionQuery)filterCollectionCards(collectionQuery);
+  search.addEventListener('input',()=>filterCollectionCards(search.value,list));
+  if(collectionQuery)filterCollectionCards(collectionQuery,list);
  }
 }
 // 收藏页滚动加载：哨兵进入视野就追加下一批
-function mountHomeMore(list,from){
+function mountHomeMore(list,from,onAppend){
  const host=document.querySelector('#homeMore');
  const grid=host&&host.previousElementSibling;
  if(!host||!grid||from>=list.length)return;
@@ -290,6 +301,7 @@ function mountHomeMore(list,from){
   if(!next.length){cleanup();return;}
   grid.insertAdjacentHTML('beforeend',next.map(animeCard).join(''));
   cursor+=next.length;
+  onAppend?.(cursor);
   if(cursor>=list.length)cleanup();
  };
  const cleanup=()=>{
@@ -302,7 +314,11 @@ function mountHomeMore(list,from){
   },{rootMargin:'500px'});
   observer.observe(host);
  }else{
-  host.innerHTML='<button class="more-records" type="button" onclick="this.parentElement.dataset.hit">显示更多</button>';
+  host.classList.add('has-button');
+  const button=document.createElement('button');
+  button.type='button';button.className='more-records';button.textContent='显示更多';
+  button.onclick=push;
+  host.append(button);
  }
  window.__homeMore={disconnect:cleanup,push};
 }
@@ -315,7 +331,7 @@ function episodeEntry(raw){
  return {key:typeof key==='number'?`bgm:${key}`:String(key),label:String(label||''),display_label:String(label||''),type:Number(type)||0};
 }
 function episodeList(anime){
- const list=arrayValue(anime.episodes).map(episodeEntry);if(list.length)return list;
+ const list=arrayValue(anime.episodes).map(episodeEntry).filter(entry=>entry?.key!=null&&String(entry.key)!=='');if(list.length)return list;
  const count=Number(anime.episode_count);if(!Number.isInteger(count)||count<=0)return [];
  return Array.from({length:count},(_,i)=>({key:String(i+1).padStart(2,'0'),display_label:String(i+1),type:0}));
 }
@@ -324,8 +340,9 @@ function typeLabel(type){return ({0:'本篇',1:'特别篇',2:'OP',3:'ED',4:'预�
 function episodeNumber(ep,index){
  // 格子里只显示数字：本篇 25 / OP 02 都取末尾的数字，取不到就退回序号
  const raw=String((ep&&(ep.display_label||ep.label))||'');
- const match=raw.match(/(\d+)(?!.*\d)/);
- return match?String(Number(match[1])):String(index+1);
+ const label=raw.match(/^\s*(?:(?:本篇|特别篇|预告|其他|OP|ED|SP|OVA|PV|MAD|第)\s*)?(\d+(?:\.\d+)?)(?:\s*[集话話])?(?=\s|$|[:：·])/i);
+ const key=String(ep?.key??'').match(/^(?:\d+:)?(\d+(?:\.\d+)?)$/);
+ return label||key?String(Number((label||key)[1])):String(index+1);
 }
 
 function detail(){
@@ -348,7 +365,7 @@ function detail(){
  }).join('');
  app.innerHTML=`
  <div class="dt-head">
-  <button class="dt-back" type="button" onclick="backHome()">${ICON.back}<span>收藏</span></button>
+  <button class="dt-back" type="button" onclick="backHome()">${ICON.back}<span>${page==='schedule'?'周表':'收藏'}</span></button>
  </div>
  <div class="dt-hero">
   <div class="dt-cover" ${cover(a)}>
@@ -449,7 +466,8 @@ const STATS_PERIOD_KEY='mobile-player:stats-period';
 // ---------------- 周表 ----------------
 const SCHEDULE_PREFIX='mobile-player:schedule:';
 const WEEKDAY_NAMES=['周一','周二','周三','周四','周五','周六','周日'];
-let scheduleWeek='', scheduleData=null, scheduleError='', scheduleLoading=false;
+let scheduleWeek='', scheduleData=null, scheduleDataWeek='', scheduleError='';
+const scheduleRequests=new Map();
 let scheduleMineOnly=readLocal('mobile-player:schedule-mine',false)===true;
 function toggleScheduleMine(){
  scheduleMineOnly=!scheduleMineOnly;
@@ -536,20 +554,20 @@ function scheduleRow(item) {
 function openScheduleRow(button) {
   const bgm = Number(button.dataset.bgm || 0);
   const mine = button.dataset.mine === '1';
-  if (mine && bgm) { openAnime(bgm); return; }
+  if (mine && bgm && animes().some(anime=>Number(anime.id)===bgm)) { openAnime(bgm); return; }
   // 不在收藏里：去「找番」并带上番名，顺手能加收藏
   openFindPage();
   const input = document.querySelector('#findQuery');
   if (input) {
     input.value = button.dataset.title || '';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    if(input.value)runFindSearch();
   }
 }
 
 function renderSchedule() {
   const week = currentWeekKey();
   const cached = cachedWeek(week);
-  let data = scheduleData || (cached ? cached.data : null);
+  const data = (scheduleDataWeek===week?scheduleData:null) || cached?.data;
   const [year, wk] = week.split('-W');
   const mineOnly = scheduleMineOnly;
   let days = (data && data.days) || [];
@@ -579,8 +597,8 @@ function renderSchedule() {
       <b>周表</b>
       <small>${esc(`${year} 第 ${Number(wk)} 周`)}${range ? ` · ${esc(range)}` : ''}${data ? ` · 在追 ${mineCount} 部` : ''}</small>
     </div>
-    <button type="button" class="sch-filter${mineOnly ? ' on' : ''}" onclick="toggleScheduleMine()">${mineOnly ? '只看在追' : '全部新番'}<em>▾</em></button>
-    <button type="button" class="sch-refresh" data-refresh aria-label="刷新周表" onclick="loadSchedule(currentWeekKey())">↻</button>
+    <button type="button" class="sch-filter${mineOnly ? ' on' : ''}" aria-pressed="${mineOnly}" onclick="toggleScheduleMine()">只看在追</button>
+    <button type="button" class="sch-refresh" data-refresh aria-label="刷新周表" ${scheduleRequests.has(week)?'disabled':''} onclick="loadSchedule(currentWeekKey())">↻</button>
   </div>
   <div class="sch-week">
     <button type="button" data-week="${shiftWeek(week, -1)}" aria-label="上一周">‹</button>
@@ -590,14 +608,14 @@ function renderSchedule() {
   <div class="sch-days">${days.map(day => {
     const on = Number(day.day) === active;
     const isToday = isThisWeek && Number(day.day) === todayNo;
-    return `<button type="button" class="sch-daychip${on ? ' on' : ''}${isToday ? ' is-today' : ''}" data-day="${day.day}">
+    return `<button type="button" class="sch-daychip${on ? ' on' : ''}${isToday ? ' is-today' : ''}" data-day="${day.day}" aria-pressed="${on}" aria-label="${esc(WEEKDAY_NAMES[Number(day.day)-1])}${isToday?'，今天':''}">
       <span>${isToday ? '今天' : WEEKDAY_NAMES[Number(day.day) - 1].slice(1)}</span>
       <b>${day.date ? day.date.slice(8).replace(/^0/, '') : '–'}</b>
     </button>`;
   }).join('')}</div>`;
 
   let body = '';
-  if (scheduleLoading && !data) body = '<div class="empty">正在从电脑读取周表…</div>';
+  if (scheduleRequests.has(week) && !data) body = '<div class="empty" role="status">正在从电脑读取周表…</div>';
   else if (!data) body = `<div class="empty">${esc(scheduleError || '这条周还没缓存')}<br>连上电脑后再打开一次，或点上面的箭头换一周。</div>`;
   else if (!rows) body = `<div class="empty">${esc(todayBlock)}没有${mineOnly ? '在追的番' : '更新的番'}。<br>${nextDay ? `下一天有 ${(nextDay.items || []).length} 部。` : '这一周就这样了。'}</div>`;
   else body = `<div class="sch-list">${rows}</div>`;
@@ -619,10 +637,8 @@ function renderSchedule() {
     button.onclick = () => {
       scheduleWeek = button.dataset.week;
       scheduleDay = 0;
-      scheduleData = null;
       scheduleError = '';
       writeLocal('mobile-player:schedule-week', scheduleWeek);
-      renderSchedule();
       loadSchedule(scheduleWeek);
     };
   });
@@ -630,7 +646,7 @@ function renderSchedule() {
   if (jump) jump.onclick = () => {
     scheduleDay = Number(jump.dataset.jump);
     renderSchedule();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth' });
   };
   // 选中的那天挪到星期条中间，省得自己滑
   const strip = app.querySelector('.sch-days');
@@ -638,34 +654,36 @@ function renderSchedule() {
   if (strip && chip) strip.scrollLeft = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
 }
 
-async function loadSchedule(week,quiet){
+function loadSchedule(week){
  const key=week||currentWeekKey();
- const cached=cachedWeek(key);
- if(cached){scheduleData=cached.data;scheduleError='';}
- scheduleLoading=true;
- if(!quiet&&page==='schedule')renderSchedule();
- try{
-  const text=await pcGet(`api/schedule?week=${encodeURIComponent(key)}`);
-  const payload=JSON.parse(text);
-  if(!payload.ok)throw new Error(payload.message||'电脑返回异常');
-  saveWeek(key,payload);
-  if(key===currentWeekKey()){scheduleData=payload;scheduleError='';}
- }catch(error){
-  scheduleError=error.message||'没读到周表';
- }finally{
-  scheduleLoading=false;
-  if(page==='schedule')renderSchedule();
+ const visible=()=>page==='schedule'&&selected===null&&key===currentWeekKey();
+ if(!scheduleRequests.has(key)){
+  if(key===currentWeekKey())scheduleError='';
+  const request=pcGet(`api/schedule?week=${encodeURIComponent(key)}`).then(text=>{
+   const payload=JSON.parse(text);
+   if(!payload.ok||!Array.isArray(payload.days))throw new Error(payload.message||'电脑返回异常');
+   saveWeek(key,payload);
+   if(key===currentWeekKey()){scheduleData=payload;scheduleDataWeek=key;scheduleError='';}
+  }).catch(error=>{
+   if(key===currentWeekKey())scheduleError=error.message||'没读到周表';
+  }).finally(()=>{
+   scheduleRequests.delete(key);
+   if(visible())renderSchedule();
+  });
+  scheduleRequests.set(key,request);
  }
+ if(visible())renderSchedule();
+ return scheduleRequests.get(key);
 }
 
 function schedule(){
- if(!scheduleWeek)scheduleWeek=readLocal('mobile-player:schedule-week','')||isoWeekKey(new Date());
- const cached=cachedWeek(scheduleWeek);
- if(cached)scheduleData=cached.data;
- renderSchedule();
- loadSchedule(scheduleWeek,true);
+ if(!scheduleWeek){
+  const saved=readLocal('mobile-player:schedule-week','');
+  scheduleWeek=/^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])$/.test(saved)?saved:isoWeekKey(new Date());
+ }
+ loadSchedule(scheduleWeek);
  const next=shiftWeek(scheduleWeek,1);
- if(!cachedWeek(next))loadSchedule(next,true);
+ if(!cachedWeek(next))loadSchedule(next);
 }
 
 function statsPeriod(){
@@ -834,29 +852,31 @@ function stats(){
 
 function noteForm(){
  const opening=!composerOpen;if(opening)persistUi();composerOpen=true;
- app.innerHTML=`<div class="detail-top"><button class="back" onclick="showPage('records')">${ICON.back}<span>记录</span></button></div><div class="form"><h2>写记录</h2><label>内容</label><textarea id="content" placeholder="今天看了什么？"></textarea><button class="primary" onclick="addNote()">保存到手机</button></div>`;
+ app.innerHTML=`<div class="detail-top"><button class="back" onclick="showPage('records')">${ICON.back}<span>记录</span></button></div><div class="form"><h2>写记录</h2><label for="content">内容</label><textarea id="content" placeholder="今天看了什么？"></textarea><button class="primary" onclick="addNote()">保存到手机</button></div>`;
  document.querySelector('#content').value=ui.noteDraft||'';if(opening){restorePosition();persistUi()}
 }
 let editingNoteId=null;
 
 function editNote(id){
+ persistUi();
+ if(!renderNoteEdit(id))return;
+ restorePosition();
+ persistUi();
+}
+
+function renderNoteEdit(id){
  const event=(tables().events||[]).find(e=>Number(e.id)===Number(id));
- if(!event){toast('这条记录已经不在了','error');return;}
+ if(!event){toast('这条记录已经不在了','error');return false;}
  editingNoteId=Number(id);
  composerOpen=true;
- persistUi();
  app.innerHTML=`<div class="detail-top"><button class="back" onclick="cancelNoteEdit()">${ICON.back}<span>记录</span></button></div>
-  <div class="form"><h2>编辑记录</h2><label>内容</label><textarea id="content" placeholder="改一改这段记录"></textarea>
+  <div class="form"><h2>编辑记录</h2><label for="content">内容</label><textarea id="content" placeholder="改一改这段记录…"></textarea>
   <button class="primary" onclick="saveNoteEdit()">保存修改</button></div>`;
- document.querySelector('#content').value=event.content||'';
- const area=document.querySelector('#content');
- if(area){area.focus();area.setSelectionRange(area.value.length,area.value.length);}
- restorePosition();
+ document.querySelector('#content').value=Number(ui.editDraft?.id)===editingNoteId?ui.editDraft.content:event.content||'';
+ return true;
 }
 
 function cancelNoteEdit(){
- editingNoteId=null;
- composerOpen=false;
  showPage('records');
 }
 
@@ -872,11 +892,10 @@ function saveNoteEdit(){
  event.content=text;
  event.updated_at=nowIso();
  if(!save())return;
- editingNoteId=null;
- composerOpen=false;
- const area=document.querySelector('#content');
- if(area)area.value='';   // 不清空的话 mayLeave 会误判成「还有未保存草稿」
+ document.querySelector('#content')?.remove();
  showPage('records');
+ ui.editDraft=null;
+ persistUi();
  toast('记录已更新');
 }
 
@@ -900,7 +919,8 @@ function saveDm(patch){writeLocal(DM_KEY,{...dmPrefs(),...patch});if(typeof dmLo
  if(window.HandbookPlayer?.commitDanmakuPrefs)window.HandbookPlayer.commitDanmakuPrefs();}
 function applyTheme(mode){const value=['light','dark'].includes(mode)?mode:'auto';writeLocal(THEME_KEY,value);
  const dark=value==='dark'||(value==='auto'&&Boolean(window.matchMedia?.('(prefers-color-scheme: dark)')?.matches));
- document.documentElement.dataset.theme=dark?'dark':'light';document.documentElement.dataset.themeMode=value;}
+ document.documentElement.dataset.theme=dark?'dark':'light';document.documentElement.dataset.themeMode=value;
+ document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?'#111014':'#f7f5fb');}
 function toast(text){let node=document.querySelector('#appToast');if(!node){node=document.createElement('p');node.id='appToast';node.setAttribute('role','status');document.body.append(node)}
  node.textContent=text;node.classList.add('is-visible');clearTimeout(toast.timer);toast.timer=setTimeout(()=>node.classList.remove('is-visible'),2000)}
 function openOfflinePage(){
@@ -958,8 +978,9 @@ function renderOfflineLibrary(data){
  if(data.error==='notSet'){hint.textContent='先指定手账视频目录：把电脑端「media」里按「番名 [bgm-编号]」归档的文件夹拷到手机，再选择那个文件夹。';hint.classList.add('is-error');list.innerHTML=pickHtml;summary.textContent='尚未设置目录';return}
  if(data.error==='noAccess'){hint.textContent='目录访问权限已失效（重装应用或目录被移动），请重新选择。';hint.classList.add('is-error');list.innerHTML=pickHtml;summary.textContent='权限失效';return}
  if(data.error){hint.textContent='扫描失败：'+(data.message||'目录读不出来，换个位置再试。');hint.classList.add('is-error');list.innerHTML=pickHtml;summary.textContent='扫描失败';return}
- hint.classList.remove('is-error');
- hint.textContent='包含三部分：播放器里「下载本集」保存的、从电脑视频库下载到手机的，以及你从电脑 media 拷进来并授权的手账文件夹。';
+ hint.classList.toggle('is-error',Boolean(data.permissionLost));
+ hint.textContent=data.permissionLost?'外部视频目录已无法读取，仍可播放手机下载的文件。请重新选择外部目录。'
+  :'这里会显示手机下载的视频，以及你授权的手账视频目录。';
  const folders=Array.isArray(data.folders)?data.folders:[];
  if(!folders.length){list.innerHTML=`<div class="empty">这里还没有手账离线视频。<br>把电脑端「media」里已整理的番剧文件夹拷到手机，${pickHtml}</div>`;summary.textContent='没有离线视频';return}
  let total=0;folders.forEach(f=>total+=(f.files||[]).length);
@@ -1000,8 +1021,7 @@ function renderOfflineLibrary(data){
   const anime=tagId?animeTable.find(a=>Number(a.id)===tagId):null;
   const hit=anime||animeTable.find(a=>name(a)===(folderData?.clean||''));
   const title=hit?name(hit):(folderData?.clean||folder);
-  if(window.HandbookPlayer?.showOffline)window.HandbookPlayer.showOffline(title,eps);
-  closeOfflinePage();
+  if(window.HandbookPlayer?.showOffline(title,eps,Number(index)))closeOfflinePage();
  });
 
  // 管理态：单个条目删除 / 整部删除
@@ -1253,22 +1273,25 @@ function setAnimeStatus(status){
  detail();
 }
 
+let findRequest=0;
 async function runFindSearch(){
  const input=document.querySelector('#findQuery');
  const list=document.querySelector('#findResults');
  const keyword=String(input?.value||'').trim();
  if(!keyword){toast('先输入番剧名');return;}
+ const request=++findRequest;
  list.innerHTML='<p class="hint">正在搜索 Bangumi…</p>';
  const button=document.querySelector('#findSubmit');
  if(button)button.disabled=true;
  try{
   const items=await bgmSearch(keyword);
+  if(request!==findRequest)return;
   window.__findCache=items;
   renderFindResults(items);
  }catch(error){
-  list.innerHTML=`<p class="hint is-error">${esc(error.message||'搜索失败')}</p>`;
+  if(request===findRequest)list.innerHTML=`<p class="hint is-error">${esc(error.message||'搜索失败')}</p>`;
  }finally{
-  if(button)button.disabled=false;
+  if(button&&request===findRequest)button.disabled=false;
  }
 }
 
@@ -1285,6 +1308,13 @@ function openFindPage(){
 function closeFindPage(){
  const node=document.querySelector('#findPage');
  if(!node)return;
+ findRequest++;
+ const button=document.querySelector('#findSubmit');
+ if(button?.disabled){
+  button.disabled=false;
+  if(window.__findCache)renderFindResults(window.__findCache);
+  else document.querySelector('#findResults').replaceChildren();
+ }
  node.hidden=true;
  document.body.classList.remove('page-open');
 }
@@ -1516,23 +1546,30 @@ function bindSettings(){
   if(window.HandbookPlayer?.clearSources)window.HandbookPlayer.clearSources();else writeLocal('mobile-player:sources',{});toast('线路已清除')});
 }
 // Device-only UI state never enters the WebDAV account snapshot.
-let ui={positions:{},noteDraft:'',configDraft:null},composerOpen=false,configInitial='',rendering=false;
+let ui={positions:{},noteDraft:'',editDraft:null,configDraft:null},composerOpen=false,configInitial='',rendering=false;
 try{if(native.uiState)ui={...ui,...JSON.parse(native.uiState())}}catch(_){}
 if(!ui.positions||typeof ui.positions!=='object')ui.positions={};
 function viewKey(){return composerOpen?'composer':selected!==null?`detail:${selected}`:page==='home'?`home:${category}`:page}
 function captureDraft(){
- const input=document.querySelector('#content');if(input)ui.noteDraft=input.value;
+ const input=document.querySelector('#content');
+ if(input){
+  if(editingNoteId!==null)ui.editDraft={id:editingNoteId,content:input.value};
+  else ui.noteDraft=input.value;
+ }
  if(document.querySelector('#url'))ui.configDraft=readConfigForm(false);
 }
 function persistUi(){
  if(rendering)return;
- captureDraft();ui.page=page;ui.category=category;ui.selected=selected;ui.composer=composerOpen;ui.positions[viewKey()]=window.scrollY;
+ captureDraft();ui.page=page;ui.category=category;ui.selected=selected;ui.composer=composerOpen;ui.editingNote=editingNoteId;ui.positions[viewKey()]=window.scrollY;
  if(native.saveUiState)native.saveUiState(JSON.stringify(ui));
 }
 function readConfigForm(includePassword=true){const get=id=>document.querySelector('#'+id);return {url:get('url').value,username:get('username').value,account:get('account').value,auto_sync:get('autoSync').checked,...(includePassword?{password:get('password').value}:{})}}
 function mayLeave(){
  const note=document.querySelector('#content');
- if(note&&note.value.trim())return confirm('记录尚未保存，草稿会保留在手机。是否离开？');
+ if(note){
+  const original=editingNoteId===null?'':String(tables().events?.find(e=>Number(e.id)===editingNoteId)?.content||'');
+  if(note.value!==original&&(note.value.trim()||editingNoteId!==null))return confirm('记录尚未保存，草稿会保留在手机。是否离开？');
+ }
  if(document.querySelector('#url')&&(JSON.stringify(readConfigForm(false))!==configInitial||document.querySelector('#password').value))return confirm('配置尚未保存，是否离开？');
  return true;
 }
@@ -1540,13 +1577,13 @@ function restorePosition(){window.scrollTo(0,Number(ui.positions[viewKey()])||0)
 let navOverride='';
 function syncNav(override){navOverride=override||'';document.querySelectorAll('nav button').forEach(b=>{const on=(navOverride||page)===b.dataset.page;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')})}
 
-function showPage(p){if(!mayLeave())return;if(p==='rules'){window.HandbookRules?.open('app');syncNav('rules');return}if(window.HandbookRules?.isOpen())window.HandbookRules.close();persistUi();page=p;selected=null;composerOpen=false;render();syncNav();restorePosition();
+function showPage(p){if(!mayLeave())return;if(p==='rules'){window.HandbookRules?.open('app');syncNav('rules');return}if(window.HandbookRules?.isOpen())window.HandbookRules.close();persistUi();page=p;selected=null;composerOpen=false;editingNoteId=null;render();syncNav();restorePosition();
 // 上次离线时改过的收藏状态：启动后有空就补发给电脑（电脑不在就静默留着）。
 setTimeout(()=>{flushPendingStatus().catch(()=>{})},1200);persistUi()}
-function render(){rendering=true;try{if(selected!==null)return detail();if(composerOpen)return noteForm();if(page==='records')return records();if(page==='stats')return stats();if(page==='schedule')return schedule();if(page==='settings')return settings();home()}finally{rendering=false}}
+function render(){rendering=true;try{if(selected!==null)return detail();if(composerOpen&&editingNoteId!==null){if(renderNoteEdit(editingNoteId))return;editingNoteId=null;composerOpen=false;}if(composerOpen)return noteForm();if(page==='records')return records();if(page==='stats')return stats();if(page==='schedule')return schedule();if(page==='settings')return settings();home()}finally{rendering=false}}
 function setCat(c){persistUi();category=c;render();restorePosition();persistUi()}
 function openAnime(id){persistUi();selected=id;composerOpen=false;render();restorePosition();persistUi()}
-function backHome(){persistUi();selected=null;page='home';render();syncNav();restorePosition();persistUi()}
+function backHome(){persistUi();selected=null;if(page!=='schedule')page='home';render();syncNav();restorePosition();persistUi()}
 function handleBack(){
  const conflict = document.querySelector('#syncConflict');
  if (conflict?.open) { conflict.close(); return true; }
@@ -1563,7 +1600,36 @@ function handleBack(){
  if(window.HandbookPlayer?.back())return true;
  if(selected!==null){backHome();return true}if(composerOpen){showPage('records');return true}if(page!=='home'){showPage('home');return true}return false;
 }
-function toggleEpisode(id,key){const a=animes().find(x=>x.id===id);let w=JSON.parse(a.watched_episodes||'[]'), watched=!w.includes(key);w=watched?[...w,key]:w.filter(x=>x!==key);a.watched_episodes=JSON.stringify(w);a.updated_at=nowIso();const events=tables().events;if(watched){events.push({...recordIdentity(),id:Date.now(),event_type:'watch',anime_id:id,episodes:JSON.stringify([key]),content:'',theme:'watch',themes:'["watch"]',rating:null,raw_directives:'',created_at:nowIso()})}else{const index=[...events].reverse().findIndex(e=>e.event_type==='watch'&&Number(e.anime_id)===Number(id)&&(()=>{try{return JSON.parse(e.episodes||'[]').includes(key)}catch(_){return false}})());if(index>=0){const actual=events.length-1-index,event=events[actual],remaining=JSON.parse(event.episodes||'[]').filter(item=>item!==key);if(remaining.length)event.episodes=JSON.stringify(remaining);else events.splice(actual,1)}}save();updateEpisodeButtons();persistUi()}
+function toggleEpisode(id,key){
+ const anime=animes().find(item=>Number(item.id)===Number(id));
+ if(!anime||key==null||String(key)==='')return false;
+ const watched=arrayValue(anime.watched_episodes);
+ const isWatched=item=>String(item)===String(key);
+ const events=tables().events;
+ const adding=!watched.some(isWatched);
+ if(adding){
+  events.push({...recordIdentity(),id:Date.now(),event_type:'watch',anime_id:Number(id),
+   episodes:JSON.stringify([String(key)]),content:'',theme:'watch',themes:'["watch"]',rating:null,
+   raw_directives:'',created_at:nowIso()});
+ }else{
+  for(let index=events.length-1;index>=0;index--){
+   const event=events[index];
+   if(event.event_type!=='watch'||Number(event.anime_id)!==Number(id))continue;
+   const episodeKeys=arrayValue(event.episodes);
+   if(!episodeKeys.some(isWatched))continue;
+   const remaining=episodeKeys.filter(item=>!isWatched(item));
+   if(remaining.length)event.episodes=JSON.stringify(remaining);
+   else events.splice(index,1);
+   break;
+  }
+ }
+ anime.watched_episodes=JSON.stringify(adding?[...watched,String(key)]:watched.filter(item=>!isWatched(item)));
+ anime.updated_at=nowIso();
+ const saved=save();
+ updateEpisodeButtons();
+ persistUi();
+ return saved;
+}
 function addNote(){const content=document.querySelector('#content').value.trim();if(!content)return;const events=tables().events;events.push({...recordIdentity(),id:Date.now(),event_type:'note',anime_id:null,episodes:'[]',content,theme:'other',themes:'["other"]',rating:null,raw_directives:'',created_at:nowIso()});if(save()){ui.noteDraft='';document.querySelector('#content').value='';showPage('records')}}
 function saveConfig(){if(native.saveConfig(JSON.stringify(readConfigForm()))===false){alert('配置保存失败，请重试');return}ui.configDraft=null;document.querySelector('#password').value='';configInitial=JSON.stringify(readConfigForm(false));persistUi();alert('坚果云配置已保存')}
 function requestSync(resolution=''){native.sync(resolution)}
@@ -1594,7 +1660,7 @@ document.querySelector('#syncConflict form')?.addEventListener('submit', event =
 app.addEventListener('input',persistUi);app.addEventListener('change',persistUi);
 let scrollTimer;window.addEventListener('scroll',()=>{clearTimeout(scrollTimer);scrollTimer=setTimeout(persistUi,100)},{passive:true});
 window.addEventListener('pagehide',persistUi);
-window.HandbookMobile.handleBack=handleBack;window.HandbookMobile.persistUi=persistUi;window.HandbookMobile.syncNav=syncNav;
+window.HandbookMobile.handleBack=handleBack;window.HandbookMobile.persistUi=persistUi;window.HandbookMobile.syncNav=syncNav;window.HandbookMobile.toast=toast;
 window.HandbookMobile.mediaRootPicked=mediaRootPicked;window.HandbookMobile.renderOfflineLibrary=renderOfflineLibrary;window.HandbookMobile.closeOfflinePage=closeOfflinePage;
 window.HandbookMobile.refreshOfflineLibrary=()=>{const node=document.querySelector('#offlinePage');if(node&&!node.hidden&&window.AndroidPlayer?.scanMedia)window.AndroidPlayer.scanMedia()};
 applyTheme(readLocal(THEME_KEY,'auto'));
@@ -1602,4 +1668,5 @@ const themeMedia=window.matchMedia?.('(prefers-color-scheme: dark)');themeMedia?
 if(['home','schedule','records','stats','settings'].includes(ui.page))page=ui.page;
 if([1,2,3,4,5].includes(ui.category))category=ui.category;
 selected=ui.selected??null;composerOpen=ui.composer===true&&selected===null;
+if(composerOpen&&Number(ui.editingNote)>0)editingNoteId=Number(ui.editingNote);
 render();syncNav();restorePosition();

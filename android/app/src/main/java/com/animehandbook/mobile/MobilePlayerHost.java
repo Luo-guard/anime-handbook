@@ -193,7 +193,7 @@ final class MobilePlayerHost extends WebChromeClient {
       }
       int code = connection.getResponseCode();
       java.io.InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-      String text = stream == null ? "" : new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+      String text = StreamIO.readText(stream, 8 * 1024 * 1024);
       if (code >= 400) {
         String detail = text.trim();
         throw new IllegalStateException(detail.isEmpty() ? "请求失败 " + code : detail);
@@ -216,7 +216,7 @@ final class MobilePlayerHost extends WebChromeClient {
       connection.setRequestProperty("Accept", "application/json");
       int code = connection.getResponseCode();
       java.io.InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-      String text = stream == null ? "" : new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+      String text = StreamIO.readText(stream, 8 * 1024 * 1024);
       if (code >= 400) throw new IllegalStateException(text.trim().isEmpty() ? "请求失败 " + code : text.trim());
       return text;
     } finally {
@@ -457,6 +457,7 @@ final class MobilePlayerHost extends WebChromeClient {
       String raw = mediaPrefs.getString("root", "");
       JSONArray folders = new JSONArray();
       int[] ignored = {0};
+      boolean permissionLost = false;
       if (!raw.isEmpty()) {
         Uri tree = Uri.parse(raw);
         try {
@@ -465,10 +466,8 @@ final class MobilePlayerHost extends WebChromeClient {
             JSONObject folder = scanFolder(tree, doc, ignored);
             if (folder != null && folder.getJSONArray("files").length() > 0) folders.put(folder);
           }
-        } catch (Exception permissionLost) {
-          result.put("error", "noAccess");
-          deliverScan(result);
-          return;
+        } catch (Exception unavailable) {
+          permissionLost = true;
         }
       }
       // 「下载本集」和「从电脑下载」都不依赖用户选的目录，没授权也要能看见。
@@ -479,6 +478,7 @@ final class MobilePlayerHost extends WebChromeClient {
         deliverScan(result);
         return;
       }
+      if (permissionLost) result.put("permissionLost", true);
       result.put("folders", folders);
       result.put("ignored", ignored[0]);
     } catch (Exception failure) {
@@ -612,10 +612,10 @@ final class MobilePlayerHost extends WebChromeClient {
   private JSONObject downloadEntry(File target, String fileName, String token, boolean hls) throws Exception {
     String base = hls ? fileName : fileName.replaceFirst("(?i)\\.[a-z0-9]{2,5}$", "");
     java.util.regex.Matcher episode = java.util.regex.Pattern
-      .compile("(?i)(?:S\\d{1,2}E|第)?\\s*0*(\\d{1,4})\\s*(?:话|話)?\\s*$").matcher(base);
+      .compile("\\s-\\s(\\d{1,4}(?:\\.\\d+)?)$").matcher(base);
     JSONObject file = new JSONObject();
     file.put("name", fileName);
-    file.put("episode", episode.find() ? Integer.parseInt(episode.group(1)) : 0);
+    file.put("episode", episode.find() ? Double.parseDouble(episode.group(1)) : 0);
     file.put("token", token);
     file.put("url", "http://127.0.0.1:" + mediaServer.port() + "/m/" + token + (hls ? "/playlist.m3u8" : ""));
     file.put("downloaded", true);
@@ -864,7 +864,7 @@ final class MobilePlayerHost extends WebChromeClient {
         downloader.start(
           data.optString("id"), data.optString("url"), data.optString("referer"),
           data.optString("title"), data.optInt("animeId", 0),
-          data.optString("episode"), data.optString("key"));
+          data.optString("episode"), data.optString("key"), data.optInt("episodeType"));
       } catch (Exception ignored) { /* 参数不合法就当没点 */ }
     }
 
@@ -943,5 +943,7 @@ final class MobilePlayerHost extends WebChromeClient {
     if (chooser != null) chooser.onReceiveValue(null);
     chooser = null;
     requests.shutdownNow();
+    mediaTasks.shutdownNow();
+    mediaServer.close();
   }
 }

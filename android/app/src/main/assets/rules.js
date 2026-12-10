@@ -29,6 +29,8 @@
   let repo = read(REPO_KEY, { at: 0, items: [] });
   let lastKeyword = read(QUERY_KEY, "");
   let lastChapters = null;
+  let openFrom = "app";
+  let searchRun = 0, chapterRun = 0, playRun = 0;
   let loadingRepo = false;
   const pending = new Map();
   let sequence = 0;
@@ -391,6 +393,10 @@
   // Kazumi 的 SourceSheet：并发搜所有已启用的规则，每条规则独立显示状态；
   // 第一个有结果的条目自动展开分集，点集数直接播。手动搜索与悬浮「播放」共用。
   async function searchAll(keyword) {
+    const run = ++searchRun;
+    const chaptersAtStart = ++chapterRun;
+    playRun++;
+    lastChapters = null;
     $("mpRuleResults").innerHTML = "";
     $("mpRuleEpisodes").innerHTML = "";
     if (!keyword) return false;
@@ -408,13 +414,14 @@
       try { return { entry, results: await search(entry.rule, keyword) }; }
       catch (error) { return { entry, error }; }
     }));
+    if (run !== searchRun || !isOpen()) return false;
     renderGrouped(outcomes);
     const found = outcomes.filter(outcome => outcome.results?.length);
     setStatus("mpRuleStatus", found.length
       ? `${keyword} · ${found.length}/${enabled.length} 条规则有结果`
       : `所有规则都没有找到「${keyword}」`);
     const first = found[0];
-    if (first) await openChapters(first.entry.rule, first.results[0]);
+    if (first && chapterRun === chaptersAtStart) await openChapters(first.entry.rule, first.results[0]);
     return true;
   }
 
@@ -446,11 +453,16 @@
 
   async function openChapters(rule, result) {
     if (!rule || !result) return;
+    const run = ++chapterRun;
+    playRun++;
+    lastChapters = null;
+    const active = () => run === chapterRun && isOpen();
     const box = $("mpRuleEpisodes");
     box.innerHTML = "";
     setStatus("mpRuleStatus", `正在读取「${result.name}」…`);
     try {
-      const list = await chapters(rule, result.href, text => setStatus("mpRuleStatus", text));
+      const list = await chapters(rule, result.href, text => { if (active()) setStatus("mpRuleStatus", text); });
+      if (!active()) return;
       lastChapters = { rule, result, list };
       setStatus("mpRuleStatus", `${result.name} · 找到 ${list.length} 集`);
       const roads = new Map();
@@ -468,30 +480,33 @@
       });
       $("mpRuleOpenWeb").onclick = () => host?.external(result.href);
     } catch (error) {
-      setStatus("mpRuleStatus", error.message || "读取分集失败", true);
+      if (active()) setStatus("mpRuleStatus", error.message || "读取分集失败", true);
     }
   }
 
   async function playEpisode(rule, item, button) {
     if (!rule || !item) return;
+    const run = ++playRun;
+    const title = lastChapters?.result?.name || item.name;
+    const active = () => run === playRun && isOpen() && button.isConnected;
     const label = button.textContent;
     button.disabled = true;
     button.textContent = "解析中…";
     try {
-      const media = await mediaUrl(rule, item.href, text => setStatus("mpRuleStatus", text));
+      const media = await mediaUrl(rule, item.href, text => { if (active()) setStatus("mpRuleStatus", text); });
+      if (!active()) return;
       if (!media) {
         setStatus("mpRuleStatus", "页面里没有直接的 m3u8／mp4 地址，可以到浏览器里打开这个条目", true);
         return;
       }
-      const title = lastChapters?.result?.name || item.name;
-      if (window.HandbookPlayer?.playStandalone(media, title, item.name)) {
+      if (window.HandbookPlayer?.playStandalone(media, title, item.name, item.href, openFrom === "player")) {
         setStatus("mpRuleStatus", `正在播放：${item.name}`);
         close();
       } else {
         setStatus("mpRuleStatus", "播放器没有接管这个地址，试试用浏览器打开", true);
       }
     } catch (error) {
-      setStatus("mpRuleStatus", error.message || "解析播放地址失败", true);
+      if (active()) setStatus("mpRuleStatus", error.message || "解析播放地址失败", true);
     } finally {
       button.disabled = false;
       button.textContent = label;
@@ -502,6 +517,7 @@
   function open(from = "app", keyword = "") {
     const node = page();
     if (!node) return;
+    openFrom = from;
     node.hidden = false;
     document.body.classList.add("page-open");
     renderSummary();
@@ -516,6 +532,10 @@
   function close() {
     const node = page();
     if (!node || node.hidden) return false;
+    searchRun++;
+    chapterRun++;
+    playRun++;
+    lastChapters = null;
     node.hidden = true;
     document.body.classList.remove("page-open");
     setStatus("mpRuleStatus", "");
@@ -526,6 +546,7 @@
   function isOpen() { return Boolean(page() && !page().hidden); }
 
   function switchTab(tab) {
+    if (tab !== "find") playRun++;
     document.querySelectorAll("[data-rule-tab]").forEach(button => {
       button.setAttribute("aria-selected", String(button.dataset.ruleTab === tab));
     });

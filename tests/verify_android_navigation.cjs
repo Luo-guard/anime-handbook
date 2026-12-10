@@ -17,10 +17,12 @@ const {chromium}=require('C:/Users/han/.cache/codex-runtimes/codex-primary-runti
  assert.equal(await page.evaluate(()=>scrollY),900);
  await page.evaluate(()=>setCat(2));assert.equal(await page.evaluate(()=>scrollY),1800);
  await page.evaluate(()=>{setCat(1);openAnime(1)});
- assert.deepEqual(await page.locator('.episode-heading b').allTextContents(),['本篇','OP','ED']);
- await page.evaluate(()=>{window.scrollTo(0,800);window.cell=document.querySelector('[data-episode-key="bgm:2"]');cell.focus({preventScroll:true});toggleEpisode(1,'bgm:2')});
+ assert.deepEqual(await page.locator('.ep-block header b').allTextContents(),['本篇','OP','ED']);
+ const detailScroll=await page.evaluate(()=>{window.scrollTo(0,800);return scrollY});
+ assert(detailScroll>0);
+ await page.evaluate(()=>{window.cell=document.querySelector('[data-episode-key="bgm:2"]');cell.focus({preventScroll:true});toggleEpisode(1,'bgm:2')});
  assert(await page.evaluate(()=>cell===document.querySelector('[data-episode-key="bgm:2"]')&&document.activeElement===cell));
- assert.equal(await page.evaluate(()=>scrollY),800);
+ assert.equal(await page.evaluate(()=>scrollY),detailScroll);
  assert.equal(await page.evaluate(()=>eventEpisodeText({anime_id:1,episodes:'["op:1","ed:1"]'})),'OP 01 · ED 01');
  assert.equal(await page.evaluate(()=>HandbookMobile.handleBack()),true);assert.equal(await page.evaluate(()=>scrollY),900);
  await page.evaluate(()=>openAnime(2));assert.equal(await page.locator('[data-episode-key]').count(),0);assert((await page.locator('.empty').textContent()).includes('资料暂缺'));

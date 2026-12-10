@@ -17,6 +17,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 回环媒体服务：把离线媒体（SAF 授权的 content:// 文件、App 自己下载到媒体目录的文件、
@@ -30,9 +33,13 @@ import java.util.concurrent.ConcurrentHashMap;
 final class LocalMediaServer implements Runnable {
   private final ContentResolver resolver;
   private final Map<String, Entry> entries = new ConcurrentHashMap<>();
+  private final java.util.Set<Socket> clients = ConcurrentHashMap.newKeySet();
+  private final ThreadPoolExecutor workers = new ThreadPoolExecutor(
+      4, 4, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(12),
+      new ThreadPoolExecutor.AbortPolicy());
   private ServerSocket socket;
-  private Thread thread;
-  private int port;
+  private volatile boolean closed;
+  private volatile int port;
 
   LocalMediaServer(Context context) { this.resolver = context.getContentResolver(); }
 
@@ -47,7 +54,7 @@ final class LocalMediaServer implements Runnable {
   }
 
   synchronized void start() {
-    if (thread != null) return;
+    if (socket != null || closed) return;
     for (int candidate = 43131; candidate < 43141 && socket == null; candidate++) {
       try {
         socket = new ServerSocket(candidate, 16, InetAddress.getByName("127.0.0.1"));
@@ -55,7 +62,7 @@ final class LocalMediaServer implements Runnable {
       } catch (Exception busy) { /* 端口被占就换下一个 */ }
     }
     if (socket == null) return;
-    thread = new Thread(this, "local-media");
+    Thread thread = new Thread(this, "local-media");
     thread.setDaemon(true);
     thread.start();
   }
@@ -87,26 +94,48 @@ final class LocalMediaServer implements Runnable {
   }
 
   private String put(Entry entry) {
-    String token = Integer.toHexString(System.identityHashCode(entry))
-      + "-" + Long.toHexString(System.nanoTime() & 0xFFFFFF) + "-" + entries.size();
+    if (closed) return null;
+    String token = java.util.UUID.randomUUID().toString();
     entries.put(token, entry);
     return token;
   }
 
   void clear() { entries.clear(); }
 
+  synchronized void close() {
+    closed = true;
+    port = 0;
+    if (socket != null) try { socket.close(); } catch (java.io.IOException ignored) { }
+    for (Socket client : clients) closeClient(client);
+    workers.shutdownNow();
+    clients.clear();
+    entries.clear();
+  }
+
+  private void closeClient(Socket client) {
+    try { client.close(); } catch (java.io.IOException ignored) { }
+    clients.remove(client);
+  }
+
   @Override public void run() {
-    while (true) {
-      try (Socket client = socket.accept()) {
-        serve(client);
-      } catch (Exception loop) {
-        if (socket == null || socket.isClosed()) return;
-      }
+    while (!closed) {
+      try {
+        Socket client = socket.accept();
+        clients.add(client);
+        try {
+          workers.execute(() -> {
+            try { serve(client); }
+            finally { closeClient(client); }
+          });
+        } catch (java.util.concurrent.RejectedExecutionException busy) {
+          respond(client, 503, "Service Unavailable");
+          closeClient(client);
+        }
+      } catch (java.io.IOException stopped) { return; }
     }
   }
 
   private void serve(Socket client) {
-    ParcelFileDescriptor pfd = null;
     try {
       client.setSoTimeout(10000);
       java.io.BufferedReader reader = new java.io.BufferedReader(
@@ -146,40 +175,32 @@ final class LocalMediaServer implements Runnable {
         return;
       }
 
-      long size;
-      InputStream input;
-      RandomAccessFile raf = null;
+      String requestedRange = headers.get("range");
       if (entry.file != null) {
-        size = entry.file.length();
-        raf = new RandomAccessFile(entry.file, "r");
-        input = new FileInputStream(raf.getFD());
-      } else {
-        pfd = resolver.openFileDescriptor(entry.uri, "r");
-        if (pfd == null) { respond(client, 404, "Not Found"); return; }
-        size = pfd.getStatSize();
-        input = new FileInputStream(pfd.getFileDescriptor());
+        streamFile(client, out, entry.file, mime, headers, headOnly);
+        return;
       }
-      long[] range = parseRange(headers.get("range"), size);
-      if (range == null) { respond(client, 416, "Range Not Satisfiable"); if (input != null) input.close(); return; }
-      writeHeaders(out, range, size, mime);
-      if (headOnly) { input.close(); return; }
-      java.nio.channels.FileChannel channel = ((FileInputStream) input).getChannel();
-      channel.position(range[0]);
-      byte[] buffer = new byte[64 * 1024];
-      long remaining = range[1] - range[0] + 1;
-      while (remaining > 0) {
-        int n = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
-        if (n < 0) break;
-        out.write(buffer, 0, n);
-        remaining -= n;
+      ParcelFileDescriptor pfd = resolver.openFileDescriptor(entry.uri, "r");
+      if (pfd == null) { respond(client, 404, "Not Found"); return; }
+      long size = pfd.getStatSize();
+      try (FileInputStream input = new ParcelFileDescriptor.AutoCloseInputStream(pfd)) {
+        long[] range = parseRange(requestedRange, size);
+        if (range == null) { respond(client, 416, "Range Not Satisfiable"); return; }
+        writeHeaders(out, range, size, mime, requestedRange != null);
+        if (headOnly) return;
+        if (range[0] > 0) input.getChannel().position(range[0]);
+        byte[] buffer = new byte[64 * 1024];
+        long remaining = size < 0 ? Long.MAX_VALUE : range[1] - range[0] + 1;
+        while (remaining > 0) {
+          int n = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+          if (n < 0) break;
+          out.write(buffer, 0, n);
+          remaining -= n;
+        }
+        out.flush();
       }
-      out.flush();
-      input.close();
-      if (raf != null) try { raf.close(); } catch (Exception ignored) { }
     } catch (Exception broken) {
-      try { client.close(); } catch (Exception ignored) { }
-    } finally {
-      if (pfd != null) try { pfd.close(); } catch (Exception ignored) { }
+      // The client can cancel a read while seeking.
     }
   }
 
@@ -188,7 +209,7 @@ final class LocalMediaServer implements Runnable {
     long size = target.length();
     long[] range = parseRange(headers.get("range"), size);
     if (range == null) { respond(client, 416, "Range Not Satisfiable"); return; }
-    writeHeaders(out, range, size, mime);
+    writeHeaders(out, range, size, mime, headers.containsKey("range"));
     if (headOnly) return;
     try (RandomAccessFile raf = new RandomAccessFile(target, "r")) {
       raf.seek(range[0]);
@@ -204,25 +225,30 @@ final class LocalMediaServer implements Runnable {
     }
   }
 
-  private static long[] parseRange(String header, long size) {
-    if (header == null || !header.startsWith("bytes=")) return new long[] {0, size - 1};
-    String[] parts = header.substring(6).split("-");
-    long start, end;
-    try { start = Long.parseLong(parts[0].trim()); } catch (Exception bad) { return new long[] {0, size - 1}; }
-    try { end = parts.length > 1 && !parts[1].isEmpty() ? Long.parseLong(parts[1].trim()) : size - 1; }
-    catch (Exception bad) { end = size - 1; }
-    if (end >= size) end = size - 1;
-    if (start < 0 || start > end || size <= 0) return null;
-    return new long[] {start, end};
+  static long[] parseRange(String header, long size) {
+    if (header == null) return new long[] {0, size < 0 ? -1 : size - 1};
+    java.util.regex.Matcher range = java.util.regex.Pattern.compile("bytes=([0-9]*)-([0-9]*)",
+        java.util.regex.Pattern.CASE_INSENSITIVE).matcher(header);
+    if (size <= 0 || !range.matches()) return null;
+    try {
+      if (range.group(1).isEmpty()) {
+        long suffix = Long.parseLong(range.group(2));
+        return suffix == 0 ? null : new long[] {Math.max(0, size - suffix), size - 1};
+      }
+      long start = Long.parseLong(range.group(1));
+      long end = range.group(2).isEmpty() ? size - 1 : Math.min(size - 1, Long.parseLong(range.group(2)));
+      return start > end ? null : new long[] {start, end};
+    } catch (NumberFormatException invalid) { return null; }
   }
 
-  private static void writeHeaders(OutputStream out, long[] range, long size, String mime) throws Exception {
-    boolean partial = range[0] > 0 || range[1] < size - 1;
+  private static void writeHeaders(OutputStream out, long[] range, long size, String mime, boolean partial) throws Exception {
     StringBuilder head = new StringBuilder();
     head.append(partial ? "HTTP/1.1 206 Partial Content" : "HTTP/1.1 200 OK").append("\r\n");
     head.append("Content-Type: ").append(mime == null ? "application/octet-stream" : mime).append("\r\n");
-    head.append("Content-Length: ").append(range[1] - range[0] + 1).append("\r\n");
-    head.append("Accept-Ranges: bytes\r\n");
+    if (size >= 0) {
+      head.append("Content-Length: ").append(range[1] - range[0] + 1).append("\r\n");
+      head.append("Accept-Ranges: bytes\r\n");
+    }
     head.append("Access-Control-Allow-Origin: *\r\n");
     head.append("Cache-Control: no-store\r\n");
     if (partial) head.append("Content-Range: bytes ").append(range[0]).append('-').append(range[1]).append('/').append(size).append("\r\n");

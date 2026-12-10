@@ -27,6 +27,7 @@ public class MainActivity extends Activity {
   private final Object stateLock = new Object();
   private android.content.SharedPreferences prefs;
   private static final long AUTO_SYNC_INTERVAL_MS = 30L * 60L * 1000L;
+  private static final int MAX_ACCOUNT_BYTES = 64 * 1024 * 1024;
   private final Handler autoSyncHandler = new Handler(Looper.getMainLooper());
   private final AtomicBoolean syncRunning = new AtomicBoolean(false);
   private final Runnable autoSyncTask = new Runnable() {
@@ -67,11 +68,24 @@ public class MainActivity extends Activity {
     });
     web.setWebChromeClient(player);
     web.addJavascriptInterface(new Bridge(), "AndroidHandbook");
-    setContentView(web);
+    android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+    root.setBackgroundColor(android.graphics.Color.rgb(29, 24, 48));
+    root.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
+    applySystemInsets(root);
+    setContentView(root);
     web.addJavascriptInterface(player.bridge(), "AndroidPlayer");
     web.loadUrl("https://" + MobilePlayerHost.HOST + "/index.html");
     restartAutoSync();
     if(android.os.Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::navigateBack);
+  }
+  static void applySystemInsets(android.view.View root) {
+    if (android.os.Build.VERSION.SDK_INT < 35) return;
+    root.setOnApplyWindowInsetsListener((view, insets) -> {
+      android.graphics.Insets padding = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+          | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
+      view.setPadding(padding.left, padding.top, padding.right, padding.bottom);
+      return android.view.WindowInsets.CONSUMED;
+    });
   }
   private void navigateBack(){web.evaluateJavascript("window.HandbookMobile ? window.HandbookMobile.handleBack() : false", result->{if(!"true".equals(result))moveTaskToBack(true);});}
   @Override public void onBackPressed(){navigateBack();}
@@ -120,7 +134,7 @@ public class MainActivity extends Activity {
   private String readState() { synchronized (stateLock) { return readStateLocked(); } }
   private String readStateLocked() {
     if (!stateFile.isFile() && !new File(stateFile.getPath()+".bak").isFile()) return "{\"format\":1,\"exported_at\":\"\",\"tables\":{\"anime\":[],\"events\":[],\"settings\":[],\"custom_collections\":[],\"custom_collection_items\":[],\"ranking_boards\":[],\"ranking_templates\":[],\"ranking_tiers\":[],\"ranking_items\":[]}}";
-    try (InputStream in = new android.util.AtomicFile(stateFile).openRead()) { return new String(in.readAllBytes(), StandardCharsets.UTF_8); }
+    try { return StreamIO.readText(new android.util.AtomicFile(stateFile).openRead(), MAX_ACCOUNT_BYTES); }
     catch (IOException error) { return "{}"; }
   }
   private void writeState(String value) throws IOException { synchronized (stateLock) { writeStateLocked(value); } }
@@ -144,7 +158,14 @@ public class MainActivity extends Activity {
       if(!prefs.edit().putString("last_hash",digest(value)).putString("last_etag",etag).commit())throw new IOException("无法保存同步状态");
     }
   }
-  private String baseline(){synchronized(stateLock){try(InputStream in=new FileInputStream(new File(getFilesDir(),"account-base.json"))){return new String(in.readAllBytes(),StandardCharsets.UTF_8);}catch(IOException e){return null;}}}
+  private String baseline() {
+    synchronized (stateLock) {
+      try {
+        android.util.AtomicFile file = new android.util.AtomicFile(new File(getFilesDir(), "account-base.json"));
+        return StreamIO.readText(file.openRead(), MAX_ACCOUNT_BYTES);
+      } catch (IOException error) { return null; }
+    }
+  }
   private String endpoint(String part) {
     String base = prefs.getString("url", "https://dav.jianguoyun.com/dav/").replaceAll("/+$", "");
     return base + "/AnimeHandbook-v1/" + prefs.getString("account", "") + "/" + part;
@@ -164,16 +185,21 @@ public class MainActivity extends Activity {
     HttpURLConnection c=connection("HEAD","account.json");try{return new AccountSync.Snapshot(c.getResponseCode(),null,c.getHeaderField("ETag"),c.getHeaderField("Last-Modified"));}finally{c.disconnect();}
   }
   private AccountSync.Snapshot getRemote() throws Exception {
-    HttpURLConnection c=connection("GET","account.json");try{int code=c.getResponseCode();String value=null;if(code==200)try(InputStream in=c.getInputStream()){value=new String(in.readAllBytes(),StandardCharsets.UTF_8);}return new AccountSync.Snapshot(code,value,c.getHeaderField("ETag"),c.getHeaderField("Last-Modified"));}finally{c.disconnect();}
+    HttpURLConnection c = connection("GET", "account.json");
+    try {
+      int code = c.getResponseCode();
+      String value = code == 200 ? StreamIO.readText(c.getInputStream(), MAX_ACCOUNT_BYTES) : null;
+      return new AccountSync.Snapshot(code, value, c.getHeaderField("ETag"), c.getHeaderField("Last-Modified"));
+    } finally { c.disconnect(); }
   }
   private AccountSync.Snapshot sendDocument(JSONObject document, String header, String value) throws Exception {
     HttpURLConnection c=connection("PUT","account.json");
     try{
       c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=utf-8");
-      if(header!=null)c.setRequestProperty(header,value);
+      c.setRequestProperty(header,value);
       try(OutputStream out=c.getOutputStream()){out.write(document.toString().getBytes(StandardCharsets.UTF_8));}
-      String tag=c.getHeaderField("ETag");
-      return new AccountSync.Snapshot(c.getResponseCode(),null,tag==null?"":tag);
+      int code = c.getResponseCode();
+      return new AccountSync.Snapshot(code, null, c.getHeaderField("ETag"));
     }finally{c.disconnect();}
   }
   private AccountSync.Snapshot putRemote(String state, String etag, String modified, boolean missing) throws Exception {
@@ -184,16 +210,10 @@ public class MainActivity extends Activity {
     String header = missing ? "If-None-Match" : byVersion ? "If-Match" : "If-Unmodified-Since";
     String value = missing ? "*" : byVersion ? etag : modified;
     AccountSync.Snapshot result = sendDocument(document, header, value);
-    if(result.code==412&&!missing&&!etag.isEmpty()&&etag.equals(probeRemote().etag)){
-      // 版本号明明没变却被拒，说明服务器不认这种条件头写法（格式问题，不是真的有新改动）。
-      // 此时云端内容确实没动，去掉条件重发一次是安全的。
-      result = sendDocument(document, null, null);
-    }
     if(result.code==412)throw new IOException("云端刚有新修改，本次未覆盖，请稍后重新同步");
     if(result.code!=200&&result.code!=201&&result.code!=204)throw new IOException("上传云端失败（HTTP "+result.code+"）");
-    // 有些服务器 PUT 不回 ETag；补一次 HEAD，否则下次同步只能全量下载才能判断云端是否变化。
-    String uploaded = result.etag.isEmpty() ? probeRemote().etag : result.etag;
-    return new AccountSync.Snapshot(result.code,null,uploaded);
+    // PUT 后再 HEAD 可能读到另一台设备的版本。缺 ETag 时留空，下次读取快照核对。
+    return result;
   }
   private JSONObject sync(String resolution) throws Exception {
     if(prefs.getString("username","").isEmpty()||prefs.getString("password","").isEmpty()||prefs.getString("account","").length()<8)throw new IOException("请先填写坚果云账号、应用密码和云端账号标识");

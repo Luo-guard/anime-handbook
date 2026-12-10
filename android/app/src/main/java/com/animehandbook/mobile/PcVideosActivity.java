@@ -33,12 +33,14 @@ import java.io.File;
  */
 public class PcVideosActivity extends Activity {
   private WebView web;
+  private Uri libraryUri;
 
   @Override
   protected void onCreate(Bundle saved) {
     super.onCreate(saved);
     String url = getIntent().getStringExtra("url");
     if (url == null) url = "";
+    libraryUri = Uri.parse(url);
 
     FrameLayout root = new FrameLayout(this);
     root.setBackgroundColor(Color.parseColor("#f6f7f3"));
@@ -57,6 +59,11 @@ public class PcVideosActivity extends Activity {
     web.addJavascriptInterface(new Bridge(), "AndroidVideos");
     web.setWebViewClient(new WebViewClient() {
       @Override
+      public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+        return !isLibraryAddress(request.getUrl());
+      }
+
+      @Override
       public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
         if (request.isForMainFrame()) showError(String.valueOf(error.getDescription()));
       }
@@ -73,6 +80,7 @@ public class PcVideosActivity extends Activity {
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     root.addView(bar, new FrameLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, 6));
+    MainActivity.applySystemInsets(root);
     setContentView(root);
 
     if (url.isEmpty()) {
@@ -80,6 +88,19 @@ public class PcVideosActivity extends Activity {
     } else {
       web.loadUrl(url);
     }
+  }
+
+  private boolean isLibraryAddress(Uri uri) {
+    String scheme = libraryUri.getScheme();
+    String host = libraryUri.getHost();
+    if ((!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) || host == null)
+      return false;
+    return scheme.equalsIgnoreCase(uri.getScheme()) && host.equalsIgnoreCase(uri.getHost())
+        && libraryUri.getPort() == uri.getPort();
+  }
+
+  private void showDownloadMessage(String message, int length) {
+    runOnUiThread(() -> Toast.makeText(this, message, length).show());
   }
 
   private void showError(String reason) {
@@ -122,11 +143,14 @@ public class PcVideosActivity extends Activity {
     @JavascriptInterface
     public boolean download(String url, String name) {
       try {
+        Uri source = Uri.parse(url);
+        if (!isLibraryAddress(source)) return false;
         String safe = name == null || name.trim().isEmpty() ? "video.mp4" : name.trim();
         for (String bad : new String[]{"\\", "/", ":", "*", "?", "\"", "<", ">", "|"}) {
           safe = safe.replace(bad, "_");
         }
-        DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+        if (safe.equals(".") || safe.equals("..")) safe = "video.mp4";
+        DownloadManager.Request request = new DownloadManager.Request(source);
         request.setTitle(safe);
         request.setDescription("来自电脑视频库");
         request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
@@ -139,10 +163,10 @@ public class PcVideosActivity extends Activity {
             (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
         if (manager == null) return false;
         manager.enqueue(request);
-        Toast.makeText(PcVideosActivity.this, "已开始下载：" + safe, Toast.LENGTH_SHORT).show();
+        showDownloadMessage("已开始下载：" + safe, Toast.LENGTH_SHORT);
         return true;
       } catch (Exception error) {
-        Toast.makeText(PcVideosActivity.this, "下载没起来：" + error.getMessage(), Toast.LENGTH_LONG).show();
+        showDownloadMessage("下载没有开始：" + error.getMessage(), Toast.LENGTH_LONG);
         return false;
       }
     }

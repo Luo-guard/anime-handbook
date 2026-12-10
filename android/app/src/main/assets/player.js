@@ -167,6 +167,7 @@
   }
   function stopUpscale() { modelGeneration++; model?.stop(); model = null; }
   function stopVideo() {
+    clearInterval(endTimer);
     stopUpscale();
     playbackGeneration++;
     mediaEvents?.abort();
@@ -267,7 +268,8 @@
   let offlineLines = null;
   let offlineTitle = "";
   function lineItems() {
-    if (offlineLines) return offlineLines.map(entry => ({ url: entry.url }));
+    const downloaded = offlineLines?.[index];
+    const offline = downloaded ? [{ url: downloaded.url, offline: true }] : [];
     const direct = (sources[linksKey()] || []).map(url => ({ url, group: linksKey(), saved: url }));
     const rules = (sources[linksKey(true)] || []).map(value => {
       const ep = episode();
@@ -275,17 +277,17 @@
         .replaceAll("{key}", encodeURIComponent(ep?.key || "01"));
       return {url:link(url), group:linksKey(true), saved:value, rule:true};
     }).filter(item => item.url);
-    return [...(local.get(key()) || []), ...direct, ...rules];
+    return [...offline, ...(local.get(key()) || []), ...direct, ...rules];
   }
   function refreshLines() {
     const list = lineItems();
     $("mpLine").replaceChildren(...list.map((item, i) => new Option(
-      item.file ? item.file.name : `${item.rule ? "分集规则" : "在线"} · ${new URL(item.url).hostname}`, i)));
+      item.offline ? "离线文件" : item.file ? item.file.name : `${item.rule ? "分集规则" : "在线"} · ${new URL(item.url).hostname}`, i)));
     $("mpLine").disabled = !list.length;
     line = Math.min(line, Math.max(0, list.length - 1));
     $("mpLine").value = line;
-    $("mpRemoveSource").disabled = !list[line];
-    $("mpOriginal").disabled = !list[line] || Boolean(list[line].file);
+    $("mpRemoveSource").disabled = !list[line] || Boolean(list[line].offline);
+    $("mpOriginal").disabled = !list[line] || Boolean(list[line].file || list[line].offline);
     return list;
   }
   function selectEpisode(next) {
@@ -338,10 +340,12 @@
 
   // ---------- 打开 / 关闭 ----------
   // 离线播放列表（手账整理目录扫描出来的番剧）：一次给全部分集，支持连播。
-  function showOffline(title, list) {
+  function showOffline(title, list, selectedIndex = 0) {
     if (!Array.isArray(list) || !list.length) { notice("这个文件夹里没有识别出可播放的视频"); return false; }
-    const mapped = list.map(entry => ({ url: link(entry.url) })).filter(entry => entry.url);
-    if (!mapped.length) { notice("视频地址不可用，请重新扫描离线目录"); return false; }
+    const mapped = list.map((entry, position) => ({ ...entry, position, url: link(entry?.url) })).filter(entry => entry.url);
+    const selected = mapped.findIndex(entry => entry.position === selectedIndex);
+    if (selected < 0) { notice("视频地址不可用，请重新扫描离线目录"); return false; }
+    if (!overlay.hidden) close();
     offlineTitle = title;
     offlineLines = mapped;
     const id = `offline:${title}`;
@@ -349,12 +353,12 @@
       id,
       name_cn: title,
       collection_type: 1,
-      episodes: JSON.stringify(list.map((entry, i) => ({
+      episodes: JSON.stringify(mapped.map((entry, i) => ({
         key: String(i + 1).padStart(2, "0"),
         display_label: entry.label || String(i + 1),
         type: 0,
       }))),
-    }, "01");
+    }, String(selected + 1).padStart(2, "0"));
     return true;
   }
 
@@ -534,10 +538,16 @@
     overlay.classList.add("mp-pip");
     host.pip(video.videoWidth, video.videoHeight);
   });
-  click("mpWatched", () => { if (anime && !$("mpWatched").disabled) { toggleEpisode(anime.id, episode().key); refreshWatched(); renderEpisodeGrid(); notice("已记录本集"); } });
+  click("mpWatched", () => {
+    if (!anime || $("mpWatched").disabled) return;
+    const saved = toggleEpisode(anime.id, episode().key);
+    refreshWatched();
+    renderEpisodeGrid();
+    if (saved) notice("已记录本集");
+  });
   click("mpMore", openMenu);
   click("mpFullscreen", () => immersive(!overlay.classList.contains("mp-fullscreen")));
-  click("mpReplay", () => { $("mpEndCard").hidden = true; video.currentTime = 0; play(); });
+  click("mpReplay", () => { clearInterval(endTimer); $("mpEndCard").hidden = true; video.currentTime = 0; play(); });
   click("mpEndNext", () => { clearInterval(endTimer); $("mpEndCard").hidden = true; if (index < episodes.length - 1) selectEpisode(index + 1); });
 
   // 长按快进按钮改步长（Kazumi 的做法）
@@ -643,7 +653,7 @@
   });
   click("mpRemoveSource", () => {
     const entry = lineItems()[line];
-    if (!entry) return;
+    if (!entry || entry.offline) return;
     if (entry.file) {
       local.set(key(), local.get(key()).filter(item => item !== entry));
       URL.revokeObjectURL(entry.url);
@@ -704,9 +714,7 @@
   let downloadTimer = 0;
   function downloadCurrentEpisode() {
     if (!host?.downloadStart) { notice("当前安装包不支持下载，请更新"); return; }
-    // 只允许 https（真机）与回环 http（预览/本地媒体服务）
-    const isLoopback = /^https?:\/\/(127\.0\.0\.1|localhost)(?::\d+)?\//i.test(source?.url || "");
-    if (!source || !(/^https:/i.test(source.url) || isLoopback)) { notice("先播放一集在线片源再下载"); return; }
+    if (offlineLines || !source || !/^https:/i.test(source.url)) { notice("先播放一集在线片源再下载"); return; }
     if (!anime && !offlineTitle) { notice("先播放一集在线片源再下载"); return; }
     const ep = episode();
     const title = anime ? name(anime) : ($("mpTitle").textContent.trim() || offlineTitle || "在线视频");
@@ -714,11 +722,12 @@
     host.downloadStart(JSON.stringify({
       id,
       url: source.url,
-      referer: source.rule ? "" : "",
+      referer: source.referer || "",
       title,
       animeId: Number(anime?.id) || 0,
       episode: ep?.display_label || ep?.key || "01",
       key: ep?.key || "01",
+      episodeType: ep ? episodeType(ep) : 0,
     }));
     $("mpMenuDownloadValue").textContent = "准备中…";
     notice("开始下载：" + (ep?.display_label || ep?.key || "本集"));
@@ -826,27 +835,27 @@
     mediaRootPicked(path) {
       window.HandbookMobile?.mediaRootPicked?.(path);
     },
-    playStandalone(url, title, label) {
+    playStandalone(url, title, label, referer = "", reuseCurrent = false) {
       const value = link(url);
       if (!value) { notice("这条规则没有给出可播放的 HTTPS 地址"); return false; }
-      if (overlay.hidden) {
+      if (overlay.hidden || offlineLines || !reuseCurrent) {
         show({
-          id: null,
+          id: `online:${title || value}`,
           name_cn: title || "在线播放",
-          episodes: JSON.stringify([{ key: "01", display_label: label || "正片", type: 0 }]),
-        }, "01");
+          episodes: JSON.stringify([{ key: label || "01", display_label: label || "正片", type: 0 }]),
+        }, label || "01");
         closeAll();
       }
-      return this.playUrl(value, label);
+      return this.playUrl(value, label, referer);
     },
-    playUrl(url, label) {
+    playUrl(url, label, referer = "") {
       const value = link(url);
       if (!value) { notice("这条规则没有给出可播放的 HTTPS 地址"); return false; }
       const group = linksKey();
       sources[group] = [value, ...(sources[group] || []).filter(item => item !== value)];
       write("sources", sources);
       line = 0;
-      loadLine(refreshLines()[line]);
+      loadLine({ ...refreshLines()[line], referer });
       if (label) notice(`正在播放：${label}`);
       return true;
     },

@@ -46,7 +46,7 @@ async function main() {
     });
 
     await page.goto("http://mobile.test/");
-    assert.equal(await page.locator(".quick").count(), 2, "收藏页应有「本机视频」和「规则找片源」");
+    assert.deepEqual(await page.locator(".quick-text").allTextContents(), ["本机视频", "找片源", "找番"]);
 
     // 1) 设置页：分组齐全，版本来自原生
     await page.locator('nav [data-page="settings"]').click();
@@ -91,7 +91,7 @@ async function main() {
     assert.ok((await page.locator("#app").innerText()).includes("坚果云同步"), "返回后应回到设置页");
 
     // 6) 规则仓库：装一条 → 已安装里能停用/启用
-    await page.locator('nav [data-page="rules"]').click();
+    await page.getByRole('button', { name: /规则与片源/ }).click();
     await page.locator('[data-rule-tab="repo"]').click();
     await page.locator("#mpRuleRefresh").click();
     await page.waitForFunction(() => document.querySelectorAll("#mpRuleRepo [data-install]").length === 1);

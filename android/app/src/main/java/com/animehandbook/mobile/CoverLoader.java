@@ -32,7 +32,7 @@ final class CoverLoader {
     synchronized (this) {
       if (cached.isFile()) {
         cached.setLastModified(System.currentTimeMillis());
-        try (InputStream in = new FileInputStream(cached)) { return in.readAllBytes(); }
+        try (InputStream in = new FileInputStream(cached)) { return StreamIO.read(in, 8 * 1024 * 1024); }
       }
     }
     byte[] data = null;

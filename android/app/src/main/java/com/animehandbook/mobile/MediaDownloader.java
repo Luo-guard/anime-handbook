@@ -5,12 +5,10 @@ import android.os.Build;
 
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
@@ -37,7 +35,9 @@ import java.util.regex.Pattern;
 final class MediaDownloader {
   interface Listener { void onState(JSONObject state); }
 
-  private static final Pattern EPISODE_NUMBER = Pattern.compile("(\\d{1,4})");
+  private static final Pattern EPISODE_NUMBER = Pattern.compile(
+      "(?i)^\\s*(?:(?:本篇|特别篇|预告|其他|OP|ED|SP|OVA|PV|MAD|第)\\s*)?(\\d{1,4})(\\.\\d+)?(?:\\s*[集话話])?(?=\\s|$|[:：·])");
+  private static final String[] EPISODE_TYPES = {"", "SP", "OP", "ED", "PV", "MAD", "其他"};
 
   private final Context context;
   private final LocalMediaServer server;
@@ -60,13 +60,13 @@ final class MediaDownloader {
   }
 
   void start(String id, String url, String referer, String animeTitle, int animeId,
-             String episodeLabel, String episodeKey) {
+             String episodeLabel, String episodeKey, int episodeType) {
     if (id == null || id.isEmpty() || url == null || url.isEmpty()) return;
     if (running.putIfAbsent(id, Boolean.TRUE) != null) return;   // 同一集不重复下载
     cancelled.remove(id);
     queue.execute(() -> {
       try {
-        download(id, url, referer, animeTitle, animeId, episodeLabel, episodeKey);
+        download(id, url, referer, animeTitle, animeId, episodeLabel, episodeKey, episodeType);
       } catch (Exception error) {
         if (isCancelled(id)) emit(id, animeTitle, episodeLabel, "cancelled", 0, "已取消下载");
         else emit(id, animeTitle, episodeLabel, "error", 0, friendly(error));
@@ -78,27 +78,33 @@ final class MediaDownloader {
   }
 
   void cancel(String id) {
-    if (id == null) return;
+    if (id == null || !running.containsKey(id)) return;
     cancelled.put(id, Boolean.TRUE);
   }
 
   private boolean isCancelled(String id) { return cancelled.containsKey(id); }
+  private void checkCancelled(String id) throws IOException {
+    if (isCancelled(id)) throw new java.io.InterruptedIOException("已取消下载");
+  }
 
   private void download(String id, String url, String referer, String animeTitle, int animeId,
-                        String episodeLabel, String episodeKey) throws Exception {
+                        String episodeLabel, String episodeKey, int episodeType) throws Exception {
+    checkCancelled(id);
     emit(id, animeTitle, episodeLabel, "start", 0, "准备下载…");
     String cleaned = safeName(animeTitle, "未命名");
     String dirName = animeId > 0 ? cleaned + " [bgm-" + animeId + "]" : cleaned;
     File dir = new File(root(), dirName);
     if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("无法创建下载目录");
 
-    String baseName = cleaned + " - " + episodeNumber(episodeLabel, episodeKey);
+    String baseName = cleaned + " - " + episodeFileLabel(episodeLabel, episodeKey, episodeType);
     boolean hls = url.toLowerCase(Locale.ROOT).contains(".m3u8");
 
     if (!hls) {
-      File target = new File(dir, baseName + extension(url));
-      downloadFile(id, animeTitle, episodeLabel, new URI(url), referer, target, -1, 0);
-      if (isCancelled(id)) { deleteQuietly(target); return; }
+      String suffix = extension(url);
+      if (!suffix.equals(".webm") && !suffix.equals(".mkv") && !suffix.equals(".m4v")) suffix = ".mp4";
+      File target = new File(dir, baseName + suffix);
+      if (!target.isFile() || target.length() <= 0)
+        downloadFile(id, animeTitle, episodeLabel, new URI(url), referer, target);
       String token = server.registerFile(target, guessMime(target.getName()));
       emitDone(id, animeTitle, episodeLabel, target, token);
       return;
@@ -106,19 +112,25 @@ final class MediaDownloader {
 
     // HLS：整目录保存，播放列表重写成分片文件名
     File hlsDir = new File(dir, baseName + ".hls");
-    if (hlsDir.isDirectory()) deleteTree(hlsDir);
-    if (!hlsDir.mkdirs()) throw new IOException("无法创建分集目录");
-    String playlist = fetchText(new URI(url), referer);
-    if (playlist.contains("#EXT-X-STREAM-INF")) {
-      URI variant = firstVariant(playlist, new URI(url));
-      if (variant == null) throw new IOException("播放列表里没有可用的清晰度");
-      playlist = fetchText(variant, referer);
-      url = variant.toString();
+    String existing = server.registerDir(hlsDir);
+    if (existing != null) {
+      emitDone(id, animeTitle, episodeLabel, hlsDir, existing);
+      return;
     }
-    String rewritten = downloadPlaylist(id, animeTitle, episodeLabel, playlist, new URI(url), referer, hlsDir);
-    if (isCancelled(id)) { deleteTree(hlsDir); return; }
-    File playlistFile = new File(hlsDir, "playlist.m3u8");
-    writeText(playlistFile, rewritten);
+    File staging = java.nio.file.Files.createTempDirectory(dir.toPath(), ".download-").toFile();
+    try {
+      Playlist playlist = fetchPlaylist(new URI(url), referer);
+      if (playlist.text.contains("#EXT-X-STREAM-INF")) {
+        URI variant = firstVariant(playlist.text, playlist.address);
+        if (variant == null) throw new IOException("播放列表里没有可用的清晰度");
+        playlist = fetchPlaylist(variant, referer);
+      }
+      String rewritten = downloadPlaylist(id, animeTitle, episodeLabel, playlist.text, playlist.address, referer, staging);
+      checkCancelled(id);
+      writeText(new File(staging, "playlist.m3u8"), rewritten);
+      if (hlsDir.isDirectory()) deleteTree(hlsDir); // Only an incomplete old download reaches here.
+      if (!staging.renameTo(hlsDir)) throw new IOException("无法保存下载的分集");
+    } finally { deleteTree(staging); }
     String token = server.registerDir(hlsDir);
     if (token == null) throw new IOException("下载结果不完整，请重试");
     emitDone(id, animeTitle, episodeLabel, hlsDir, token);
@@ -127,66 +139,80 @@ final class MediaDownloader {
   /** 下载媒体播放列表里的分片与 init/key，返回重写后的播放列表文本。 */
   private String downloadPlaylist(String id, String title, String label, String playlist,
                                   URI base, String referer, File dir) throws Exception {
+    if (!playlist.contains("#EXT-X-ENDLIST") && !playlist.contains("#EXT-X-PLAYLIST-TYPE:VOD"))
+      throw new IOException("当前线路还未提供完整点播列表");
+    if (playlist.contains("#EXT-X-BYTERANGE:") || playlist.contains("BYTERANGE="))
+      throw new IOException("当前线路使用字节范围分片，请换线下载");
     List<String> segments = new ArrayList<>();
+    int count = 0;
     for (String line : playlist.split("\\r?\\n")) {
+      checkCancelled(id);
       String trimmed = line.trim();
       if (trimmed.isEmpty() || trimmed.startsWith("#EXT-X-ENDLIST")) { segments.add(line); continue; }
       if (trimmed.startsWith("#EXT-X-MAP:")) {
-        segments.add(rewriteAttribute(id, title, label, trimmed, base, referer, dir, "init", ".mp4"));
+        segments.add(rewriteAttribute(id, title, label, trimmed, base, referer, dir, "init_" + segments.size(), ".mp4"));
         continue;
       }
       if (trimmed.startsWith("#EXT-X-KEY:")) {
         if (trimmed.toUpperCase(Locale.ROOT).contains("METHOD=NONE")) { segments.add(line); continue; }
-        segments.add(rewriteAttribute(id, title, label, trimmed, base, referer, dir, "key", ".key"));
+        if (!trimmed.contains("METHOD=AES-128") || trimmed.contains("KEYFORMAT=") && !trimmed.contains("KEYFORMAT=\"identity\""))
+          throw new IOException("当前线路的加密方式不支持离线播放");
+        segments.add(rewriteAttribute(id, title, label, trimmed, base, referer, dir, "key_" + segments.size(), ".key"));
         continue;
       }
       if (trimmed.startsWith("#")) { segments.add(line); continue; }
       String name = String.format(Locale.ROOT, "seg_%04d%s", segments.size(), extension(trimmed));
       segments.add(name);
-      downloadFile(id, title, label, base.resolve(trimmed), referer, new File(dir, name), -1, 0);
-      if (isCancelled(id)) return "";
+      downloadFile(id, title, label, base.resolve(trimmed), referer, new File(dir, name));
+      count++;
     }
+    if (count == 0) throw new IOException("播放列表里没有分片");
     return String.join("\n", segments) + "\n";
   }
 
   private String rewriteAttribute(String id, String title, String label, String line, URI base,
                                   String referer, File dir, String prefix, String fallbackExt) throws Exception {
     Matcher uri = Pattern.compile("URI=\"([^\"]+)\"").matcher(line);
-    if (!uri.find()) return line;
+    if (!uri.find()) throw new IOException("片源列表缺少初始化文件或密钥地址");
     String raw = uri.group(1);
-    String name = prefix + extension(raw.isEmpty() ? fallbackExt : raw);
-    downloadFile(id, title, label, base.resolve(raw), referer, new File(dir, name), -1, 0);
+    String name = prefix + fallbackExt;
+    downloadFile(id, title, label, base.resolve(raw), referer, new File(dir, name));
     return line.replace("URI=\"" + raw + "\"", "URI=\"" + name + "\"");
   }
 
   private void downloadFile(String id, String title, String label, URI source, String referer,
-                            File target, long expected, long alreadyBytes) throws Exception {
-    if (isCancelled(id)) return;
+                            File target) throws Exception {
+    checkCancelled(id);
     File part = new File(target.getParentFile(), target.getName() + ".part");
     HttpURLConnection connection = open(source, referer);
     long total = connection.getContentLengthLong();
-    try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(part)) {
-      byte[] buffer = new byte[128 * 1024];
-      long written = 0;
-      long lastEmit = 0;
-      int read;
-      while ((read = input.read(buffer)) >= 0) {
-        if (isCancelled(id)) { output.close(); deleteQuietly(part); return; }
-        output.write(buffer, 0, read);
-        written += read;
-        long now = System.currentTimeMillis();
-        if (now - lastEmit > 400 && total > 0) {
-          lastEmit = now;
-          emit(id, title, label, "downloading", (int) Math.min(99L, written * 100 / total), "正在下载 " + percentText(written, total));
+    try {
+      String mime = connection.getContentType();
+      if (mime != null && mime.toLowerCase(Locale.ROOT).matches("(text/html|application/(json|xhtml\\+xml)).*"))
+        throw new IOException("片源返回提示页面，没有返回视频");
+      try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(part)) {
+        byte[] buffer = new byte[128 * 1024];
+        long written = 0;
+        long lastEmit = 0;
+        int read;
+        while ((read = input.read(buffer)) >= 0) {
+          checkCancelled(id);
+          output.write(buffer, 0, read);
+          written += read;
+          long now = System.currentTimeMillis();
+          if (now - lastEmit > 400 && total > 0) {
+            lastEmit = now;
+            emit(id, title, label, "downloading", (int) Math.min(99L, written * 100 / total), "正在下载 " + percentText(written, total));
+          }
         }
+        if (written == 0 || total >= 0 && written != total) throw new IOException("下载文件不完整，请重试");
       }
+      checkCancelled(id);
+      if (!part.renameTo(target)) throw new IOException("无法保存下载文件");
     } finally {
       connection.disconnect();
+      deleteQuietly(part);
     }
-    if (isCancelled(id)) { deleteQuietly(part); return; }
-    if (part.length() <= 0) { deleteQuietly(part); throw new IOException("下载到的文件是空的"); }
-    if (target.exists()) deleteQuietly(target);
-    if (!part.renameTo(target)) { copyFile(part, target); deleteQuietly(part); }
   }
 
   private HttpURLConnection open(URI uri, String referer) throws Exception {
@@ -199,23 +225,32 @@ final class MediaDownloader {
     connection.setRequestProperty("User-Agent",
       "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + ") AnimeHandbook/" + appVersion());
     if (referer != null && !referer.isEmpty()) connection.setRequestProperty("Referer", referer);
-    int code = connection.getResponseCode();
-    if (code < 200 || code >= 300) throw new IOException("片源返回 " + code + "，可能已过期");
-    return connection;
+    try {
+      int code = connection.getResponseCode();
+      if (code != 200) throw new IOException("片源返回 " + code + "，可能已过期");
+      return connection;
+    } catch (IOException error) {
+      connection.disconnect();
+      throw error;
+    }
   }
 
-  private String fetchText(URI uri, String referer) throws Exception {
+  private static final class Playlist {
+    final String text;
+    final URI address;
+    Playlist(String text, URI address) { this.text = text; this.address = address; }
+  }
+
+  private Playlist fetchPlaylist(URI uri, String referer) throws Exception {
     HttpURLConnection connection = open(uri, referer);
-    StringBuilder text = new StringBuilder();
-    try (BufferedReader reader = new BufferedReader(
-      new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
-      String line;
-      while ((line = reader.readLine()) != null) text.append(line).append('\n');
+    try {
+      String text = StreamIO.readText(connection.getInputStream(), 4 * 1024 * 1024);
+      if (text.startsWith("\uFEFF")) text = text.substring(1);
+      if (!text.trim().startsWith("#EXTM3U")) throw new IOException("片源未返回有效播放列表");
+      return new Playlist(text, connection.getURL().toURI());
     } finally {
       connection.disconnect();
     }
-    if (text.length() == 0) throw new IOException("播放列表是空的");
-    return text.toString();
   }
 
   private URI firstVariant(String playlist, URI base) {
@@ -275,18 +310,22 @@ final class MediaDownloader {
   private static String safeName(String value, String fallback) {
     String text = value == null ? "" : value.trim();
     text = text.replaceAll("[\\\\/:*?\"<>|]", "_").replaceAll("\\s+", " ").trim();
-    if (text.isEmpty()) text = fallback;
+    if (text.isEmpty() || text.equals(".") || text.equals("..")) text = fallback;
     return text.length() > 60 ? text.substring(0, 60).trim() : text;
   }
 
-  private static String episodeNumber(String label, String key) {
+  static String episodeFileLabel(String label, String key, int type) {
     String source = (label != null && !label.isEmpty()) ? label : (key == null ? "01" : key);
     Matcher matcher = EPISODE_NUMBER.matcher(source);
-    if (matcher.find()) {
-      int value = Integer.parseInt(matcher.group(1));
-      return String.format(Locale.ROOT, "%02d", value);
+    if (!matcher.find()) return safeName(source, "01");
+    String number = String.format(Locale.ROOT, "%02d", Integer.parseInt(matcher.group(1)))
+        + (matcher.group(2) == null ? "" : matcher.group(2));
+    if (type == 0) {
+      String prefix = source.substring(0, matcher.start(1)).trim();
+      if (!prefix.isEmpty() && !prefix.equals("第") && !prefix.equals("本篇")) return prefix + " " + number;
+      return number;
     }
-    return safeName(source, "01").replaceAll("\\s+", "");
+    return (type > 0 && type < EPISODE_TYPES.length ? EPISODE_TYPES[type] : "其他") + " " + number;
   }
 
   private static String extension(String urlOrName) {
@@ -305,15 +344,6 @@ final class MediaDownloader {
     if (lower.endsWith(".webm")) return "video/webm";
     if (lower.endsWith(".mkv")) return "video/x-matroska";
     return "video/mp4";
-  }
-
-  private static void copyFile(File from, File to) throws IOException {
-    try (InputStream input = new java.io.FileInputStream(from);
-         FileOutputStream output = new FileOutputStream(to)) {
-      byte[] buffer = new byte[128 * 1024];
-      int read;
-      while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
-    }
   }
 
   private static void writeText(File target, String text) throws IOException {

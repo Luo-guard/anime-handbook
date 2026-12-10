@@ -1,8 +1,8 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>动漫手账</title><link rel="stylesheet" href="style.css"></head><body>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f7f5fb"><title>动漫手账</title><link rel="stylesheet" href="style.css"></head><body>
 <header class="app-bar">
   <div class="brand">
     <span class="brand-mark" aria-hidden="true">手</span>
-    <div class="brand-text"><small>ANIME HANDBOOK</small><h1>动漫手账</h1></div>
+    <div class="brand-text"><h1>动漫手账</h1></div>
   </div>
   <button id="sync" class="app-action" type="button" aria-label="同步">
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19.6 12a7.6 7.6 0 0 1-13 5.3M4.4 12a7.6 7.6 0 0 1 13-5.3"/><path d="M4.4 17.3v-4.4h4.4M19.6 6.7v4.4h-4.4"/></svg>
@@ -60,7 +60,7 @@
   </div>
   <div class="page-body">
     <div class="find-bar">
-      <label class="search-input"><input id="findQuery" type="search" placeholder="输入番剧名，例如「葬送的芙莉莲」" autocomplete="off" /><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></span></label>
+      <label class="search-input"><input id="findQuery" name="query" type="search" aria-label="Bangumi 番剧搜索" placeholder="搜索番剧，例如「葬送的芙莉莲」…" autocomplete="off" /><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></span></label>
       <button type="button" id="findSubmit">搜索</button>
     </div>
     <div id="findResults" class="find-list"></div>
