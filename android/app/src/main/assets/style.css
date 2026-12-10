@@ -951,11 +951,19 @@ body.page-open { overflow: hidden; }
 .status-row { display: flex; gap: 8px; padding: 12px 4px 0; overflow-x: auto; }
 .status-row .chip { flex: 0 0 auto; }
 
-/* 三个快捷入口：竖排，避免挤成一团 */
-.quick-row { grid-template-columns: repeat(3, 1fr); }
-.quick { flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 11px; }
-.quick-text { font-size: 13px; }
-.quick-text small { display: block; margin-top: 2px; font-size: 11px; line-height: 1.35; }
+/* 三个快捷入口：并排胶囊（图标 + 文字一行），三个视觉重量一致 */
+.quick-row { grid-template-columns: repeat(3, 1fr); gap: 7px; margin-bottom: 16px; }
+.quick {
+  flex-direction: row; align-items: center; justify-content: center; gap: 6px;
+  height: 42px; padding: 0 8px; border-radius: 12px; min-width: 0;
+  box-shadow: none;
+}
+.quick-icon { width: 18px; height: 18px; border-radius: 5px; }
+.quick-icon svg { width: 11px; height: 11px; }
+.quick-text {
+  font-size: 12px; font-weight: 600; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 /* 搜索框聚焦时别用浏览器默认的黑色轮廓 */
 .search-input input:focus { outline: none; box-shadow: 0 0 0 2px rgba(123, 97, 168, .28); }

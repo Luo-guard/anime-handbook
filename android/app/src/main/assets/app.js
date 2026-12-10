@@ -245,9 +245,9 @@ function home(){
  for(const item of animes()){const type=Number(item.collection_type);if(item.active!==0&&type)counts[type]=(counts[type]||0)+1}
  app.innerHTML=`
  <div class="quick-row">
-  <button class="quick" onclick="openOfflinePage()"><span class="quick-icon">${ICON.play}</span><span class="quick-text">本机视频<small>手账离线媒体库</small></span></button>
-  <button class="quick" onclick="openRulesPage()"><span class="quick-icon">${ICON.rule}</span><span class="quick-text">规则找片源<small>按番名搜站点</small></span></button>
-  <button class="quick" onclick="openFindPage()"><span class="quick-icon">${ICON.search}</span><span class="quick-text">找番<small>搜索并加入收藏</small></span></button>
+  <button class="quick" type="button" onclick="openOfflinePage()"><span class="quick-icon">${ICON.play}</span><span class="quick-text">本机视频</span></button>
+  <button class="quick" type="button" onclick="openRulesPage()"><span class="quick-icon">${ICON.rule}</span><span class="quick-text">找片源</span></button>
+  <button class="quick" type="button" onclick="openFindPage()"><span class="quick-icon">${ICON.search}</span><span class="quick-text">找番</span></button>
  </div>
  <div class="section-title"><h2>${label}</h2>
   <div class="list-tools">

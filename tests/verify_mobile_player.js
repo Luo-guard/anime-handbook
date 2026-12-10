@@ -249,7 +249,7 @@ async function main() {
     // 14) 规则：底部导航已只剩 收藏/记录/设置；规则从收藏页的「规则找片源」进入
     assert.deepEqual(await page.locator("nav button").evaluateAll(nodes => nodes.map(n => n.dataset.page)),
       ["home", "schedule", "records", "stats", "settings"], "底部导航应为 收藏/周表/记录/统计/设置");
-    await page.locator(".quick-row .quick", { hasText: "规则找片源" }).click();
+    await page.locator(".quick-row .quick", { hasText: "找片源" }).click();
     await page.locator("#rulesPage").waitFor();
     await page.locator('[data-rule-tab="repo"]').click();
     await page.locator("#mpRuleRefresh").click();
