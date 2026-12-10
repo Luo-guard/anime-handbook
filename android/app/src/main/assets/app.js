@@ -510,56 +510,132 @@ function scheduleSubText(){
  return days>=7?`数据截至 ${stamp}（已 ${days} 天没更新，建议连电脑刷新）`:`数据截至 ${stamp}`;
 }
 
-function scheduleDayBlock(day){
- const now=new Date();
- const today=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
- const isToday=day.date===today;
- const label=day.date?day.date.slice(5).replace('-','/'):'';
- const rows=(day.items||[]).map(item=>`
-  <div class="sch-row${item.mine?' is-mine':''}">
-   <span class="sch-time">${esc(item.t||'--:--')}</span>
-   <span class="sch-title">${esc(item.title)}${item.delayed?' <em>延期</em>':''}</span>
-   ${item.mine?'<span class="sch-badge">在追</span>':''}
-  </div>`).join('');
- if(!rows)return '';
- return `<section class="sch-day${isToday?' is-today':''}">
-  <header><b>${WEEKDAY_NAMES[day.day-1]}</b><small>${label}</small>${isToday?'<em>今天</em>':''}</header>
-  ${rows}
- </section>`;
+let scheduleDay = 0;   // 1..7：选中哪一天；0 表示还没选（打开时默认今天）
+
+function scheduleProgress(bgm) {
+  if (!bgm) return '';
+  const anime = animes().find(item => Number(item.id) === Number(bgm));
+  if (!anime) return '';
+  const done = arrayValue(anime.watched_episodes).length;
+  const total = Number(anime.episode_count) || episodeList(anime).length || 0;
+  return total ? `${done} / ${total}` : '';
 }
 
-function renderSchedule(){
- const week=currentWeekKey();
- const cached=cachedWeek(week);
- let data=scheduleData||(cached?cached.data:null);
- if(data&&scheduleMineOnly){
-  data={...data,days:(data.days||[]).map(day=>({...day,items:(day.items||[]).filter(item=>item.mine)}))};
- }
- const [year,wk]=week.split('-W');
- const head=`<div class="page-title-bar"><h2>周表</h2><p>${esc(scheduleSubText())}</p></div>
-  <div class="sch-tabs"><button type="button" class="${scheduleMineOnly?'':'on'}" onclick="if(scheduleMineOnly)toggleScheduleMine()">全部新番</button><button type="button" class="${scheduleMineOnly?'on':''}" onclick="if(!scheduleMineOnly)toggleScheduleMine()">只看在追</button></div>
-  <div class="week-bar">
-   <button type="button" data-week="${shiftWeek(week,-1)}" aria-label="上一周">‹</button>
-   <div class="week-label"><b>${year} 第 ${Number(wk)} 周</b><small>${data?`${(data.days||[]).reduce((n,d)=>n+(d.items||[]).length,0)} 部`:'—'}</small></div>
-   <button type="button" data-week="${shiftWeek(week,1)}" aria-label="下一周">›</button>
-  </div>`;
- let body='';
- if(scheduleLoading&&!data)body='<div class="empty">正在从电脑读取周表…</div>';
- else if(!data)body=`<div class="empty">${esc(scheduleError||'这条周还没缓存')}<br>连上电脑后再打开一次，或点上面的箭头换一周。</div>`;
- else{
-  const blocks=(data.days||[]).map(scheduleDayBlock).join('');
-  body=blocks||'<div class="empty">这一周没有排期数据。</div>';
-  if(scheduleError&&!cached)body=`<p class="hint is-error">${esc(scheduleError)}</p>`+body;
- }
- app.innerHTML=head+body;
- app.querySelectorAll('[data-week]').forEach(button=>button.onclick=()=>{
-  scheduleWeek=button.dataset.week;
-  scheduleData=null;
-  scheduleError='';
-  writeLocal('mobile-player:schedule-week',scheduleWeek);
-  renderSchedule();
-  loadSchedule(scheduleWeek);
- });
+function scheduleRow(item) {
+  const mine = Number(item.mine) > 0;
+  const progress = scheduleProgress(item.bgm);
+  const sub = mine ? (progress ? `在追 · ${progress}` : '在追') : '未收藏';
+  return `<button class="sch-row${mine ? ' is-mine' : ''}" type="button"
+    data-bgm="${item.bgm || ''}" data-title="${esc(item.title)}" data-mine="${mine ? 1 : 0}">
+    <span class="sch-time">${esc(item.t || '--:--')}</span>
+    <span class="sch-main"><b>${esc(item.title)}</b><small>${esc(sub)}</small></span>
+    <span class="sch-go" aria-hidden="true">${mine ? '›' : '＋'}</span>
+  </button>`;
+}
+
+function openScheduleRow(button) {
+  const bgm = Number(button.dataset.bgm || 0);
+  const mine = button.dataset.mine === '1';
+  if (mine && bgm) { openAnime(bgm); return; }
+  // 不在收藏里：去「找番」并带上番名，顺手能加收藏
+  openFindPage();
+  const input = document.querySelector('#findQuery');
+  if (input) {
+    input.value = button.dataset.title || '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+
+function renderSchedule() {
+  const week = currentWeekKey();
+  const cached = cachedWeek(week);
+  let data = scheduleData || (cached ? cached.data : null);
+  const [year, wk] = week.split('-W');
+  const mineOnly = scheduleMineOnly;
+  let days = (data && data.days) || [];
+  if (data && mineOnly) {
+    days = days.map(day => ({ ...day, items: (day.items || []).filter(item => item.mine > 0) }));
+  }
+  const todayNo = new Date().getDay() || 7;
+  const isThisWeek = week === isoWeekKey(new Date());
+  // 打开就停在今天；翻到别的周时从周一开始
+  const active = scheduleDay || (isThisWeek ? todayNo : 1);
+  const current = days.find(day => Number(day.day) === active) || { day: active, date: '', items: [] };
+  const mineCount = days.reduce((sum, day) => sum + (day.items || []).filter(item => item.mine > 0).length, 0);
+  const range = data && data.monday
+    ? `${data.monday.slice(5).replace('-', '/')}–${(() => {
+        const base = new Date(data.monday);
+        base.setDate(base.getDate() + 6);
+        return `${String(base.getMonth() + 1).padStart(2, '0')}/${String(base.getDate()).padStart(2, '0')}`;
+      })()}`
+    : '';
+  const weekdayLabel = WEEKDAY_NAMES[active - 1];
+  const rows = (current.items || []).map(scheduleRow).join('');
+  const nextDay = days.find(day => Number(day.day) > active && (day.items || []).length);
+  const todayBlock = active === todayNo && isThisWeek ? '今天' : weekdayLabel;
+
+  const head = `<div class="sch-head">
+    <div class="sch-head-text">
+      <b>周表</b>
+      <small>${esc(`${year} 第 ${Number(wk)} 周`)}${range ? ` · ${esc(range)}` : ''}${data ? ` · 在追 ${mineCount} 部` : ''}</small>
+    </div>
+    <button type="button" class="sch-filter${mineOnly ? ' on' : ''}" onclick="toggleScheduleMine()">${mineOnly ? '只看在追' : '全部新番'}<em>▾</em></button>
+    <button type="button" class="sch-refresh" data-refresh aria-label="刷新周表" onclick="loadSchedule(currentWeekKey())">↻</button>
+  </div>
+  <div class="sch-week">
+    <button type="button" data-week="${shiftWeek(week, -1)}" aria-label="上一周">‹</button>
+    <span>${esc(weekdayLabel)} · ${esc(current.date ? current.date.slice(5).replace('-', '/') : '—')}</span>
+    <button type="button" data-week="${shiftWeek(week, 1)}" aria-label="下一周">›</button>
+  </div>
+  <div class="sch-days">${days.map(day => {
+    const on = Number(day.day) === active;
+    const isToday = isThisWeek && Number(day.day) === todayNo;
+    return `<button type="button" class="sch-daychip${on ? ' on' : ''}${isToday ? ' is-today' : ''}" data-day="${day.day}">
+      <span>${isToday ? '今天' : WEEKDAY_NAMES[Number(day.day) - 1].slice(1)}</span>
+      <b>${day.date ? day.date.slice(8).replace(/^0/, '') : '–'}</b>
+    </button>`;
+  }).join('')}</div>`;
+
+  let body = '';
+  if (scheduleLoading && !data) body = '<div class="empty">正在从电脑读取周表…</div>';
+  else if (!data) body = `<div class="empty">${esc(scheduleError || '这条周还没缓存')}<br>连上电脑后再打开一次，或点上面的箭头换一周。</div>`;
+  else if (!rows) body = `<div class="empty">${esc(todayBlock)}没有${mineOnly ? '在追的番' : '更新的番'}。<br>${nextDay ? `下一天有 ${(nextDay.items || []).length} 部。` : '这一周就这样了。'}</div>`;
+  else body = `<div class="sch-list">${rows}</div>`;
+
+  const tail = nextDay
+    ? `<button type="button" class="sch-next" data-jump="${nextDay.day}">${WEEKDAY_NAMES[Number(nextDay.day) - 1]} · ${(nextDay.items || []).length} 部 ›</button>`
+    : '';
+  app.innerHTML = head + body + tail;
+  if (data && current.items && current.items.length) {
+    app.querySelectorAll('.sch-row').forEach(button => { button.onclick = () => openScheduleRow(button); });
+  }
+  app.querySelectorAll('[data-day]').forEach(chip => {
+    chip.onclick = () => {
+      scheduleDay = Number(chip.dataset.day);
+      renderSchedule();
+    };
+  });
+  app.querySelectorAll('[data-week]').forEach(button => {
+    button.onclick = () => {
+      scheduleWeek = button.dataset.week;
+      scheduleDay = 0;
+      scheduleData = null;
+      scheduleError = '';
+      writeLocal('mobile-player:schedule-week', scheduleWeek);
+      renderSchedule();
+      loadSchedule(scheduleWeek);
+    };
+  });
+  const jump = app.querySelector('[data-jump]');
+  if (jump) jump.onclick = () => {
+    scheduleDay = Number(jump.dataset.jump);
+    renderSchedule();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  // 选中的那天挪到星期条中间，省得自己滑
+  const strip = app.querySelector('.sch-days');
+  const chip = strip && strip.querySelector('.sch-daychip.on');
+  if (strip && chip) strip.scrollLeft = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
 }
 
 async function loadSchedule(week,quiet){
