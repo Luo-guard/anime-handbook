@@ -31,7 +31,6 @@ assert(downloadLabel > 0 && downloadLabel < siteAt, '下载分组标题要在两
 assert(html.indexOf('>番剧<', menuAt) > siteAt, '「番剧」分组要独立于下载分组');
 
 // 4) 交互接线：点下载先选集；单集走原接口，多集走批量接口。
-assert(source.includes('$("#onlinePlayerDownload").addEventListener("click", openDownloadSheet)'), '下载按钮没有打开选集');
 assert(source.includes('"/api/offline/web-download-batch"'), '没有走批量下载接口');
 assert(source.includes('"/api/offline/web-download"'), '单集接口丢了');
 assert(source.includes('episode_key: `0:${row.number}`') && source.includes('episode_id: row.id'), '批量请求缺少集号与片源集 ID');
@@ -66,6 +65,7 @@ window.api = async (url) => {
 window.escapeHtml = (v) => String(v ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 window.episodeStorageKey = (k) => (typeof k === 'string' ? k : (k && k.key) || '');
 window.storedEpisodeName = () => '';
+window.storedPlaybackEpisodeName = () => '';
 `;
 
 const pickerDom = `
@@ -126,6 +126,51 @@ const pickerDom = `
       return document.querySelector('#onlinePlaybackPickerTitle').textContent;
     });
     assert.equal(playMode, '播放来源');
+
+    await page.goto('about:blank');
+    await page.setContent(html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ''));
+    await page.addScriptTag({ content: stubs + source });
+    await page.evaluate(async () => {
+      const episodes = [
+        { id: 'ep1', number: '1', title: '第一集', url: 'https://example.invalid/1' },
+        { id: 'short', number: '', title: '缺集号' },
+        { id: 'ep2', number: '2', title: '第二集', url: 'https://example.invalid/2' },
+      ];
+      const source = { id: 'line', name: '测试线路', episodes };
+      const anime = { id: 9, display_name: '测试番', episodes: [{ key: '0:1' }, { key: '0:2' }] };
+      state.animes = [anime];
+      window.offlineView = {};
+      for (const name of ['pcResetVideo', 'clearSubtitleSession', 'pcSetTitle', 'pcSetPlaybackState',
+        'pcRefreshEpisodes', 'dmLoadFor', 'pcLoadVideo', 'openOfflinePlayerDialog']) window[name] = () => {};
+      window.api = async (url, options) => {
+        if (url.startsWith('/api/playback/catalogue')) return { id: 'site', rule: 'demo', title: '测试番', sources: [source] };
+        if (url.startsWith('/api/playback/play')) return { url: '/api/playback/stream/test/main', format: 'file' };
+        if (url.startsWith('/api/offline/state')) return {
+          jobs: [{ source_kind: 'web', status: 'failed', episode_key: '0:2' }], ready_episodes: [],
+        };
+        if (url === '/api/offline/web-download-batch') {
+          window.queuedDownload = JSON.parse(options.body);
+          return { queued: 1, jobs: [] };
+        }
+        return {};
+      };
+      document.dispatchEvent(new Event('DOMContentLoaded'));
+      document.querySelector('#jumpHistoryModal').showModal();
+      await window.onlinePlayback.resume({ animeId: 9, providerId: 'site', sourceId: 'line', episodeId: 'ep1', rule: 'demo' });
+      document.querySelector('#jumpHistoryModal').close();
+    });
+    await page.locator('#onlinePlayerDownload').evaluate(button => button.click());
+    assert.equal(await page.locator('#episodeDownloadSheet').evaluate(dialog => dialog.open), true);
+    assert.equal(await page.locator('#episodeDownloadList input[data-pick]').count(), 2);
+    assert.match(await page.locator('#episodeDownloadStatus').textContent(), /跳过 1 条/);
+    await page.waitForFunction(() => document.querySelector('[data-state="1"]')?.textContent === '下载失败');
+    await page.locator('#episodeDownloadList [data-pick="0"]').uncheck();
+    await page.locator('#episodeDownloadList [data-pick="1"]').check();
+    await page.locator('#episodeDownloadConfirm').click();
+    assert.deepEqual(await page.evaluate(() => window.queuedDownload.items), [{
+      episode_key: '0:2', episode_id: 'ep2', title: '测试番 · 第 02 集 · 第二集 · 测试线路',
+    }]);
+    assert.equal(await page.locator('#onlinePlayerDownload').isEnabled(), true, '下载另一集不应禁用当前集按钮');
 
     assert.deepEqual(errors, []);
     console.log('ok: 详情页与播放器两个下载入口、选集对话框与批量请求都符合预期');

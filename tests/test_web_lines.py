@@ -30,10 +30,23 @@ class AlternativeLinesTest(unittest.TestCase):
     def tearDown(self):
         playback_rules.catalogue = self._original
 
-    def test_maps_same_index_across_lines(self):
+    def test_matches_episode_numbers_across_lines(self):
         picked = playback_rules.alternative_lines("r1", {}, "p1", 1, "a1")
         self.assertEqual([item["episode"] for item in picked], ["b1", "c1"])
         self.assertEqual([item["name"] for item in picked], ["线路二", "线路三"])
+
+    def test_reordered_or_missing_episodes_do_not_match_by_index(self):
+        data = playback_rules.catalogue()
+        data["sources"][1]["episodes"].reverse()
+        data["sources"][2]["episodes"][0]["label"] = "番外"
+        picked = playback_rules.alternative_lines("r1", {}, "p1", 1, "a1")
+        self.assertEqual([item["episode"] for item in picked], ["b1"])
+
+    def test_unknown_and_ambiguous_episode_numbers_are_skipped(self):
+        data = playback_rules.catalogue()
+        data["sources"][1]["episodes"].append({"id": "duplicate", "explicit_number": "1"})
+        data["sources"][2]["episodes"][0]["label"] = "未编号标题"
+        self.assertEqual(playback_rules.alternative_lines("r1", {}, "p1", 1, "a1"), [])
 
     def test_skips_unplayable_and_short_lines(self):
         # 第 3 集：线路二只有两集（越界跳过），线路三第 3 集也缺

@@ -48,8 +48,8 @@ _INTS = {
     "qb_port": (1, 65535),
     "warn_size_gb": (1, 500),
     "low_space_gb": (1, 5000),
-    "parallel_episodes": (1, 5),
-    "segment_workers": (1, 10),
+    "parallel_episodes": (1, 2),
+    "segment_workers": (1, 6),
 }
 _TEXTS = ("media_root", "download_root", "screenshot_root", "screenshot_name_format", "font_dir", "mikan_host", "qb_host", "qb_category")
 

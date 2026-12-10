@@ -5,6 +5,7 @@
 检查只发生在读取层：盘插回来、文件放回原位就自动恢复，不改数据库。
 """
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -129,9 +130,14 @@ class OfflineStateMissingTest(unittest.TestCase):
 
         self.assertEqual(result.get("resumed"), 1, "应把这条排队任务接回来")
         self.assertIn(int(job["id"]), started, "续排后应真的开始下载这一集")
-        # 这里直接读库：state() 会同步一次，而测试里没有真的下载任务，
-        # 会被当成「下载已中断」——那不是这个用例要验的东西。
-        self.assertEqual(str(self.store.job(int(job["id"]))["status"]), "downloading")
+        # 启动替身故意抛异常，应留下失败原因，避免任务无限显示下载中。
+        deadline = time.monotonic() + 5
+        current = self.store.job(int(job["id"]))
+        while current["status"] != "failed" and time.monotonic() < deadline:
+            time.sleep(0.05)
+            current = self.store.job(int(job["id"]))
+        self.assertEqual(current["status"], "failed")
+        self.assertIn("下载任务处理失败", current["error"])
 
     def test_batch_state_is_shared_across_requests(self):
         """一批任务排着队，另一个请求来同步时不能把它当成孤儿。

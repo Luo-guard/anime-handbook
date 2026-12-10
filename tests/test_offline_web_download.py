@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from handbook import database, offline_config, web_download
+from handbook import database, media_probe, offline_config, web_download
 from handbook import offline_service as offline_service_module
 from handbook.offline import OfflineStore
 from handbook.offline_service import OfflineError, OfflineService
@@ -48,6 +48,12 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             return self._text(self.encrypted)
         if path == "/live.m3u8":
             return self._text("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n/seg0.ts\n")
+        if path == "/fallback.html":
+            return self._bytes(b"<!doctype html><title>Please sign in</title>", extra={"Content-Type": "text/html"})
+        if path == "/short.ts":
+            return self._bytes(b"short", extra={"Content-Length": "20"})
+        if path == "/wrong-range.mp4":
+            return self._bytes(b"x" * 3072, status=206, extra={"Content-Range": "bytes 0-3071/4096"})
         if path == "/key.key":
             return self._bytes(KEY_BYTES)
         if path.startswith("/seg") and path.endswith(".ts"):
@@ -65,9 +71,8 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
 
     def _bytes(self, data: bytes, status: int = 200, extra: dict | None = None):
         self.send_response(status)
-        self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(len(data)))
-        for key, value in (extra or {}).items():
+        headers = {"Content-Type": "application/octet-stream", "Content-Length": str(len(data)), **(extra or {})}
+        for key, value in headers.items():
             self.send_header(key, value)
         self.end_headers()
         self.wfile.write(data)
@@ -161,6 +166,64 @@ class WebDownloaderTest(ServerMixin, unittest.TestCase):
         self.assertEqual(task.status, "done", task.error)
         self.assertEqual((self.dest / web_download.DIRECT_NAME).read_bytes(), FixtureHandler.video)
         self.assertIn("bytes=1024-", FixtureHandler.ranges)
+
+    def test_html_response_is_not_saved_as_video(self):
+        task = self._run(f"{self.base}/fallback.html", kind="file")
+        self.assertEqual(task.status, "failed")
+        self.assertIn("未返回视频", task.error)
+        self.assertFalse((self.dest / web_download.DIRECT_NAME).exists())
+
+    def test_short_segment_is_not_saved_or_counted_on_retry(self):
+        FixtureHandler.playlist = "#EXTM3U\n#EXTINF:2,\nshort.ts\n#EXT-X-ENDLIST\n"
+        with patch.object(web_download, "RETRY_DELAYS", (0,)):
+            task = self._run(f"{self.base}/media.m3u8")
+        self.assertEqual(task.status, "failed")
+        self.assertIn("分片没有下载完整", task.error)
+        self.assertEqual(task.bytes, 0)
+        self.assertFalse((self.dest / web_download.PLAYLIST_NAME).exists())
+
+    def test_resume_refuses_a_range_starting_at_the_wrong_offset(self):
+        self.dest.mkdir()
+        part = self.dest / (web_download.DIRECT_NAME + ".part")
+        part.write_bytes(b"x" * 1024)
+        task = self._run(f"{self.base}/wrong-range.mp4", kind="file")
+        self.assertEqual(task.status, "failed")
+        self.assertIn("续传范围", task.error)
+        self.assertEqual(part.stat().st_size, 1024)
+
+    def test_local_playlist_preserves_original_encryption_sequence_and_discontinuity(self):
+        FixtureHandler.encrypted = (
+            "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:77\n"
+            '#EXT-X-KEY:METHOD=AES-128,URI="key.key"\n'
+            "#EXTINF:4,\nseg0.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:4,\nseg1.ts\n#EXT-X-ENDLIST\n"
+        )
+        task = self._run(f"{self.base}/secret.m3u8")
+        self.assertEqual(task.status, "done", task.error)
+        local = (self.dest / web_download.PLAYLIST_NAME).read_text(encoding="utf-8")
+        self.assertIn(f"IV=0x{77:032x}", local)
+        self.assertIn(f"IV=0x{78:032x}", local)
+        self.assertIn("#EXT-X-DISCONTINUITY", local)
+
+    def test_probe_uses_the_duration_of_the_selected_variant(self):
+        data = media_probe.probe(f"{self.base}/master.m3u8")
+        self.assertEqual(data["bytes"], 2_400_000 // 8 * 12)
+        self.assertTrue(data["estimated"])
+
+    def test_probe_uses_the_same_public_network_restriction_as_download(self):
+        with patch.dict("os.environ", {"ANIME_HANDBOOK_SANDBOX": "0"}):
+            data = media_probe.probe(f"{self.base}/master.m3u8")
+        self.assertIsNone(data["bytes"])
+        self.assertIn("公网", data["note"])
+
+    def test_nested_playlist_maps_each_child_key_to_the_right_file(self):
+        outer = "#EXTM3U\n#EXTINF:4,\none.m3u8\n#EXTINF:4,\ntwo.m3u8\n#EXT-X-ENDLIST\n"
+        children = (
+            '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="a.key"\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST\n',
+            '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="b.key"\n#EXTINF:4,\nb.ts\n#EXT-X-ENDLIST\n',
+        )
+        with patch.object(web_download, "_fetch_text", side_effect=zip(children, [self.base + "/"] * 2)):
+            nested = web_download._expand_nested(web_download._parse_media(outer, self.base + "/"), {})
+        self.assertEqual([segment["key"]["index"] for segment in nested["segments"]], [0, 1])
 
 
 class ServiceIntegrationTest(ServerMixin, unittest.TestCase):
@@ -382,7 +445,7 @@ class BatchDownloadTest(ServerMixin, unittest.TestCase):
         self.assertEqual(set(started), {int(item["media_id"]) for item in queue}, "两集都该开始")
 
     def test_segment_workers_setting_is_applied_before_start(self):
-        """分片并发数要按设置传进下载器（默认 4，调到 7 就应该是 7）。"""
+        """旧设置超过并发上限时，实际启动使用生效的上限。"""
         offline_config.save(self.root, {
             "media_root": str(self.root / "media"), "seed_after_done": True,
             "segment_workers": 7,
@@ -402,7 +465,7 @@ class BatchDownloadTest(ServerMixin, unittest.TestCase):
                 queue, lambda episode_id: (f"{self.base}/video.mp4", "file", {}),
                 self.service._batch_epoch,
             )
-        self.assertEqual(seen, [7], "启动下载前应把分片并发设成设置里的值")
+        self.assertEqual(seen, [web_download.MAX_SEGMENT_WORKERS])
         web_download.set_segment_workers(4)
 
     def test_retry_web_batch_requeues_failed_jobs_in_order(self):
@@ -515,6 +578,42 @@ class BatchDownloadTest(ServerMixin, unittest.TestCase):
         self.assertIn(good.get("status"), ("processing", "ready", "failed"), good.get("error"))
         if good.get("status") == "failed":
             self.assertIn("归档失败", str(good.get("error")))
+
+    def test_failed_line_does_not_end_the_batch_job_before_verified_fallback(self):
+        item = self._queue(97, [("0:1", "ep-1")])[0]
+        media_id = item["media_id"]
+        alt = {"rule": "demo", "catalogue": "c", "source": "2", "episode": "fallback-1"}
+        item["ref"] = {**alt, "source": "1", "episode": "ep-1"}
+        error = _FakeTask(media_id)
+        error.snapshot = lambda: {"status": "failed", "error": "首选线路断开"}
+        tasks = iter([error, _FakeTask(media_id)])
+        starts = []
+
+        def resolve_alt(ref):
+            self.assertEqual(ref, alt)
+            self.service._sync([self.store.job(media_id)])
+            self.assertEqual(self.store.job(media_id)["status"], "downloading")
+            return lambda _id: ("http://example.invalid/fallback", "file", {})
+
+        active_task = None
+
+        def start_and_register(_owner, _id, url, *_args):
+            nonlocal active_task
+            starts.append(url)
+            active_task = next(tasks)
+
+        with self.service._web_batch_lock:
+            self.service._web_batch_pending.add(media_id)
+        with patch.object(web_download, "start", start_and_register), \
+             patch.object(web_download, "get", lambda *_args: active_task), \
+             patch.object(self.service, "_web_candidates", return_value=[alt]), \
+             patch.object(offline_service_module, "web_resolver", resolve_alt), \
+             patch.object(self.service, "_schedule_archive") as archive:
+            self.service._run_web_item(item, lambda _id: ("http://example.invalid/first", "file", {}),
+                                       self.service._batch_epoch, False)
+        self.assertEqual(starts, ["http://example.invalid/first", "http://example.invalid/fallback"])
+        self.assertEqual(self.store.job(media_id)["status"], "processing")
+        archive.assert_called_once_with(media_id)
 
     def test_failed_episode_keeps_its_slot_and_can_retry_in_place(self):
         """失败的一集留在任务里，并记住「怎么再找到这一集」，重试不用回播放器。"""

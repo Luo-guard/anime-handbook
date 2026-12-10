@@ -218,7 +218,9 @@ class PostRoutes:
 
                 enriched = []
                 for item in items:
-                    episode_id = str((item or {}).get("episode_id") or "")
+                    if not isinstance(item, dict):
+                        raise ValueError("选集内容无效，请重新选择")
+                    episode_id = str(item.get("episode_id") or "")
                     ref: dict[str, Any] = {}
                     if episode_id:
                         ref = {
@@ -227,26 +229,7 @@ class PostRoutes:
                             "source": source_id,
                             "episode": episode_id,
                         }
-                        # 同集在别的线路上的入口：下载失败时后台会自动换线。
-                        try:
-                            alternatives = playback_rules.alternative_lines(
-                                rule_id, rule, catalogue_id, source_id, episode_id,
-                            )
-                        except Exception:  # noqa: BLE001 - 拿不到候选就照旧单线路下载
-                            alternatives = []
-                        if alternatives:
-                            ref["fallbacks"] = [
-                                {
-                                    "rule": rule_id,
-                                    "catalogue": catalogue_id,
-                                    "source": alt["source"],
-                                    "episode": alt["episode"],
-                                    "label": alt.get("label") or "",
-                                    "line": alt.get("name") or "",
-                                }
-                                for alt in alternatives
-                            ]
-                    enriched.append({**(item or {}), "ref": ref})
+                    enriched.append({**item, "ref": ref})
                 self.send_json(OfflineService(self.database).download_web_batch(
                     anime_id=int(body.get("anime_id") or 0),
                     items=enriched,

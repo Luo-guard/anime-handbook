@@ -530,11 +530,11 @@ def search(rule_id, rule, title):
     return data
 
 
-def _episode_number(label, index):
+def _episode_number(label, index=None):
     match = re.fullmatch(r"\s*(?:第\s*|EP?\.?\s*)?0*(\d+(?:\.\d+)?)(?:\s*[集話话])?(?:\s*[:：·].*)?\s*", label, re.I)
     if match:
         return match[1]
-    return "" if re.search(r"\b(?:SP|OVA|PV|OP|ED)\d*\b|预告|番外|特典|总集篇", label, re.I) else str(index)
+    return "" if index is None or re.search(r"\b(?:SP|OVA|PV|OP|ED)\d*\b|预告|番外|特典|总集篇", label, re.I) else str(index)
 
 
 def _episodes(pairs):
@@ -562,7 +562,8 @@ def _episodes(pairs):
             continue   # 同一集在列表里重复出现，不重复计
         if url:
             seen_urls.add(url)
-        number = number_hint or _episode_number(label, index + 1)
+        explicit_number = number_hint or _episode_number(label)
+        number = explicit_number or _episode_number(label, index + 1)
         index += bool(number)
         if id_hint.isdigit():
             episode_id = int(id_hint)   # 站点给的是数字编号：保持数字，别和历史记录里的类型对不上
@@ -571,7 +572,7 @@ def _episodes(pairs):
         if episode_id in seen_ids:
             episode_id += f"-{len(episodes) + 1}"
         seen_ids.add(episode_id)
-        episode = {"id": episode_id, "url": url, "number": number, "title": label,
+        episode = {"id": episode_id, "url": url, "number": number, "title": label, "explicit_number": explicit_number,
                    "playable": bool(url)}
         if not url:
             episode["reason"] = reason or "站点没有给出这一集的地址"
@@ -792,35 +793,37 @@ def _issue_play(rule, config, provider, source_id, episode_id):
 
 
 def alternative_lines(rule_id, rule, provider, source_id, episode_id, *, limit=3):
-    """同一集在其它线路上的入口：按下标对齐，跳过没解析出播放地址的集。
+    """只用可确认的集号匹配备用线路，防止缺集、倒序或插入 SP 时下错集。"""
+    from decimal import Decimal
 
-    站点常有「线路1/线路2/线路3」：同一集在不同线路上是不同的页面和不同的流，
-    一条挂了另一条往往还能用。全集数不一致时按下标取，越界的线路直接跳过。
-    """
+    def number_of(episode):
+        label = str(episode.get("title") or episode.get("label") or "")
+        raw = str(episode.get("explicit_number") or _episode_number(label))
+        return Decimal(raw) if re.fullmatch(r"\d+(?:\.\d+)?", raw) else None
+
     data = catalogue(rule_id, rule, provider)
     sources = data.get("sources") or []
     current = next((item for item in sources if str(item.get("id")) == str(source_id)), None)
     if not current:
         return []
     episodes = current.get("episodes") or []
-    index = next((i for i, ep in enumerate(episodes) if str(ep.get("id")) == str(episode_id)), None)
-    if index is None:
+    selected = next((ep for ep in episodes if str(ep.get("id")) == str(episode_id)), None)
+    number = number_of(selected) if selected else None
+    if not number or sum(number_of(ep) == number for ep in episodes) != 1 or limit <= 0:
         return []
     picked: list[dict[str, Any]] = []
     for line in sources:
         if str(line.get("id")) == str(source_id):
             continue
-        items = line.get("episodes") or []
-        if index >= len(items):
+        matches = [ep for ep in line.get("episodes") or [] if number_of(ep) == number]
+        if len(matches) != 1 or not matches[0].get("playable", True):
             continue
-        candidate = items[index]
-        if not candidate.get("playable", True):
-            continue
+        candidate = matches[0]
         picked.append({
             "source": line.get("id"),
             "name": str(line.get("name") or ""),
             "episode": candidate.get("id"),
-            "label": str(candidate.get("label") or ""),
+            "label": str(candidate.get("title") or candidate.get("label") or ""),
         })
         if len(picked) >= limit:
             break
