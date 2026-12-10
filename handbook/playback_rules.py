@@ -791,6 +791,42 @@ def _issue_play(rule, config, provider, source_id, episode_id):
     return media, expires if type(expires) in (int, float) else None
 
 
+def alternative_lines(rule_id, rule, provider, source_id, episode_id, *, limit=3):
+    """同一集在其它线路上的入口：按下标对齐，跳过没解析出播放地址的集。
+
+    站点常有「线路1/线路2/线路3」：同一集在不同线路上是不同的页面和不同的流，
+    一条挂了另一条往往还能用。全集数不一致时按下标取，越界的线路直接跳过。
+    """
+    data = catalogue(rule_id, rule, provider)
+    sources = data.get("sources") or []
+    current = next((item for item in sources if str(item.get("id")) == str(source_id)), None)
+    if not current:
+        return []
+    episodes = current.get("episodes") or []
+    index = next((i for i, ep in enumerate(episodes) if str(ep.get("id")) == str(episode_id)), None)
+    if index is None:
+        return []
+    picked: list[dict[str, Any]] = []
+    for line in sources:
+        if str(line.get("id")) == str(source_id):
+            continue
+        items = line.get("episodes") or []
+        if index >= len(items):
+            continue
+        candidate = items[index]
+        if not candidate.get("playable", True):
+            continue
+        picked.append({
+            "source": line.get("id"),
+            "name": str(line.get("name") or ""),
+            "episode": candidate.get("id"),
+            "label": str(candidate.get("label") or ""),
+        })
+        if len(picked) >= limit:
+            break
+    return picked
+
+
 def play(rule_id, rule, provider, source_id, episode_id):
     data = catalogue(rule_id, rule, provider)
     source = next((item for item in data["sources"] if str(item["id"]) == source_id), None)

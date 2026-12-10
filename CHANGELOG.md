@@ -3,6 +3,44 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-12-10（线路系统：同集多线路 + 失败自动换线；下载前体积估算接口）
+
+### ① 同集多线路：规则模型里本来就有，只是下载只用了当前一条
+`playback_rules.catalogue()` 返回的 `sources` 就是站点的「线路一/线路二/线路三」，
+但入队时只记了当前 `source_id`，失败了就死在这一条上。
+
+新增 `playback_rules.alternative_lines(rule_id, rule, provider, source_id, episode_id, limit=3)`：
+按**同一下标**在其它线路取同一集，跳过没解析出来的集、跳过集数不够的线路。
+
+`/api/offline/web-download-batch` 入队时把候选写进 `ref.fallbacks`。
+
+### ② 下载失败自动换线（offline_service）
+`_run_web_item` 改成按「解析计划」循环：
+```
+第一优先：调用方给的解析器（整批重试用，每集可能来自不同规则）
+之后：入队时算好的备用线路（web_resolver）
+每条失败 → 清掉残留分片 → 下一条
+全失败 → 失败原因写「已试 N 条线路都失败：<最后一条的原因>」
+```
+换线成功后把实际线路写回 `source_ref`，以后「原地重试」直接从能用的那条开始。
+跨源不续传（不同线路的分片不是同一套），每条都从 0 下。
+
+### ③ 下载前体积估算（后端接口）
+新增 `handbook/media_probe.py` + `POST /api/offline/probe`：
+- 直链：HEAD 取 `Content-Length`，不支持 HEAD 就 `Range: bytes=0-0` 读 `Content-Range`；
+- HLS 主列表：`BANDWIDTH × 时长`；媒体列表：累加 `#EXTINF` + 首片体积外推；
+- 返回 `{bytes, estimated, note}`，估算值带 `estimated=true`。
+实测（本地样本）：mp4 300000B 精确、媒体 m3u8 240000B、主 m3u8 按码率 2.4MB。
+
+### 测试
+- 新增 `tests/test_web_lines.py`（同下标映射 / 跳过不可播与越界 / limit）3 例通过；
+- `test_offline_web_download` 20 例通过（`test_segment_workers_setting_is_applied_before_start` 仍是机器核数导致的既有失败）。
+
+### 待接
+- 前端还没用上 probe：批量下载的真实地址在服务端解析，客户端不知道，
+  要显示「下载前总大小」得先逐集解析（成本接近下载本身）。下一步打算只对
+  「当前正在播的这一集」做预估，显示在下载面板标题下。
+
 ## 2026-12-10（安卓端：周表导航点了没反应 + 收藏/记录卡顿，APK v1.0.56）
 
 ### ① 点「周表」没反应：函数根本不存在

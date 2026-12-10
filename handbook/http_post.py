@@ -122,6 +122,25 @@ class PostRoutes:
                     resolution=str(body.get("resolution") or ""),
                     codec=str(body.get("codec") or ""),
                 ))
+            elif path == "/api/offline/probe":
+                # 下载前估大小：直链看 Content-Length，HLS 读 m3u8 估算。
+                from . import media_probe
+
+                targets = body.get("items")
+                if not isinstance(targets, list):
+                    targets = [body]
+                if len(targets) > 30:
+                    raise ValueError("一次最多估 30 条")
+                results = []
+                for item in targets:
+                    item = item if isinstance(item, dict) else {}
+                    results.append(media_probe.probe(
+                        str(item.get("url") or ""),
+                        str(item.get("kind") or ""),
+                        item.get("headers") if isinstance(item.get("headers"), dict) else None,
+                    ))
+                self.send_json({"ok": True, "items": results,
+                                "total": sum(int(r.get("bytes") or 0) for r in results)})
             elif path == "/api/offline/web-download":
                 # 播放器刚解析出来的地址只在内存里，凭令牌取回，和正在播的是同一份。
                 playback = playback_stream.lookup(str(body.get("token") or ""))
@@ -166,15 +185,34 @@ class PostRoutes:
                 enriched = []
                 for item in items:
                     episode_id = str((item or {}).get("episode_id") or "")
-                    enriched.append({
-                        **(item or {}),
-                        "ref": {
+                    ref: dict[str, Any] = {}
+                    if episode_id:
+                        ref = {
                             "rule": rule_id,
                             "catalogue": catalogue_id,
                             "source": source_id,
                             "episode": episode_id,
-                        } if episode_id else {},
-                    })
+                        }
+                        # 同集在别的线路上的入口：下载失败时后台会自动换线。
+                        try:
+                            alternatives = playback_rules.alternative_lines(
+                                rule_id, rule, catalogue_id, source_id, episode_id,
+                            )
+                        except Exception:  # noqa: BLE001 - 拿不到候选就照旧单线路下载
+                            alternatives = []
+                        if alternatives:
+                            ref["fallbacks"] = [
+                                {
+                                    "rule": rule_id,
+                                    "catalogue": catalogue_id,
+                                    "source": alt["source"],
+                                    "episode": alt["episode"],
+                                    "label": alt.get("label") or "",
+                                    "line": alt.get("name") or "",
+                                }
+                                for alt in alternatives
+                            ]
+                    enriched.append({**(item or {}), "ref": ref})
                 self.send_json(OfflineService(self.database).download_web_batch(
                     anime_id=int(body.get("anime_id") or 0),
                     items=enriched,
