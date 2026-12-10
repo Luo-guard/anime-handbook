@@ -7983,3 +7983,26 @@ body.schedule-picking [data-floating-view="schedule"] {
 
 /* 保存按钮搬走后，这块只在有错误信息或「重新读取」时才出现，否则收起别留空条 */
 .offline-settings-actions:not(:has(.offline-status:not(:empty))):not(:has(#offlineReloadSettings:not([hidden]))) { display: none; }
+
+/* 磁力/种子：下载前挑文件 */
+.torrent-picker .modal-frame { max-width: 560px; }
+.torrent-picker-toolbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 12px 0 8px;
+}
+.torrent-picker-hint { margin-left: auto; font-size: 12px; color: var(--muted); }
+.torrent-picker-list {
+  max-height: min(46dvh, 420px); overflow: auto;
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface);
+}
+.torrent-picker-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px; border-bottom: 1px solid var(--line);
+  font-size: 13px; cursor: pointer;
+}
+.torrent-picker-row:last-child { border-bottom: 0; }
+.torrent-picker-file { min-width: 0; flex: 1; display: grid; }
+.torrent-picker-file b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.torrent-picker-file small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.torrent-picker-size { flex: 0 0 auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }

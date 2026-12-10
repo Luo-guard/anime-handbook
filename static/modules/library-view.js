@@ -886,24 +886,22 @@ async function libDownload(button) {
   if (!animeId) return;
   button.dataset.pending = "true";
   button.disabled = true;
-  button.textContent = "提交中";
+  button.textContent = "读取种子…";
   try {
-    await api("/api/offline/download", {
-      method: "POST",
-      timeoutMs: 60000,
-      body: JSON.stringify({
-        anime_id: animeId,
-        torrent_url: button.dataset.url,
-        title: button.dataset.title,
-        group_name: button.dataset.group,
-        resolution: button.dataset.resolution,
-        codec: button.dataset.codec,
-      }),
+    // 先让用户挑文件，再开始下：整包动辄几十 GB，全下太浪费
+    const submitted = await pickTorrentFiles(button.dataset.url, {
+      animeId,
+      title: button.dataset.title,
+      group: button.dataset.group,
+      resolution: button.dataset.resolution,
+      codec: button.dataset.codec,
     });
-    button.dataset.completedFor = String(animeId);
-    toast("已交给 qBittorrent");
-    // 下载会改变媒体库内容与磁盘占用，别让用户切回总览时还看 30 秒前的旧数据。
-    librarySidebar.loadedAt = 0;
+    if (submitted) {
+      button.dataset.completedFor = String(animeId);
+      toast("已交给 qBittorrent");
+      // 下载会改变媒体库内容与磁盘占用，别让用户切回总览时还看 30 秒前的旧数据。
+      librarySidebar.loadedAt = 0;
+    }
   } catch (error) {
     toast(`下载没提交上：${error.message || error}`, "error");
   } finally {

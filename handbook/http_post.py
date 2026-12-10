@@ -122,6 +122,34 @@ class PostRoutes:
                     resolution=str(body.get("resolution") or ""),
                     codec=str(body.get("codec") or ""),
                 ))
+            elif path == "/api/offline/torrent/preview":
+                # 磁力/种子先暂停加入，拿到文件树让用户挑
+                service = OfflineService(self.database)
+                self.send_json(service.preview_torrent(
+                    torrent_url=str(body.get("torrent_url") or ""),
+                ))
+            elif path == "/api/offline/torrent/discard":
+                # 用户取消挑文件：清掉刚才暂停加入的种子
+                service = OfflineService(self.database)
+                self.send_json(service.discard_preview(
+                    torrent_hash=str(body.get("hash") or ""),
+                ))
+            elif path == "/api/offline/torrent/commit":
+                # 按选中的文件设优先级并开始下载
+                service = OfflineService(self.database)
+                files = body.get("files")
+                if not isinstance(files, list):
+                    raise ValueError("没有选中任何文件")
+                self.send_json(service.commit_torrent(
+                    anime_id=int(body.get("anime_id") or 0),
+                    torrent_hash=str(body.get("hash") or ""),
+                    files=[int(value) for value in files],
+                    title=str(body.get("title") or ""),
+                    episode_key=str(body.get("episode_key") or ""),
+                    group_name=str(body.get("group_name") or ""),
+                    resolution=str(body.get("resolution") or ""),
+                    codec=str(body.get("codec") or ""),
+                ))
             elif path == "/api/offline/probe":
                 # 下载前估大小：直链看 Content-Length，HLS 读 m3u8 估算。
                 from . import media_probe

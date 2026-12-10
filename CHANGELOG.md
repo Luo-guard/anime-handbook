@@ -3,6 +3,43 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-12-10（磁力/种子下载前挑文件：不再整包几十 GB 全下）
+
+用户选了这条路：下载器继续用 qBittorrent，只补「挑文件」这一步。
+
+### 流程
+```
+点「下载」→ 暂停着加入 qB → 读文件树 → 勾选 → 设优先级 → 开始
+                        └─ 取消 → 删掉这条暂停任务（不留孤儿）
+```
+
+### 后端
+- `qbittorrent.Client` 新增 `files(hash)`（`/torrents/files`）与
+  `set_file_priorities(hash, indexes, priority)`（`/torrents/filePrio`，id 用 `|` 拼）。
+- `OfflineService.preview_torrent()`：`mikan.fetch_torrent` 拿到种子 → 按 infohash 查重 →
+  `add_torrent(..., paused=True)` → 轮询文件列表（最多 20 秒，.torrent 很快，磁力要等 DHT）。
+- `OfflineService.commit_torrent()`：先给未选中的设 0、再给选中的设 1，然后 `resume` 并登记任务。
+- `OfflineService.discard_preview()`：取消时 `delete(delete_files=True)`，避免 qB 里留一条暂停任务。
+- 三个接口：`/api/offline/torrent/preview`、`/commit`、`/discard`。
+
+### 前端
+- 新模块 `static/modules/torrent-picker.js`：`window.pickTorrentFiles(url, meta)`。
+  面板列出文件（名称 / 目录 / 大小），默认只勾视频且排除 `sample/广告/特典/NCOP/NCED` 之类噪音；
+  支持「只选视频 / 全选 / 全不选」，底部实时显示「已选 N 个 · 约 X GB」。
+- `library-view.js`（媒体库资源列表）与 `offline.js`（找资源面板）两处下载入口都改成先挑文件。
+
+### 验证
+- 新增 `tests/test_torrent_pick.py` 5 例：暂停加入、优先级拆分（跳过 [2] / 选中 [0,1]）、
+  resume 顺序、空选择报错、元数据缺失报错、取消即删除 → 全通过；
+- Playwright 桩测：面板渲染 4 行、默认勾选 0/1（广告与说明文件被排除）、
+  提示「已选 2 个 · 约 2.4 GB」、提交体 `{"anime_id":88,"files":[0,1]}` 正确；
+- 三个接口实测有响应：空 `torrent_url` → 「种子地址无效」，空 `files` → 「没有选中任何文件」。
+
+### 说明
+- 这个环境里 qB 未必在跑，端到端只用桩验证过；真机首次使用要保证 qBittorrent 已安装并在运行。
+- `test_retry_web_batch_requeues_failed_jobs_in_order` 与我的用例同批跑时偶发超时（它 5 秒轮询等线程），
+  单独跑通过，属于用例本身对时序敏感。
+
 ## 2026-12-10（线路系统：同集多线路 + 失败自动换线；下载前体积估算接口）
 
 ### ① 同集多线路：规则模型里本来就有，只是下载只用了当前一条

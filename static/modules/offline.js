@@ -247,18 +247,15 @@ async function startOfflineDownload(index) {
     button.textContent = "提交中…";
   }
   try {
-    await api("/api/offline/download", {
-      method: "POST",
-      timeoutMs: 60000,
-      body: JSON.stringify({
-        anime_id: offlineSearchTargetId(),
-        torrent_url: item.torrent_url,
-        title: item.title,
-        group_name: item.group || "",
-        resolution: item.resolution || "",
-        codec: item.codec || "",
-      }),
+    // 和媒体库那边一致：先挑文件再下，避免整包几十 GB 全进磁盘
+    const submitted = await pickTorrentFiles(item.torrent_url, {
+      animeId: offlineSearchTargetId(),
+      title: item.title,
+      group: item.group || "",
+      resolution: item.resolution || "",
+      codec: item.codec || "",
     });
+    if (!submitted) return;
     toast("已交给 qBittorrent");
     if (button) button.textContent = "已提交";
     refreshOfflineLocal();

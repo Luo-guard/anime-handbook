@@ -301,6 +301,24 @@ class Client:
             raise QBError("qBittorrent 返回的任务列表无效")
         return items[0] if items else None
 
+    def files(self, torrent_hash: str) -> list[dict[str, Any]]:
+        """种子里有哪些文件（还没拿到元数据时返回空列表，调用方负责等）。"""
+        if not torrent_hash:
+            return []
+        items = self._json("/torrents/files?" + urllib.parse.urlencode({"hash": torrent_hash}))
+        return items if isinstance(items, list) else []
+
+    def set_file_priorities(self, torrent_hash: str, indexes: list[int], priority: int) -> None:
+        """选中=1、跳过=0。qB 用「|」拼 id，一次可以设一批。"""
+        if not torrent_hash or not indexes:
+            return
+        fields = {
+            "hash": torrent_hash,
+            "id": "|".join(str(int(index)) for index in indexes),
+            "priority": str(int(priority)),
+        }
+        self._post_form("/torrents/filePrio", fields)
+
     def pause(self, torrent_hashes: list[str]) -> None:
         self._first_working(_PAUSE_PATHS, {"hashes": "|".join(torrent_hashes)})
 

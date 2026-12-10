@@ -999,6 +999,133 @@ class OfflineService:
             reused=False,
         )
 
+    def preview_torrent(self, *, torrent_url: str) -> dict[str, Any]:
+        """先把种子暂停着加进去，拿到文件树给用户挑，再决定下哪些。
+
+        对应「磁力手动选资源」：以前 add 时就开跑，整个 40GB 全下。
+        """
+        config = self.config()
+        paths = offline_config.ensure_dirs(config)
+        if not paths["ok"]:
+            raise OfflineError(str(paths.get("error") or "媒体库目录不可用"))
+        try:
+            payload = mikan.fetch_torrent(torrent_url)
+        except mikan.MikanError as error:
+            raise OfflineError(str(error)) from error
+        try:
+            infohash = torrent_infohash(payload)
+        except TorrentMetaError:
+            infohash = ""
+        if not infohash:
+            raise OfflineError("这个种子的信息不完整，换一个资源试试")
+        client = self.client(config)
+        client.ensure_running()
+        existing = client.torrent(infohash)
+        if not existing:
+            tag = "hb" + uuid.uuid4().hex[:10]
+            try:
+                client.add_torrent(
+                    payload,
+                    f"{tag}.torrent",
+                    save_path=paths["download_root"],
+                    category=str(config.get("qb_category") or ""),
+                    tags=("handbook", tag),
+                    paused=True,
+                )
+            except QBError as error:
+                # 并发点两次之类：按 infohash 再认一次，认到就当复用
+                if not client.torrent(infohash):
+                    raise OfflineError(f"{error}（下载器没有接受这个种子）") from error
+        task = client.torrent(infohash)
+        files: list[dict[str, Any]] = []
+        # 刚加进去时 qB 还在读元数据；.torrent 很快，磁力要等 DHT，给到 20 秒
+        for _ in range(40):
+            task = client.torrent(infohash) or task
+            listing = client.files(infohash)
+            if listing:
+                files = listing
+                break
+            time.sleep(0.5)
+        if not files:
+            raise OfflineError("还没拿到文件列表（磁力链接可能要等一会儿），稍后再试一次")
+        return {
+            "ok": True,
+            "hash": infohash,
+            "name": str((task or {}).get("name") or ""),
+            "size": int((task or {}).get("size") or 0),
+            "already": bool(existing),
+            "files": [
+                {
+                    "index": int(item.get("index", position)),
+                    "name": str(item.get("name") or ""),
+                    "size": int(item.get("size") or 0),
+                    "progress": float(item.get("progress") or 0),
+                }
+                for position, item in enumerate(files)
+            ],
+        }
+
+    def discard_preview(self, *, torrent_hash: str) -> dict[str, Any]:
+        """用户取消挑文件：把刚才暂停加入的种子删掉，别在 qB 里留一条孤儿任务。"""
+        if not torrent_hash:
+            return {"ok": True}
+        client = self.client(self.config())
+        try:
+            client.ensure_running()
+            client.delete([torrent_hash], delete_files=True)
+        except QBError:
+            # 删不掉也不该挡住用户，只是 qB 里多一条暂停任务
+            return {"ok": False}
+        return {"ok": True}
+
+    def commit_torrent(
+        self,
+        *,
+        anime_id: int,
+        torrent_hash: str,
+        files: list[int],
+        title: str = "",
+        episode_key: str = "",
+        group_name: str = "",
+        resolution: str = "",
+        codec: str = "",
+    ) -> dict[str, Any]:
+        """按用户挑的文件设优先级，然后开始下载并登记任务。"""
+        config = self.config()
+        paths = offline_config.ensure_dirs(config)
+        if not paths["ok"]:
+            raise OfflineError(str(paths.get("error") or "媒体库目录不可用"))
+        if not torrent_hash:
+            raise OfflineError("缺少任务标识，请重新选一次资源")
+        client = self.client(config)
+        client.ensure_running()
+        task = client.torrent(torrent_hash)
+        if not task:
+            raise OfflineError("下载器里找不到这个任务，可能已被删除，请重新选一次资源")
+        listing = client.files(torrent_hash)
+        all_ids = [int(item.get("index", position)) for position, item in enumerate(listing)]
+        keep = sorted({int(value) for value in (files or []) if int(value) in set(all_ids)})
+        if not keep:
+            raise OfflineError("没有选中任何文件")
+        skip = [index for index in all_ids if index not in set(keep)]
+        if skip:
+            client.set_file_priorities(torrent_hash, skip, 0)
+        client.set_file_priorities(torrent_hash, keep, 1)
+        client.resume([torrent_hash])
+        refreshed = client.torrent(torrent_hash) or task
+        return self._register_job(
+            anime_id=anime_id,
+            task=refreshed,
+            title=title,
+            display_name=str(refreshed.get("name") or ""),
+            episode_key=episode_key,
+            group_name=group_name,
+            resolution=resolution,
+            codec=codec,
+            download_root=paths["download_root"],
+            reused=True,
+        )
+
     def _register_job(
         self,
         *,
