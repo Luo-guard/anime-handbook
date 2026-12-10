@@ -1129,3 +1129,13 @@ body.page-open { overflow: hidden; }
 }
 .ep-grid button.done { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
 .ep-grid button.done::after { content: ""; }
+
+/* 记录页「显示更多」 */
+.more-records {
+  width: 100%; margin: 4px 0 8px; padding: 12px;
+  border-radius: 14px; background: var(--bg-2); color: var(--accent);
+  font-size: 13px; font-weight: 700;
+}
+
+/* 收藏页滚动加载的哨兵：占一小条高度，进入视野就补下一批 */
+.home-more { height: 1px; }
