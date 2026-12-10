@@ -1,4 +1,4 @@
-"""独立的「写记录」窗口：无边框、可拖动、置顶，不经过浏览器。
+"""独立的「写记录」窗口：无边框、可拖动、默认置顶，不经过浏览器。
 
 窗口壳用 PySide6 + QtWebEngine（Qt 自带 Chromium），**不用系统 WebView2**：
 这台机器上 WebView2 连纯 HTML 都只画出一个白框（实测），而 QtWebEngine 正常。
@@ -184,6 +184,7 @@ def main(argv: list[str]) -> int:
         def __init__(self):
             super().__init__()
             self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+            self.always_on_top = True
             # 让网页绘制带抗锯齿的圆角，系统窗口只负责合成透明像素。
             self.setAttribute(Qt.WA_TranslucentBackground)
             self.setWindowTitle("写记录")
@@ -209,6 +210,24 @@ def main(argv: list[str]) -> int:
                            self.height() - self.grip.height() - 6)
             super().resizeEvent(event)
 
+        def set_always_on_top(self, enabled: bool) -> bool:
+            if self.always_on_top == enabled:
+                return self.always_on_top
+            if ON_WINDOWS:
+                # 修改原窗口的层级，避免 Qt 切换 flags 时隐藏并重建窗口。
+                window = ctypes.c_void_p(int(self.winId()))
+                insert_after = ctypes.c_void_p(-1 if enabled else -2)  # HWND_TOPMOST / HWND_NOTOPMOST
+                flags = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+                if not ctypes.windll.user32.SetWindowPos(window, insert_after, 0, 0, 0, 0, flags):
+                    return self.always_on_top
+            else:
+                geometry = self.geometry()
+                self.setWindowFlag(Qt.WindowStaysOnTopHint, enabled)
+                self.setGeometry(geometry)
+                self.show()
+            self.always_on_top = enabled
+            return self.always_on_top
+
         def _raise(self):
             self.show()
             self.raise_()
@@ -219,11 +238,19 @@ def main(argv: list[str]) -> int:
             super().closeEvent(event)
 
     class Bridge(QObject):
-        """页面拖动卡片标题 → 移动整个窗口；页面里的 × 也能关窗。"""
+        """让卡片控制独立窗口的位置、置顶和关闭。"""
 
         @Slot(int, int)
         def moveBy(self, dx: int, dy: int) -> None:  # noqa: N802 - 给 JS 调的驼峰名
             shell.move(shell.x() + int(dx), shell.y() + int(dy))
+
+        @Slot(result=bool)
+        def isAlwaysOnTop(self) -> bool:  # noqa: N802
+            return shell.always_on_top
+
+        @Slot(bool, result=bool)
+        def setAlwaysOnTop(self, enabled: bool) -> bool:  # noqa: N802
+            return shell.set_always_on_top(enabled)
 
         @Slot()
         def closeWindow(self) -> None:  # noqa: N802

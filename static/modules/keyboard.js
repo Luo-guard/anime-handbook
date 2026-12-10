@@ -318,7 +318,24 @@ function closeQuickRecordWindow() {
 
 function setupQuickBridge() {
   new window.QWebChannel(window.qt.webChannelTransport, (channel) => {
-    window.__quickBridge = channel.objects.hb || null;
+    const bridge = window.__quickBridge = channel.objects.hb || null;
+    const pin = document.querySelector("#quickRecordPin");
+    if (!pin || !bridge?.isAlwaysOnTop || !bridge.setAlwaysOnTop) return;
+    const apply = (enabled) => {
+      pin.setAttribute("aria-pressed", String(enabled));
+      pin.title = enabled ? "取消置顶" : "设为置顶";
+      pin.hidden = false;
+    };
+    bridge.isAlwaysOnTop(apply);
+    let switching = false;
+    pin.addEventListener("click", () => {
+      if (switching) return;
+      switching = true;
+      bridge.setAlwaysOnTop(pin.getAttribute("aria-pressed") !== "true", (enabled) => {
+        apply(enabled);
+        switching = false;
+      });
+    });
   });
 }
 

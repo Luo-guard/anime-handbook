@@ -16,11 +16,14 @@ const BASE = process.env.HANDBOOK_TEST_URL || 'http://127.0.0.1:43127';
       window.close = () => { window.__closed += 1; };
       if (new URLSearchParams(location.search).get('chrome') === 'qt') {
         window.__moves = [];
+        let alwaysOnTop = true;
         window.qt = { webChannelTransport: {} };
         window.QWebChannel = function(_transport, ready) {
           ready({ objects: { hb: {
             moveBy: (x, y) => window.__moves.push([x, y]),
             closeWindow: () => { window.__closed += 1; },
+            isAlwaysOnTop: (callback) => callback(alwaysOnTop),
+            setAlwaysOnTop: (value, callback) => { alwaysOnTop = value; callback(alwaysOnTop); },
           } } });
         };
       }
@@ -59,6 +62,8 @@ const BASE = process.env.HANDBOOK_TEST_URL || 'http://127.0.0.1:43127';
 
     await page.evaluate(() => openQuickRecord());
     const card = page.locator('#quickRecordDialog');
+    const pin = card.getByRole('button', { name: '窗口置顶' });
+    assert.equal(await pin.isVisible(), false);
     const heading = card.locator('.composer-heading');
     assert.equal(await card.evaluate(node => getComputedStyle(node, '::backdrop').backdropFilter), 'none');
     const start = await card.boundingBox();
@@ -86,6 +91,16 @@ const BASE = process.env.HANDBOOK_TEST_URL || 'http://127.0.0.1:43127';
     assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
     assert.equal(await page.locator('body').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
     assert.equal((await heading.boundingBox()).y, 0);
+    await pin.waitFor({ state: 'visible' });
+    assert.equal(await pin.getAttribute('aria-pressed'), 'true');
+    assert.equal(await pin.getAttribute('title'), '取消置顶');
+    await content.fill('切换置顶时保留正文');
+    await pin.click();
+    assert.equal(await pin.getAttribute('aria-pressed'), 'false');
+    assert.equal(await pin.getAttribute('title'), '设为置顶');
+    await pin.click();
+    assert.equal(await pin.getAttribute('aria-pressed'), 'true');
+    assert.equal(await content.inputValue(), '切换置顶时保留正文');
     await page.mouse.move(330, 3);
     await page.mouse.down();
     await page.mouse.move(370, 28, { steps: 5 });

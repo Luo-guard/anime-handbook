@@ -1642,6 +1642,23 @@ h1 {
   justify-content: space-between;
 }
 
+.composer-heading-actions {
+  display: flex;
+  align-items: flex-start;
+  flex-shrink: 0;
+  gap: 3px;
+}
+
+.composer-pin:not([hidden]) {
+  display: grid;
+  place-items: center;
+}
+
+.composer-pin[aria-pressed="true"] {
+  color: var(--green-800);
+  background: var(--green-100);
+}
+
 .composer-heading h2 {
   margin-bottom: 16px;
   font-family: Georgia, "SimSun", serif;
