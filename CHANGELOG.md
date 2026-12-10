@@ -3,6 +3,33 @@
 整理范围：2026-10-01 之后至 2026-10-25。
 依据：本次对话、项目说明、源码归档和部署包记录。没有 Git 提交历史；部分早期改动无法精确定位到某一天，单独列为阶段汇总，不以文件修改时间代替实际完成时间。
 
+## 2026-12-10（手机详情页按返回键没反应，APK v1.0.52）
+
+### 现象
+进详情页后按手机返回键没有反应，页面停在原地。
+
+### 根因（很隐蔽的一个空判断）
+```js
+if(!document.querySelector('#filterSheet')?.hidden){ closeFilterSheet(); return true; }
+```
+筛选/排序/状态弹层**只在首页渲染**，进详情页时 `app.innerHTML` 被整体替换，
+这些节点就不在 DOM 里了。此时 `querySelector` 返回 `null`，`null?.hidden` 是 `undefined`，
+取反成 `true` → 每次返回都走进「关闭筛选弹层」分支，直接 `return true`，
+原生收到 true 便不再做任何事。
+
+`#statusSheet` 恰好一直在 DOM 里（隐藏），所以只有筛/排两个会命中；三个弹层里坏掉两个。
+
+### 修法
+抽出存在性判断，先确认元素在、再判断 hidden：
+```js
+const sheetOpen = sel => { const n = document.querySelector(sel); return Boolean(n) && n.hidden === false; };
+```
+
+### 验证（Playwright）
+- 详情页按返回 → 回到收藏列表（原来纹丝不动）；
+- 打开筛选弹层后按返回 → 先关弹层，仍停在列表（两级返回正确）；
+- 无 JS 报错，播放器/规则回归通过。
+
 ## 2026-12-09（统计柱图底部被日期挤掉 + 页面底部被导航遮挡，APK v1.0.51）
 
 用户看出根因：日期压在柱子底部。

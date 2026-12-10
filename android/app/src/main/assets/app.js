@@ -1263,9 +1263,13 @@ function backHome(){persistUi();selected=null;page='home';render();syncNav();res
 function handleBack(){
  const conflict = document.querySelector('#syncConflict');
  if (conflict?.open) { conflict.close(); return true; }
- if(!document.querySelector('#statusSheet')?.hidden){closeStatusSheet();return true;}
- if(!document.querySelector('#filterSheet')?.hidden){closeFilterSheet();return true;}
- if(!document.querySelector('#sortSheet')?.hidden){closeSortSheet();return true;}
+ // 注意：这些弹层只在首页渲染，进详情页后 DOM 里就没它们了。
+ // 用 `?.hidden` 会拿到 undefined，取反变成 true，把每一次返回都吃掉——
+ // 所以必须先判断元素存在，再看 hidden。
+ const sheetOpen=selector=>{const node=document.querySelector(selector);return Boolean(node)&&node.hidden===false;};
+ if(sheetOpen('#statusSheet')){closeStatusSheet();return true;}
+ if(sheetOpen('#filterSheet')){closeFilterSheet();return true;}
+ if(sheetOpen('#sortSheet')){closeSortSheet();return true;}
  if(document.querySelector('#findPage')&&!document.querySelector('#findPage').hidden){findBack();return true;}
  if(window.HandbookMobile.closeOfflinePage&&window.HandbookMobile.closeOfflinePage())return true;
  if(window.HandbookRules?.back())return true;
