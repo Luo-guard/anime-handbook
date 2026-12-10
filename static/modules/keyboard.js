@@ -304,6 +304,11 @@ function quickRecordWindowMode() {
   return params.get("window") === "quick";
 }
 
+// 原生窗口（Qt 壳）自己有一条原生拖动栏，网页里就不要再画一条
+function quickRecordNativeChrome() {
+  return new URLSearchParams(location.search).get("chrome") === "qt";
+}
+
 function mountQuickWindowChrome() {
   document.body.classList.add("quick-window");
   if (document.querySelector(".quick-drag-handle")) return;
@@ -331,9 +336,12 @@ function closeQuickRecordWindow() {
 
 function openQuickRecordFromLocation() {
   const windowMode = quickRecordWindowMode();
+  const nativeChrome = quickRecordNativeChrome();
   if (!windowMode && location.hash !== "#quick-record") return;
   if (windowMode) {
-    mountQuickWindowChrome();
+    document.body.classList.add("quick-window");
+    if (nativeChrome) document.body.classList.add("quick-native");
+    else mountQuickWindowChrome();
   } else {
     history.replaceState(null, "", location.pathname + location.search);
   }

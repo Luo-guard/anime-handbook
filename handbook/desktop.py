@@ -215,7 +215,8 @@ def trigger_quick_record() -> None:
     """
     from .global_hotkey import open_quick_record_window
 
-    open_quick_record_window(f"http://localhost:{PORT}/?window=quick#quick-record")
+    # 用 127.0.0.1 而不是 localhost：服务只监听 IPv4，localhost 有些环境先解析到 ::1 会连不上
+    open_quick_record_window(f"http://127.0.0.1:{PORT}/?window=quick&chrome=qt#quick-record")
 
 
 def refresh_hotkey_scope() -> None:

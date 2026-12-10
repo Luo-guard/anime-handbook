@@ -420,20 +420,29 @@ def _spawn_native_window(url: str, width: int, height: int) -> bool:
     try:
         import importlib.util
 
-        if importlib.util.find_spec("webview") is None:
+        # 窗口壳用 PySide6 + QtWebEngine：系统 WebView2 在这台机器上渲染空白（实测）
+        if importlib.util.find_spec("PySide6") is None:
             return False
         script = Path(__file__).with_name("quick_record_window.py")
         if not script.is_file():
             return False
-        subprocess.Popen(
+        process = subprocess.Popen(
             [sys.executable, str(script), url, str(width), str(height), str(os.getpid())],
             cwd=str(Path(__file__).resolve().parent.parent),
             close_fds=True,
             creationflags=0x08000000 if ON_WINDOWS else 0,
         )
+        LAST_SPAWN.clear()
+        LAST_SPAWN.update({"mode": "native", "pid": process.pid, "url": url})
         return True
-    except Exception:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001
+        LAST_SPAWN.clear()
+        LAST_SPAWN.update({"mode": "native", "error": str(error)})
         return False
+
+
+# 最近一次拉起窗口的结果，给 /api/quick-record/open 回报用（排查"按了没反应"）
+LAST_SPAWN: dict[str, object] = {}
 
 
 def open_quick_record_window(url: str, width: int = 620, height: int = 520) -> bool:
