@@ -222,27 +222,6 @@ main { padding: 16px 16px calc(env(safe-area-inset-bottom) + 92px); }
   box-shadow: var(--shadow-sm);
 }
 .back svg { width: 16px; height: 16px; }
-.detail-cover {
-  position: relative; height: 300px; border-radius: 24px; overflow: hidden;
-  background: linear-gradient(150deg, #a58fc9, #392754);
-  background-size: cover; background-position: center;
-  box-shadow: var(--shadow-md);
-  display: flex; align-items: flex-end; padding: 18px;
-  color: #fff;
-}
-.detail-cover::after {
-  content: ""; position: absolute; inset: 0;
-  background: linear-gradient(180deg, rgba(15, 9, 26, .05) 34%, rgba(15, 9, 26, .82) 100%);
-}
-.hero-text { position: relative; z-index: 1; width: 100%; }
-.hero-text h2 { font-size: 23px; line-height: 1.28; font-weight: 700; text-shadow: 0 2px 14px rgba(0, 0, 0, .35); }
-.hero-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.hero-meta span {
-  padding: 3px 9px; border-radius: 999px;
-  background: rgba(255, 255, 255, .18);
-  border: 1px solid rgba(255, 255, 255, .22);
-  font-size: 11px; font-weight: 600;
-}
 /* 播放悬浮键：固定在视口右下角、底部导航上方，页面滚动时位置不变 */
 /* 分集 */
 .panel {
@@ -946,11 +925,6 @@ body.page-open { overflow: hidden; }
   background: var(--bg-2); color: var(--text);
 }
 .status-picker button:active { background: var(--accent); color: #fff; }
-
-/* 详情页收藏状态 */
-.status-row { display: flex; gap: 8px; padding: 12px 4px 0; overflow-x: auto; }
-.status-row .chip { flex: 0 0 auto; }
-
 /* 三个快捷入口：并排胶囊（图标 + 文字一行），三个视觉重量一致 */
 .quick-row { grid-template-columns: repeat(3, 1fr); gap: 7px; margin-bottom: 16px; }
 .quick {
@@ -968,20 +942,6 @@ body.page-open { overflow: hidden; }
 /* 搜索框聚焦时别用浏览器默认的黑色轮廓 */
 .search-input input:focus { outline: none; box-shadow: 0 0 0 2px rgba(123, 97, 168, .28); }
 .search-input input::-webkit-search-cancel-button { display: none; }
-
-/* 详情页简介：默认 3 行，点「展开全部」看全文 */
-.detail-summary {
-  position: relative; margin: 12px 2px 0; padding: 12px 14px;
-  border-radius: 16px; background: var(--card); border: 1px solid var(--line);
-}
-.detail-summary p {
-  font-size: 13px; line-height: 1.65; color: var(--text);
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
-  white-space: pre-wrap;
-}
-.detail-summary.is-open p { -webkit-line-clamp: unset; }
-.detail-summary button { margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--accent); }
-
 /* 筛选弹层 */
 .sheet-label { margin: 10px 2px 8px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .filter-chips { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -997,16 +957,6 @@ body.page-open { overflow: hidden; }
 .record-head { display: flex; align-items: center; gap: 8px; }
 .record-edit { margin-left: 8px; font-size: 12.5px; font-weight: 600; color: var(--accent); padding: 2px 4px; }
 .record-head .record-date { margin-left: auto; }
-
-/* 详情页：跳 Bangumi（次要操作，弱化处理） */
-.bgm-link {
-  display: inline-flex; align-items: center; gap: 5px;
-  margin: 10px 4px 0; padding: 7px 12px; border-radius: 11px;
-  font-size: 12.5px; font-weight: 600; color: var(--accent);
-  background: var(--bg-2);
-}
-.bgm-link svg { width: 14px; height: 14px; }
-
 /* 统计页 */
 .stat-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
 .stat-card {

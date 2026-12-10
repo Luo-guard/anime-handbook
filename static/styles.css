@@ -7359,6 +7359,10 @@ body.schedule-picking [data-floating-view="schedule"] {
   background: var(--surface);
   box-shadow: 0 12px 32px rgb(21 15 35 / .2), 0 2px 6px rgb(21 15 35 / .08);
 }
+/* 空间不够时由 JS 加 .opens-up：菜单翻到按钮上方 */
+.modern-detail-menu.opens-up > .modern-detail-menu-body {
+  inset: auto 0 calc(100% + 7px) auto;
+}
 .modern-menu-actions { display: grid; gap: 2px; }
 .modern-menu-actions > .detail-action {
   display: flex;

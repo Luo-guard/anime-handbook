@@ -484,6 +484,22 @@ document.addEventListener("DOMContentLoaded", () => {
     menu.open = false;
     menu.querySelector("summary").focus();
   });
+  // ⋯ 菜单：弹窗矮的时候向下会超出弹窗底边，被 dialog 的 overflow 裁掉。
+  // 打开时量一下上下空间，不够就向上弹，并按可用高度收紧 max-height。
+  $("#modernDetailMenu")?.addEventListener("toggle", event => {
+    const menu = event.currentTarget;
+    if (!menu.open) return;
+    const body = menu.querySelector(".modern-detail-menu-body");
+    if (!body) return;
+    const rect = menu.getBoundingClientRect();
+    const frame = dialog.getBoundingClientRect();
+    const below = frame.bottom - rect.bottom - 12;
+    const above = rect.top - frame.top - 12;
+    const flip = below < 220 && above > below;
+    menu.classList.toggle("opens-up", flip);
+    body.style.maxHeight = `${Math.max(140, Math.min(360, flip ? above : below))}px`;
+  });
+
   $("#openAgeRelated")?.addEventListener("click", () => {
     $("#modernDetailMenu").open = false;
     switchDetailTab("overview");
