@@ -49,6 +49,7 @@ final class MobilePlayerHost extends WebChromeClient {
   private final Activity activity;
   private final WebView web;
   private final ExecutorService requests = Executors.newFixedThreadPool(2);
+  private final ExecutorService pcRequests = Executors.newFixedThreadPool(2);
   private ValueCallback<Uri[]> chooser;
   private byte[] pendingImage;
   private WebView renderView;
@@ -166,15 +167,11 @@ final class MobilePlayerHost extends WebChromeClient {
     if (host.equals("localhost") || host.endsWith(".local") || host.endsWith(".localhost")
         || host.contains(":") || host.matches("\\d+(\\.\\d+){3}"))
       throw new IllegalArgumentException("不允许访问本机或 IP 地址");
-    return httpPostRaw(uri, body);
+    return httpPostRaw(uri, body, 15000, false);
   }
 
-  /** 不做域名限制的底层实现：只给「已配对电脑」那条通道用，调用方必须先校验主机。 */
-  private String httpPostRaw(URI uri, String body) throws Exception {
-    return httpPostRaw(uri, body, 15000);
-  }
-
-  private String httpPostRaw(URI uri, String body, int readTimeoutMs) throws Exception {
+  /** 调用方先校验目标地址；只有电脑同步接口需要额外的动作头。 */
+  private String httpPostRaw(URI uri, String body, int readTimeoutMs, boolean desktopSync) throws Exception {
     HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
     try {
       connection.setRequestMethod("POST");
@@ -185,6 +182,7 @@ final class MobilePlayerHost extends WebChromeClient {
       connection.setRequestProperty("User-Agent", "AnimeHandbook/1.0 (Android)");
       connection.setRequestProperty("Content-Type", "application/json");
       connection.setRequestProperty("Accept", "application/json");
+      if (desktopSync) connection.setRequestProperty("X-Action", "sync");
       connection.setDoOutput(true);
       byte[] payload = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
       connection.setFixedLengthStreamingMode(payload.length);
@@ -194,7 +192,7 @@ final class MobilePlayerHost extends WebChromeClient {
       int code = connection.getResponseCode();
       java.io.InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
       String text = StreamIO.readText(stream, 8 * 1024 * 1024);
-      if (code >= 400) {
+      if (code >= 400 && (!desktopSync || text.trim().isEmpty())) {
         String detail = text.trim();
         throw new IllegalStateException(detail.isEmpty() ? "请求失败 " + code : detail);
       }
@@ -234,6 +232,25 @@ final class MobilePlayerHost extends WebChromeClient {
     } catch (Exception error) {
       return "";
     }
+  }
+
+  private URI pcEndpoint(String base, String path) {
+    if (base.isEmpty()) throw new IllegalStateException("还没连上电脑");
+    URI address = URI.create(base.endsWith("/") ? base : base + "/");
+    String clean = (path == null ? "" : path).replaceFirst("^/+", "");
+    if (!clean.startsWith("api/")) throw new IllegalArgumentException("只允许访问电脑的手账接口");
+    URI target = address.resolve(clean);
+    if (address.getHost() == null || !address.getHost().equalsIgnoreCase(target.getHost())
+        || address.getPort() != target.getPort()
+        || !target.getRawPath().startsWith(address.resolve("api/").getRawPath()))
+      throw new IllegalArgumentException("只允许访问电脑的手账接口");
+    return target;
+  }
+
+  private void deliverPcResult(int id, String text, Exception error) {
+    String payload = error == null ? JSONObject.quote(text) : "null";
+    String failure = error == null ? "null" : JSONObject.quote(error.getMessage() == null ? "电脑没有响应" : error.getMessage());
+    script("window.HandbookPc?.result(" + id + "," + payload + "," + failure + ")");
   }
 
   private String httpText(String rawUrl, String headersRaw) throws Exception {
@@ -546,7 +563,7 @@ final class MobilePlayerHost extends WebChromeClient {
   /** 递归删除：HLS 下载留下的是一个装着分片和 playlist 的目录。 */
   private static boolean deleteRecursively(File file) {
     if (file == null || !file.exists()) return true;
-    if (file.isDirectory()) {
+    if (!java.nio.file.Files.isSymbolicLink(file.toPath()) && file.isDirectory()) {
       File[] children = file.listFiles();
       if (children != null) {
         for (File child : children) {
@@ -748,19 +765,40 @@ final class MobilePlayerHost extends WebChromeClient {
   Object bridge() { return new PlayerBridge(); }
 
   final class PlayerBridge {
-    /**
-     * 删除一个已下载的视频。source 区分三种来源：
-     * pc / download 是应用私有目录里的普通文件（或 HLS 目录），saf 是用户授权目录里的文档。
-     */
-    @JavascriptInterface public boolean deleteLocalMedia(String source, String target) {
+    @JavascriptInterface public void deleteLocalMedia(String raw) {
+      mediaTasks.execute(() -> {
+        int total = 0;
+        int failed = 0;
+        try {
+          JSONArray files = new JSONArray(raw);
+          total = files.length();
+          for (int index = 0; index < total; index++) {
+            JSONObject file = files.optJSONObject(index);
+            if (file == null || !removeLocalMedia(file.optString("source"), file.optString("target"))) failed++;
+          }
+        } catch (Exception ignored) { }
+        script("window.HandbookMobile?.completeMediaDelete(" + total + "," + failed + ")");
+      });
+    }
+
+    private boolean removeLocalMedia(String source, String target) {
       try {
-        if (target == null || target.isEmpty()) return false;
+        if (target.isEmpty()) return false;
         if ("saf".equals(source)) {
           Uri uri = Uri.parse(target);
           return DocumentsContract.deleteDocument(activity.getContentResolver(), uri);
         }
-        File file = new File(target);
-        if (!file.exists()) return true;   // 已经没了，按成功处理，刷新后自然消失
+        File root;
+        if ("download".equals(source)) root = downloader.root();
+        else if ("pc".equals(source)) {
+          File movies = activity.getExternalFilesDir(Environment.DIRECTORY_MOVIES);
+          if (movies == null) return false;
+          root = new File(movies, "pc");
+        } else return false;
+        File base = root.getCanonicalFile();
+        File file = new File(target).getCanonicalFile();
+        if (file.equals(base) || !file.toPath().startsWith(base.toPath())) return false;
+        if (!file.exists()) return true;
         return deleteRecursively(file);
       } catch (Exception error) {
         return false;
@@ -779,24 +817,18 @@ final class MobilePlayerHost extends WebChromeClient {
       });
     }
 
-    /** 读接口（周表等）：路径同样只能是 api/...，地址锁死在已配对的电脑上。 */
+    @JavascriptInterface public void discoverPc(int id) {
+      pcRequests.execute(() -> deliverPcResult(id, PcDiscovery.discover(), null));
+    }
+
+    /** 读接口（周表、同步状态）：路径只能是 api/...，地址取自已配对的电脑。 */
     @JavascriptInterface public void pcGet(int id, String apiPath) {
-      requests.execute(() -> {
+      String base = savedPcUrl();
+      pcRequests.execute(() -> {
         try {
-          String base = savedPcUrl();
-          if (base.isEmpty()) throw new IllegalStateException("还没连上电脑");
-          URI baseUri = URI.create(base.endsWith("/") ? base : base + "/");
-          String clean = String.valueOf(apiPath == null ? "" : apiPath).replaceFirst("^/+", "");
-          if (!clean.startsWith("api/")) throw new IllegalArgumentException("只允许访问电脑的手账接口");
-          URI target = baseUri.resolve(clean);
-          if (!baseUri.getHost().equalsIgnoreCase(target.getHost())
-              || baseUri.getPort() != target.getPort())
-            throw new IllegalArgumentException("目标地址和已配对的电脑不一致");
-          String text = httpGetRaw(target);
-          script("window.HandbookPc?.result(" + id + "," + JSONObject.quote(text) + ",null)");
+          deliverPcResult(id, httpGetRaw(pcEndpoint(base, apiPath)), null);
         } catch (Exception error) {
-          script("window.HandbookPc?.result(" + id + ",null,"
-            + JSONObject.quote(error.getMessage() == null ? "电脑没有响应" : error.getMessage()) + ")");
+          deliverPcResult(id, null, error);
         }
       });
     }
@@ -807,24 +839,15 @@ final class MobilePlayerHost extends WebChromeClient {
      * 因此不存在被规则页当作内网跳板的风险。
      */
     @JavascriptInterface public void pcPost(int id, String apiPath, String body) {
-      requests.execute(() -> {
+      String base = savedPcUrl();
+      pcRequests.execute(() -> {
         try {
-          String base = savedPcUrl();
-          if (base.isEmpty()) throw new IllegalStateException("还没连上电脑");
-          URI baseUri = URI.create(base.endsWith("/") ? base : base + "/");
-          String clean = String.valueOf(apiPath == null ? "" : apiPath).replaceFirst("^/+", "");
-          if (!clean.startsWith("api/")) throw new IllegalArgumentException("只允许访问电脑的手账接口");
-          URI target = baseUri.resolve(clean);
-          // 兜底再校验一次：主机和端口必须是配对的那台电脑。
-          if (!baseUri.getHost().equalsIgnoreCase(target.getHost())
-              || baseUri.getPort() != target.getPort())
-            throw new IllegalArgumentException("目标地址和已配对的电脑不一致");
-          // 电脑可能要顺带去 Bangumi 取条目（新番），多等一会儿。
-          String text = httpPostRaw(target, body == null ? "{}" : body, 25000);
-          script("window.HandbookPc?.result(" + id + "," + JSONObject.quote(text) + ",null)");
+          URI target = pcEndpoint(base, apiPath);
+          boolean sync = "api/sync".equals(apiPath);
+          String payload = sync ? "" : java.util.Objects.toString(body, "{}");
+          deliverPcResult(id, httpPostRaw(target, payload, sync ? 45000 : 25000, sync), null);
         } catch (Exception error) {
-          script("window.HandbookPc?.result(" + id + ",null,"
-            + JSONObject.quote(error.getMessage() == null ? "电脑没有响应" : error.getMessage()) + ")");
+          deliverPcResult(id, null, error);
         }
       });
     }
@@ -943,6 +966,7 @@ final class MobilePlayerHost extends WebChromeClient {
     if (chooser != null) chooser.onReceiveValue(null);
     chooser = null;
     requests.shutdownNow();
+    pcRequests.shutdownNow();
     mediaTasks.shutdownNow();
     mediaServer.close();
   }

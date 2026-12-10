@@ -246,88 +246,23 @@ public class MainActivity extends Activity {
       }catch(Exception e){return false;}finally{syncRunning.set(false);}
     }
     @JavascriptInterface public String uiState(){return getSharedPreferences("device-ui",MODE_PRIVATE).getString("state","{}");}
-    @JavascriptInterface public void saveUiState(String value){try{new JSONObject(value);getSharedPreferences("device-ui",MODE_PRIVATE).edit().putString("state",value).commit();}catch(Exception ignored){}}
+    @JavascriptInterface public void saveUiState(String value) {
+      getSharedPreferences("device-ui", MODE_PRIVATE).edit().putString("state", value).apply();
+    }
 
     @JavascriptInterface public void sync(String resolution) { triggerSync(true, resolution == null ? "" : resolution); }
-
-    /** 电脑图片库：地址存在手机本地，打开时用系统里单独那个只读 WebView。 */
-    private String savedPcUrl() {
-      String url = prefs.getString("pc_gallery_url", "");
-      if (url != null && !url.isEmpty()) return url;
-      // 第一次用、或者地址被清掉了：先自动找一次，找到就存下来，下次不用再找。
-      String found = PcDiscovery.discover();
-      if (found.isEmpty()) return "";
-      try {
-        String value = new JSONObject(found).optString("url", "");
-        if (!value.isEmpty()) prefs.edit().putString("pc_gallery_url", value).commit();
-        return value;
-      } catch (Exception error) {
-        return "";
-      }
-    }
-
-    @JavascriptInterface public String discoverPc() { return PcDiscovery.discover(); }
-
-    /** 远程触发电脑把本地数据同步到坚果云：只是替用户点了下电脑上的按钮。 */
-    @JavascriptInterface public String syncNow() {
-      String base = savedPcUrl();
-      if (base.isEmpty()) return "{\"ok\":false,\"message\":\"还没找到电脑\"}";
-      if (!base.endsWith("/")) base = base + "/";
-      return httpJson(base + "api/sync", "POST");
-    }
-
-    @JavascriptInterface public String syncStatus() {
-      String base = savedPcUrl();
-      if (base.isEmpty()) return "{}";
-      if (!base.endsWith("/")) base = base + "/";
-      return httpJson(base + "api/sync-status", "GET");
-    }
-
-    /** 同步可能要几十秒，超时给足；出错也要回一段 JSON，别让页面卡住。 */
-    private String httpJson(String target, String method) {
-      HttpURLConnection link = null;
-      try {
-        link = (HttpURLConnection) new URL(target).openConnection();
-        link.setRequestMethod(method);
-        link.setConnectTimeout(5000);
-        link.setReadTimeout(45000);
-        if ("POST".equals(method)) {
-          link.setDoOutput(true);
-          link.setFixedLengthStreamingMode(0);
-          link.setRequestProperty("X-Action", "sync");
-          link.setRequestProperty("Content-Length", "0");
-        }
-        int code = link.getResponseCode();
-        java.io.InputStream stream = code >= 400 ? link.getErrorStream() : link.getInputStream();
-        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
-        if (stream != null) {
-          byte[] chunk = new byte[4096];
-          int read;
-          while ((read = stream.read(chunk)) > 0) buffer.write(chunk, 0, read);
-          stream.close();
-        }
-        String body = buffer.toString("UTF-8");
-        if (body.trim().isEmpty()) {
-          return "{\"ok\":" + (code < 400) + ",\"message\":\"HTTP " + code + "\"}";
-        }
-        return body;
-      } catch (Exception error) {
-        return "{\"ok\":false,\"message\":\"连不上电脑：" + String.valueOf(error.getMessage()).replace("\"", "'") + "\"}";
-      } finally {
-        if (link != null) link.disconnect();
-      }
-    }
 
     @JavascriptInterface public String pcGalleryUrl() { return prefs.getString("pc_gallery_url", ""); }
 
     @JavascriptInterface public boolean savePcGalleryUrl(String url) {
       String value = url == null ? "" : url.trim();
       if (!value.isEmpty() && !value.startsWith("http://") && !value.startsWith("https://")) return false;
-      return prefs.edit().putString("pc_gallery_url", value).commit();
+      prefs.edit().putString("pc_gallery_url", value).apply();
+      return true;
     }
 
     @JavascriptInterface public boolean openPcVideos() {
-      String url = savedPcUrl();
+      String url = pcGalleryUrl();
       if (url == null || url.isEmpty()) return false;
       if (!url.endsWith("/")) url = url + "/";
       try {
@@ -339,7 +274,7 @@ public class MainActivity extends Activity {
     }
 
     @JavascriptInterface public boolean openPcGallery() {
-      String url = savedPcUrl();
+      String url = pcGalleryUrl();
       if (url == null || url.isEmpty()) return false;
       try {
         startActivity(new Intent(MainActivity.this, PcGalleryActivity.class).putExtra("url", url));

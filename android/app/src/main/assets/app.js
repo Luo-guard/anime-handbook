@@ -851,14 +851,14 @@ function stats(){
 }
 
 function noteForm(){
- const opening=!composerOpen;if(opening)persistUi();composerOpen=true;
+ const opening=!composerOpen;if(opening)captureUi();composerOpen=true;
  app.innerHTML=`<div class="detail-top"><button class="back" onclick="showPage('records')">${ICON.back}<span>记录</span></button></div><div class="form"><h2>写记录</h2><label for="content">内容</label><textarea id="content" placeholder="今天看了什么？"></textarea><button class="primary" onclick="addNote()">保存到手机</button></div>`;
  document.querySelector('#content').value=ui.noteDraft||'';if(opening){restorePosition();persistUi()}
 }
 let editingNoteId=null;
 
 function editNote(id){
- persistUi();
+ captureUi();
  if(!renderNoteEdit(id))return;
  restorePosition();
  persistUi();
@@ -930,22 +930,33 @@ function openOfflinePage(){
  if(window.AndroidPlayer?.scanMedia)window.AndroidPlayer.scanMedia();
  else renderOfflineLibrary({folders:[],ignored:0});   // 预览环境没有原生桥时直接渲染
 }
+let offlineDeleting=false;
+function updateOfflineDeleteButtons(){
+ document.querySelectorAll('#mpOfflineList [data-del-folder]').forEach(button=>{button.disabled=offlineDeleting;});
+}
 function deleteOfflineFiles(episodes,question){
- const list=episodes.filter(ep=>ep.source&&ep.target);
+ if(offlineDeleting)return;
+ const list=episodes.filter(ep=>ep.source&&ep.target).map(({source,target})=>({source,target}));
  if(!list.length){toast('这些视频不在手机上，删不了');return}
  if(!confirm(`${question}\n文件会从手机里移除，不能恢复。`))return;
  if(!window.AndroidPlayer?.deleteLocalMedia){
   toast('预览环境不能删除文件');
   return;
  }
- let failed=0;
- list.forEach(ep=>{
-  try{if(!window.AndroidPlayer.deleteLocalMedia(ep.source,ep.target))failed+=1}catch(error){failed+=1}
- });
- if(failed)toast(`${failed} 个文件没删掉，可能正被占用`);
- else toast(list.length>1?`已删除 ${list.length} 个文件`:'已删除');
- // 重新扫描拿最新结果，而不是本地删数组（SAF 目录和下载目录都要重新读）
- if(window.AndroidPlayer?.scanMedia)window.AndroidPlayer.scanMedia();
+ offlineDeleting=true;
+ updateOfflineDeleteButtons();
+ toast('正在删除…');
+ try{window.AndroidPlayer.deleteLocalMedia(JSON.stringify(list));}
+ catch(_){completeMediaDelete(0,0);}
+}
+
+function completeMediaDelete(total,failed){
+ offlineDeleting=false;
+ updateOfflineDeleteButtons();
+ if(!total)toast('删除失败，请重试');
+ else if(failed)toast(`${failed} 个文件未能删除`);
+ else toast(total>1?`已删除 ${total} 个文件`:'已删除');
+ window.HandbookMobile.refreshOfflineLibrary();
 }
 
 function closeOfflinePage(){
@@ -1011,6 +1022,7 @@ function renderOfflineLibrary(data){
   </div>`;
  }).join('');
  list.innerHTML=cards;
+ updateOfflineDeleteButtons();
  list.querySelectorAll('[data-offline-ep]').forEach(button=>button.onclick=()=>{
   const [folder,index]=button.dataset.offlineEp.split('§');
   const eps=offlineEpisodes[folder]||[];
@@ -1036,7 +1048,7 @@ function renderOfflineLibrary(data){
  list.querySelectorAll('.offline-folder-delete').forEach(button=>button.onclick=()=>{
   const eps=offlineEpisodes[button.dataset.delFolder]||[];
   if(!eps.length)return;
-  deleteOfflineFiles(eps,`删除这一部的 ${eps.length} 集？`,button.dataset.delFolder);
+  deleteOfflineFiles(eps,`删除这一部的 ${eps.length} 集？`);
  });
 }
 const offlineEpisodes={};
@@ -1070,35 +1082,23 @@ window.HandbookPc={
  }
 };
 
-function pcPost(path,payload){
+function pcRequest(method,timeout,...args){
  return new Promise((resolve,reject)=>{
   const host=window.AndroidPlayer;
-  if(!host?.pcPost){reject(new Error('这个安装包还不支持连电脑'));return;}
+  if(!host?.[method]){reject(new Error('这个安装包还不支持连电脑'));return;}
   const id=++pcSequence;
-  const timer=setTimeout(()=>{if(pcPendingMap.delete(id))reject(new Error('电脑没有响应'));},20000);
+  const timer=setTimeout(()=>{if(pcPendingMap.delete(id))reject(new Error('电脑没有响应'));},timeout);
   pcPendingMap.set(id,{
    resolve:text=>{clearTimeout(timer);resolve(text);},
    reject:error=>{clearTimeout(timer);reject(error);}
   });
-  try{host.pcPost(id,path,JSON.stringify(payload||{}));}
+  try{host[method](id,...args);}
   catch(error){pcPendingMap.delete(id);clearTimeout(timer);reject(new Error('无法连接电脑'));}
  });
 }
 
-function pcGet(path){
- return new Promise((resolve,reject)=>{
-  const host=window.AndroidPlayer;
-  if(!host?.pcGet){reject(new Error('这个安装包还不支持连电脑'));return;}
-  const id=++pcSequence;
-  const timer=setTimeout(()=>{if(pcPendingMap.delete(id))reject(new Error('电脑没有响应'));},12000);
-  pcPendingMap.set(id,{
-   resolve:text=>{clearTimeout(timer);resolve(text);},
-   reject:error=>{clearTimeout(timer);reject(error);}
-  });
-  try{host.pcGet(id,path);}
-  catch(error){pcPendingMap.delete(id);clearTimeout(timer);reject(new Error('无法连接电脑'));}
- });
-}
+function pcPost(path,payload){return pcRequest('pcPost',path==='api/sync'?60000:35000,path,JSON.stringify(payload||{}));}
+function pcGet(path,timeout=12000){return pcRequest('pcGet',timeout,path);}
 
 const PENDING_KEY='mobile-player:pending-status';
 function pendingStatusList(){return readLocal(PENDING_KEY,[])||[];}
@@ -1113,6 +1113,14 @@ function dropQueuedStatus(id){
 
 // 电脑回来了就把离线期间的改动补发；失败就留着下次再试。
 let flushingStatus=false;
+let statusFlushTimer=0;
+function schedulePendingStatusFlush(){
+ if(statusFlushTimer||flushingStatus||!pendingStatusList().length)return;
+ statusFlushTimer=setTimeout(()=>{
+  statusFlushTimer=0;
+  flushPendingStatus().catch(()=>{});
+ },1200);
+}
 async function flushPendingStatus(){
  if(flushingStatus)return;
  const list=pendingStatusList();
@@ -1340,11 +1348,13 @@ function playAnime(id){
  window.HandbookRules?.searchNow(name(a));
 }
 function options(list,current){return list.map(([value,label])=>`<option value="${esc(value)}"${String(value)===String(current)?' selected':''}>${esc(label)}</option>`).join('')}
+let pcDiscovering=false,pcStatusRequest=null,pcSyncUrl='';
+function storedPcUrl(){return native.pcGalleryUrl?.()||'';}
 function settings(){
  const c=JSON.parse(native.config()||'{}');
  const pref=playerPrefs(),dm={...dmPrefs()},theme=readLocal(THEME_KEY,'auto');
  const rules=window.HandbookRules?.count?.()||0;
- const pcUrl=(typeof native.pcGalleryUrl==='function'?native.pcGalleryUrl():'')||'';
+ const pcUrl=storedPcUrl();
  const sortPref=collectionSortPref()||{mode:(settingMap().collection_sort_modes||{})[String(category)]||'name',direction:(settingMap().collection_sort_directions||{})[String(category)]||'asc'};
  app.innerHTML=`<div class="page-title-bar"><h2>设置</h2><p>播放、弹幕、规则和同步都在这里</p></div>
 
@@ -1382,7 +1392,7 @@ function settings(){
 
 <section class="group"><h3>${ICON.info}电脑内容</h3><div class="group-body">
  <div class="pc-card">
-  <div class="pc-head"><span class="pc-dot ${pcUrl?'on':''}"></span><b id="pcStatus">${pcUrl?'已设置电脑地址':'还没有连接电脑'}</b></div>
+  <div class="pc-head"><span class="pc-dot ${pcUrl?'on':''}"></span><b id="pcStatus">${pcUrl?'已设置电脑地址':pcDiscovering?'正在局域网里找…':'还没有连接电脑'}</b></div>
   <p class="pc-url" id="pcUrlText">${pcUrl?esc(pcUrl):'点下面的「自动查找电脑」，或把电脑上的地址粘进来。'}</p>
  </div>
  <div class="pc-actions">
@@ -1390,7 +1400,7 @@ function settings(){
   <button class="primary" type="button" onclick="openPcVideos()">视频库</button>
  </div>
  <p class="hint">图片库能翻看和保存原图；视频库只给封面和集数，点下载存进手机（只在本应用里能看到）。</p>
- <button class="text-button pc-find" type="button" onclick="findPc()">自动查找电脑</button>
+ <button class="text-button pc-find" type="button" id="pcFind" onclick="findPc()" ${pcDiscovering?'disabled':''}>自动查找电脑</button>
  <div class="pc-sync">
   <div class="pc-sync-text"><b id="pcSyncState">正在读取同步状态…</b><small id="pcSyncDetail"></small></div>
   <button class="secondary" type="button" id="pcSyncNow" onclick="syncPcNow()">立即同步</button>
@@ -1419,11 +1429,10 @@ function settings(){
  <button class="text-button danger-text" id="clearSources" type="button">清除已添加的视频线路</button>
 </div></section>`;
  bindSettings();
- // 第一次进设置且还没有地址：自动在局域网里找一次，找到就记住，用户不用手填。
- if(!pcUrl&&!pcAutoTried){pcAutoTried=true;setTimeout(findPc,260);}
- setTimeout(loadPcSyncStatus,320);
  configInitial=JSON.stringify(readConfigForm(false));
  if(ui.configDraft){for(const key of ['url','username','account']){const input=document.querySelector('#'+key);if(input)input.value=ui.configDraft[key]??''}const auto=document.querySelector('#autoSync');if(auto)auto.checked=ui.configDraft.auto_sync!==false}
+ if(!pcUrl&&!pcAutoTried){pcAutoTried=true;findPc(true);}
+ loadPcSyncStatus();
 }
 function openPcGallery(){
  const input=document.querySelector('#pcGalleryUrl');
@@ -1445,23 +1454,41 @@ function refreshPcCard(url,label){
  if(input)input.value=url||'';
 }
 
-function findPc(){
+async function findPc(automatic=false){
+ if(pcDiscovering)return;
+ pcDiscovering=true;
+ const initialUrl=storedPcUrl();
+ const enteredUrl=()=>document.querySelector('#pcGalleryUrl')?.value.trim();
+ const initialInput=enteredUrl();
  const status=document.querySelector('#pcStatus');
  if(status)status.textContent='正在局域网里找…';
- // 让「正在找」先画出来，再去问原生（桥接调用会阻塞几秒）
- setTimeout(()=>{
-  let raw='';
-  try{ raw=native.discoverPc?native.discoverPc():''; }catch(error){ raw=''; }
-  if(!raw){ refreshPcCard('','没找到电脑（先确认在同一个 Wi-Fi）'); toast('没找到电脑，检查一下是同一个 Wi-Fi'); return; }
-  let info={};
-  try{ info=JSON.parse(raw); }catch(error){ info={}; }
-  const url=info.url||'';
-  if(!url){ refreshPcCard('','没找到电脑'); return; }
-  try{ native.savePcGalleryUrl&&native.savePcGalleryUrl(url); }catch(error){}
+ const findButton=document.querySelector('#pcFind');
+ if(findButton)findButton.disabled=true;
+ try{
+  const raw=await pcRequest('discoverPc',12000);
+  const info=JSON.parse(raw||'{}');
+  if(storedPcUrl()!==initialUrl)return;
+  const currentInput=enteredUrl();
+  if(currentInput!==undefined&&currentInput!==initialInput&&currentInput!==initialUrl)return;
+  const url=info?.url||'';
+  if(!url)throw new Error('没找到电脑，检查是否连接同一个 Wi-Fi');
+  if(!native.savePcGalleryUrl?.(url))throw new Error('找到了电脑，但地址保存失败');
   const where={lan:'局域网',tailscale:'Tailscale',funnel:'公网'}[info.source]||'';
   refreshPcCard(url,'已找到 '+(info.name||'电脑')+(where?' · '+where:''));
-  toast('已连上 '+(info.name||'电脑'));
- },80);
+  loadPcSyncStatus();
+ }catch(error){
+  const current=document.querySelector('#pcStatus');
+  if(current&&storedPcUrl()===initialUrl){
+   current.textContent=initialUrl?'已设置电脑地址':error.message;
+   if(!automatic)toast(error.message);
+  }
+ }finally{
+  pcDiscovering=false;
+  const current=document.querySelector('#pcFind');
+  if(current)current.disabled=false;
+  const status=document.querySelector('#pcStatus');
+  if(status?.textContent==='正在局域网里找…')status.textContent=storedPcUrl()?'已设置电脑地址':'还没有连接电脑';
+ }
 }
 
 function savePcManual(){
@@ -1470,6 +1497,7 @@ function savePcManual(){
  if(!/^https?:\/\//i.test(url)){toast('地址要以 http:// 开头');return;}
  if(native.savePcGalleryUrl&&!native.savePcGalleryUrl(url)){toast('这个地址存不下来');return;}
  refreshPcCard(url,'已设置电脑地址');
+ loadPcSyncStatus();
  toast('地址已保存');
 }
 
@@ -1478,40 +1506,73 @@ function pcSyncTime(iso){
  return m?`${m[2]}-${m[3]} ${m[4]}:${m[5]}`:'';
 }
 
-function loadPcSyncStatus(){
- const state=document.querySelector('#pcSyncState'); if(!state)return;
- const detail=document.querySelector('#pcSyncDetail');
- setTimeout(()=>{
-  let raw='';try{ raw=native.syncStatus?native.syncStatus():''; }catch(error){ raw=''; }
-  let data={};try{ data=JSON.parse(raw||'{}'); }catch(error){ data={}; }
-  const status=data.status||{};
-  if(!status.configured){
-   state.textContent='电脑上还没配置坚果云';
-   if(detail)detail.textContent='配置好以后这里会显示上次同步时间';
-   return;
-  }
-  const when=pcSyncTime(status.last_synced_at);
-  state.textContent=when?'上次同步 '+when:'还没同步过';
-  if(detail)detail.textContent=status.last_error?('上次出错：'+status.last_error):'同步范围：番剧、记录、收藏夹、排名、部分设置';
- },60);
+function showPcSyncStatus(message,detail=''){
+ const status=document.querySelector('#pcSyncState');
+ if(!status)return;
+ status.textContent=message;
+ document.querySelector('#pcSyncDetail').textContent=detail;
 }
 
-function syncPcNow(){
+function renderPcSyncStatus(status){
+ if(!status?.configured){
+  showPcSyncStatus('电脑上还没配置坚果云','配置好以后这里会显示上次同步时间');
+  return;
+ }
+ const when=pcSyncTime(status.last_synced_at);
+ showPcSyncStatus(when?'上次同步 '+when:'还没同步过',status.last_error?'上次出错：'+status.last_error:'同步范围：番剧、记录、收藏夹、排名、部分设置');
+}
+
+function updatePcSyncButton(){
  const button=document.querySelector('#pcSyncNow');
- const state=document.querySelector('#pcSyncState');
- const detail=document.querySelector('#pcSyncDetail');
- if(button){button.disabled=true;button.textContent='同步中…';}
- if(state)state.textContent='正在让电脑同步…';
- setTimeout(()=>{
-  let raw='';try{ raw=native.syncNow?native.syncNow():''; }catch(error){ raw=''; }
-  let data={};try{ data=JSON.parse(raw||'{}'); }catch(error){ data={}; }
-  if(state)state.textContent=data.ok?'已同步到坚果云':(data.message||'同步没成功');
-  if(detail)detail.textContent=data.ok?'刚刚同步完成':'';
-  toast(data.ok?'已同步':'同步失败：'+(data.message||'未知原因'));
-  if(button){button.disabled=false;button.textContent='立即同步';}
-  // 等电脑那边把状态写完再刷新，免得刚显示「已同步」就被旧时间盖回去
-  setTimeout(loadPcSyncStatus,1500);
- },80);
+ if(!button)return;
+ button.disabled=Boolean(pcSyncUrl);
+ button.textContent=pcSyncUrl?'同步中…':'立即同步';
+}
+
+async function loadPcSyncStatus(){
+ if(!document.querySelector('#pcSyncState'))return;
+ updatePcSyncButton();
+ const url=storedPcUrl();
+ if(!url){showPcSyncStatus('连接电脑后可查看同步状态');return;}
+ if(url===pcSyncUrl){showPcSyncStatus('正在让电脑同步…');return;}
+ showPcSyncStatus('正在读取同步状态…');
+ if(pcStatusRequest?.url===url)return;
+ const request={url};
+ pcStatusRequest=request;
+ const isCurrent=()=>pcStatusRequest===request&&storedPcUrl()===url;
+ try{
+  const data=JSON.parse(await pcGet('api/sync-status',30000));
+  if(isCurrent())renderPcSyncStatus(data.status);
+ }catch(error){
+  if(isCurrent())showPcSyncStatus('读取电脑同步状态失败',error.message);
+ }finally{
+  if(pcStatusRequest===request)pcStatusRequest=null;
+ }
+}
+
+async function syncPcNow(){
+ if(pcSyncUrl)return;
+ const url=storedPcUrl();
+ if(!url){toast('请先连接电脑');return;}
+ pcSyncUrl=url;
+ pcStatusRequest=null;
+ updatePcSyncButton();
+ showPcSyncStatus('正在让电脑同步…');
+ const isVisible=()=>Boolean(document.querySelector('#pcSyncState'))&&storedPcUrl()===url;
+ try{
+  const data=JSON.parse(await pcPost('api/sync'));
+  if(!data.ok)throw new Error(data.message||'未知原因');
+  if(isVisible()){
+   if(data.status?.configured)renderPcSyncStatus(data.status);
+   else showPcSyncStatus('已同步到坚果云');
+   toast('已同步');
+  }
+ }catch(error){
+  if(isVisible())showPcSyncStatus('电脑同步未完成',error.message);
+ }finally{
+  pcSyncUrl='';
+  updatePcSyncButton();
+ }
 }
 
 function openPcVideos(){
@@ -1549,6 +1610,7 @@ function bindSettings(){
 let ui={positions:{},noteDraft:'',editDraft:null,configDraft:null},composerOpen=false,configInitial='',rendering=false;
 try{if(native.uiState)ui={...ui,...JSON.parse(native.uiState())}}catch(_){}
 if(!ui.positions||typeof ui.positions!=='object')ui.positions={};
+let lastPersistedUi=JSON.stringify(ui);
 function viewKey(){return composerOpen?'composer':selected!==null?`detail:${selected}`:page==='home'?`home:${category}`:page}
 function captureDraft(){
  const input=document.querySelector('#content');
@@ -1556,12 +1618,21 @@ function captureDraft(){
   if(editingNoteId!==null)ui.editDraft={id:editingNoteId,content:input.value};
   else ui.noteDraft=input.value;
  }
- if(document.querySelector('#url'))ui.configDraft=readConfigForm(false);
+ if(document.querySelector('#url')){
+  const config=readConfigForm(false);
+  ui.configDraft=JSON.stringify(config)===configInitial?null:config;
+ }
+}
+function captureUi(){
+ captureDraft();ui.page=page;ui.category=category;ui.selected=selected;ui.composer=composerOpen;ui.editingNote=editingNoteId;ui.positions[viewKey()]=window.scrollY;
 }
 function persistUi(){
  if(rendering)return;
- captureDraft();ui.page=page;ui.category=category;ui.selected=selected;ui.composer=composerOpen;ui.editingNote=editingNoteId;ui.positions[viewKey()]=window.scrollY;
- if(native.saveUiState)native.saveUiState(JSON.stringify(ui));
+ captureUi();
+ const snapshot=JSON.stringify(ui);
+ if(snapshot===lastPersistedUi)return;
+ native.saveUiState?.(snapshot);
+ lastPersistedUi=snapshot;
 }
 function readConfigForm(includePassword=true){const get=id=>document.querySelector('#'+id);return {url:get('url').value,username:get('username').value,account:get('account').value,auto_sync:get('autoSync').checked,...(includePassword?{password:get('password').value}:{})}}
 function mayLeave(){
@@ -1577,13 +1648,11 @@ function restorePosition(){window.scrollTo(0,Number(ui.positions[viewKey()])||0)
 let navOverride='';
 function syncNav(override){navOverride=override||'';document.querySelectorAll('nav button').forEach(b=>{const on=(navOverride||page)===b.dataset.page;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')})}
 
-function showPage(p){if(!mayLeave())return;if(p==='rules'){window.HandbookRules?.open('app');syncNav('rules');return}if(window.HandbookRules?.isOpen())window.HandbookRules.close();persistUi();page=p;selected=null;composerOpen=false;editingNoteId=null;render();syncNav();restorePosition();
-// 上次离线时改过的收藏状态：启动后有空就补发给电脑（电脑不在就静默留着）。
-setTimeout(()=>{flushPendingStatus().catch(()=>{})},1200);persistUi()}
+function showPage(p){if(!mayLeave())return;if(p==='rules'){window.HandbookRules?.open('app');syncNav('rules');return}if(window.HandbookRules?.isOpen())window.HandbookRules.close();captureUi();page=p;selected=null;composerOpen=false;editingNoteId=null;render();syncNav();restorePosition();schedulePendingStatusFlush();persistUi()}
 function render(){rendering=true;try{if(selected!==null)return detail();if(composerOpen&&editingNoteId!==null){if(renderNoteEdit(editingNoteId))return;editingNoteId=null;composerOpen=false;}if(composerOpen)return noteForm();if(page==='records')return records();if(page==='stats')return stats();if(page==='schedule')return schedule();if(page==='settings')return settings();home()}finally{rendering=false}}
-function setCat(c){persistUi();category=c;render();restorePosition();persistUi()}
-function openAnime(id){persistUi();selected=id;composerOpen=false;render();restorePosition();persistUi()}
-function backHome(){persistUi();selected=null;if(page!=='schedule')page='home';render();syncNav();restorePosition();persistUi()}
+function setCat(c){captureUi();category=c;render();restorePosition();persistUi()}
+function openAnime(id){captureUi();selected=id;composerOpen=false;render();restorePosition();persistUi()}
+function backHome(){captureUi();selected=null;if(page!=='schedule')page='home';render();syncNav();restorePosition();persistUi()}
 function handleBack(){
  const conflict = document.querySelector('#syncConflict');
  if (conflict?.open) { conflict.close(); return true; }
@@ -1662,6 +1731,7 @@ let scrollTimer;window.addEventListener('scroll',()=>{clearTimeout(scrollTimer);
 window.addEventListener('pagehide',persistUi);
 window.HandbookMobile.handleBack=handleBack;window.HandbookMobile.persistUi=persistUi;window.HandbookMobile.syncNav=syncNav;window.HandbookMobile.toast=toast;
 window.HandbookMobile.mediaRootPicked=mediaRootPicked;window.HandbookMobile.renderOfflineLibrary=renderOfflineLibrary;window.HandbookMobile.closeOfflinePage=closeOfflinePage;
+window.HandbookMobile.completeMediaDelete=completeMediaDelete;
 window.HandbookMobile.refreshOfflineLibrary=()=>{const node=document.querySelector('#offlinePage');if(node&&!node.hidden&&window.AndroidPlayer?.scanMedia)window.AndroidPlayer.scanMedia()};
 applyTheme(readLocal(THEME_KEY,'auto'));
 const themeMedia=window.matchMedia?.('(prefers-color-scheme: dark)');themeMedia?.addEventListener?.('change',()=>{if(readLocal(THEME_KEY,'auto')==='auto')applyTheme('auto')});
@@ -1670,3 +1740,4 @@ if([1,2,3,4,5].includes(ui.category))category=ui.category;
 selected=ui.selected??null;composerOpen=ui.composer===true&&selected===null;
 if(composerOpen&&Number(ui.editingNote)>0)editingNoteId=Number(ui.editingNote);
 render();syncNav();restorePosition();
+schedulePendingStatusFlush();
