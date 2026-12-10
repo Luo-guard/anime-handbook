@@ -20,7 +20,8 @@ ON_WINDOWS = sys.platform == "win32"
 MUTEX_NAME = "Local\\AnimeHandbookQuickRecord"
 ERROR_ALREADY_EXISTS = 183
 SINGLETON_HOST = "127.0.0.1"
-SINGLETON_PORT = 43129
+# 43127 主服务 / 43128 局域网图库 / 43129 图库回环口都在用，别撞上
+SINGLETON_PORT = 43131
 HANDLE_SELECTOR = ".quick-drag-handle"
 
 
