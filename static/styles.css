@@ -8240,11 +8240,23 @@ body.quick-window .quick-record-dialog textarea {
 /* 只对直接叠在壁纸上的文字设色，面板和卡片保持主题色。 */
 :root[data-wallpaper-ink="light"] { --wall-ink: #fff; --wall-shade: 0 0 0; }
 :root[data-wallpaper-ink="dark"] { --wall-ink: #16221d; --wall-shade: 255 255 255; }
-:root[data-wallpaper-ink] .view :is(.page-header h1, .page-header .eyebrow, .page-header .page-subtitle,
-  #categoryTabs .category-tab, .day-label, .day-label strong, .day-summary, .statistics-summary,
+:root[data-wallpaper-ink] .view .page-header :is(h1,.eyebrow,.page-subtitle),
+:root[data-wallpaper-ink] .view :is(#categoryTabs .category-tab, .day-label, .day-label strong, .day-summary, .statistics-summary,
   .statistics-summary strong, .schedule-source, #collectionView .collection-toolbar .switch-row) {
   color: var(--wall-ink);
   text-shadow: 0 1px 3px rgb(var(--wall-shade) / var(--wallpaper-shadow)), 0 0 9px rgb(var(--wall-shade) / var(--wallpaper-shadow));
+}
+/* 自动模式单独处理页头三层文字，保留用户的阴影强度。 */
+:root[data-header-ink] .view.active .page-header :is(h1,.eyebrow,.page-subtitle) {
+  color: var(--header-ink, var(--wall-ink));
+  text-shadow: 0 1px 3px rgb(var(--header-shade, var(--wall-shade)) / calc(var(--wallpaper-shadow) * 1.3));
+}
+:root[data-header-ink] .view.active .page-header h1 {
+  text-shadow: 0 2px 4px rgb(var(--header-shade, var(--wall-shade)) / calc(var(--wallpaper-shadow) * 1.5));
+}
+:root[data-header-ink] .view.active .page-header .page-subtitle {
+  text-shadow: 0 1px 2px rgb(var(--header-shade, var(--wall-shade)) / calc(var(--wallpaper-shadow) * 1.8)),
+    0 0 5px rgb(var(--header-shade, var(--wall-shade)) / var(--wallpaper-shadow));
 }
 :root[data-wallpaper-ink] #categoryTabs .tab-count { text-shadow: none; }
 :root[data-wallpaper-ink] #categoryTabs .category-tab.active::after { background: var(--wall-ink); }

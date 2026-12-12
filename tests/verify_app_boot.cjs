@@ -164,18 +164,53 @@ function scriptUrls() {
       $("#collectionEmpty").classList.remove("hidden");
       state.settings.collection_layout = "standard";
       applyTheme();
-      window.testInk = (color, mode, opacity) => {
+      window.testInk = (color, mode, opacity, extra = {}) => {
         const canvas=document.createElement("canvas"), ctx=canvas.getContext("2d");
         ctx.fillStyle=color;
         ctx.fillRect(0,0,canvas.width,canvas.height);
-        window.handbookAppearance.apply({custom_background_enabled:true, custom_background_overlay_opacity:opacity,wallpaper_text_mode:mode}, "test", {backgroundUrl:canvas.toDataURL()});
+        window.handbookAppearance.apply({custom_background_enabled:true, custom_background_overlay_opacity:opacity,wallpaper_text_mode:mode,...extra}, "test", {backgroundUrl:canvas.toDataURL()});
       };
     });
     for (const [bg,mode,opacity,ink] of [["black","auto",0,"light"],["black","auto",90,"dark"],["white","auto",0,"dark"],["white","light",0,"light"],["black","dark",0,"dark"],["black","theme",0,null]]) {
       await page.evaluate(args => window.testInk(...args), [bg,mode,opacity]);
       await page.waitForFunction(expected => (document.documentElement.dataset.wallpaperInk || null) === expected,ink,{timeout:2000});
-      if (ink) assert.equal(await page.locator("#collectionView h1").evaluate(node=>getComputedStyle(node).color),ink==="light"?"rgb(255, 255, 255)":"rgb(22, 34, 29)");
+      const title = await page.locator("#collectionView h1").evaluate(node=>getComputedStyle(node).color);
+      if (mode === "auto") assert.equal(title, ink === "light" ? "rgb(175, 234, 195)" : "rgb(18, 73, 44)");
+      else if (ink) assert.equal(title, ink === "light" ? "rgb(255, 255, 255)" : "rgb(22, 34, 29)");
+      else assert.equal(await page.evaluate(() => document.documentElement.hasAttribute("data-header-ink")), false);
     }
+    for (const bg of ["black", "white"]) {
+      await page.evaluate(bg => window.testInk(bg,"auto",0), bg);
+      await page.waitForSelector("html[data-header-ink]");
+      const colors = await page.evaluate(bg => {
+        const themes = ["amber","forest","teal","violet","rose","slate","indigo","ocean","custom"];
+        return themes.map(theme_color => {
+          window.testInk(bg, "auto", 0, {theme_color, custom_theme_color:"#ff3300"});
+          return ["h1",".eyebrow",".page-subtitle"].map(selector =>
+            getComputedStyle(document.querySelector("#collectionView " + selector)).color);
+        });
+      }, bg);
+      assert.equal(new Set(colors.map(row => row[0])).size, 9);
+      assert.deepEqual(colors[0], bg === "black" ?
+        ["rgb(255, 218, 144)", "rgb(255, 255, 255)", "rgb(227, 232, 232)"] :
+        ["rgb(109, 64, 16)", "rgb(22, 34, 29)", "rgb(54, 64, 71)"]);
+    }
+    // Only the heading is dark behind the text. The rest of the wallpaper is white.
+    await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = innerWidth;
+      canvas.height = innerHeight;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "white";
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      const rect = $("#collectionView h1").getBoundingClientRect();
+      ctx.fillStyle = "black";
+      ctx.fillRect(rect.left, rect.top + scrollY, rect.width, rect.height);
+      window.handbookAppearance.apply({theme_color:"amber",custom_background_enabled:true,
+        custom_background_overlay_opacity:0}, "test", {backgroundUrl:canvas.toDataURL()});
+    });
+    await page.waitForSelector("html[data-header-ink][data-wallpaper-ink=dark]");
+    assert.equal(await page.locator("#collectionView h1").evaluate(node=>getComputedStyle(node).color),"rgb(255, 218, 144)");
     await page.evaluate(() => applyTheme());
     assert.ok(await page.locator('#collectionView #collectionSearchButton').isVisible());
 

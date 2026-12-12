@@ -6,13 +6,13 @@
     <meta name="theme-color" content="#173f2d" />
     <title>动漫手账</title>
     <script id="initialAppearance" type="application/json">{}</script>
-    <script src="/appearance.js?v=20261212-layout"></script>
+    <script src="/appearance.js?v=20261212-header-ink"></script>
     <script>
       if (window.qt?.webChannelTransport && new URLSearchParams(location.search).get("window") === "quick") {
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261212-download-lines" />
+    <link rel="stylesheet" href="/styles.css?v=20261212-header-ink" />
   </head>
   <body>
     <div class="app-shell">
@@ -981,7 +981,7 @@
 <h3 class="settings-subsection-title">主题外观</h3>
 <div class="theme-profile-grid" id="themeProfileGrid" role="list" aria-label="主题方案"></div>
 <label class="setting-row">
-            <span><strong>壁纸文字适配</strong><small>全局生效，自动模式根据壁纸和遮罩亮度选择深浅文字。只影响直接显示在壁纸上的文字，跟随主题可恢复原样。</small></span>
+            <span><strong>壁纸文字适配</strong><small>自动模式下，页头大标题使用主题色，并根据文字所在区域的壁纸亮度调整深浅。英文小标和说明文字分别适配。选择「跟随主题」可恢复原样。</small></span>
             <select id="wallpaperTextMode"><option value="auto">自动识别深浅</option><option value="light">浅色文字</option><option value="dark">深色文字</option><option value="theme">跟随主题</option></select>
           </label>
           <label class="setting-row">
