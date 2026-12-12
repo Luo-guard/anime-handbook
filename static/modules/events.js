@@ -230,6 +230,7 @@ $("#openAnimeRating").addEventListener("click", async () => {
 });
 $("#openAgeRelated").addEventListener("click", async () => {
   if (!state.progressAnime) return;
+  const session = detailSession;
   const button = $("#openAgeRelated");
   // 只改文字那一层：直接写 textContent 会把按钮前面的图标一起抹掉。
   const label = $("#openAgeRelatedLabel");
@@ -240,39 +241,45 @@ $("#openAgeRelated").addEventListener("click", async () => {
       method: "POST",
       body: JSON.stringify({}),
     });
-    renderAgeRelated(result.related || {});
+    if (session === detailSession) renderAgeRelated(result.related || {});
   } catch (error) {
-    toast(error.message, "error");
+    if (session === detailSession) toast(error.message, "error");
   } finally {
-    button.disabled = false;
-    if (label) label.textContent = "相关番剧";
+    if (session === detailSession) {
+      button.disabled = false;
+      if (label) label.textContent = "相关番剧";
+    }
   }
 });
-$("#cancelAnimeComment").addEventListener("click", () => {
-  $("#animeCommentForm").classList.add("hidden");
-  $("#animeCommentContent").value = "";
-});
+$("#cancelAnimeComment").addEventListener("click", resetCommentEditor);
 $("#saveAnimeComment").addEventListener("click", async () => {
-  if (!state.progressAnime) return;
+  const anime = state.progressAnime;
+  const button = $("#saveAnimeComment");
+  if (!anime || button.disabled) return;
+  const session = commentSession;
+  const textarea = $("#animeCommentContent");
+  const content = textarea.value;
+  button.disabled = true;
   try {
-    const content = $("#animeCommentContent").value;
-    await api(`/api/animes/${state.progressAnime.id}/comments`, {
+    await api(`/api/animes/${anime.id}/comments`, {
       method: "POST",
       body: JSON.stringify({
         content,
         raw_directives: recordTextFormat({
           themes: [eventTheme({ theme: "anime_comment" }).name],
-          anime: state.progressAnime.display_name,
+          anime: anime.display_name,
           content,
         }),
       }),
     });
-    $("#animeCommentContent").value = "";
-    $("#animeCommentForm").classList.add("hidden");
-    renderAnimeComments(state.progressAnime.id);
+    if (state.progressAnime?.id === anime.id) renderAnimeComments(anime.id);
+    if (session !== commentSession) return;
+    if (textarea.value === content) resetCommentEditor();
     toast("番剧评论已写入时间线");
   } catch (error) {
     toast(error.message, "error");
+  } finally {
+    if (session === commentSession) button.disabled = false;
   }
 });
 $("#closeProgress").addEventListener("click", () => $("#progressModal").close());
@@ -285,6 +292,7 @@ const noteComposerHome = document.createComment("note composer home");
 noteComposer.before(noteComposerHome);
 let quickRecordSession = null;
 let noteSaving = false;
+let noteSession = 0;
 // 只有用户在本次记录里手动选了番剧，才认为这条记录「属于」它。
 // 草稿恢复、上一次留下的下拉值都不算（2026-12-08 反馈：其他记录被关联到上一篇番剧）。
 let noteAnimeExplicit = false;
@@ -329,6 +337,7 @@ $("#resumeNoteDraft").onclick = () => $("#writeNoteButton").click();
 $("#discardNoteDraft").onclick = () => {
   if (!confirm("丢弃这份未保存的感想？")) return;
   clearNoteDraft();
+  noteSession++;
   $("#noteContent").value = "";
   $("#noteAnime").value = "";
   updateAssociatedAnimeLabel();
@@ -571,24 +580,36 @@ async function handlePasteImages(event, textarea, options = {}) {
   return false;
 }
 
+// 详情和感想会复用同一个输入框，isConnected 不能区分切番、取消和切档案。
+function recordImageTarget(textarea) {
+  const owner = noteDraftKey();
+  const session = textarea === $("#animeCommentContent") ? () => commentSession
+    : textarea === $("#noteContent") ? () => noteSession : () => null;
+  const initial = session();
+  return () => textarea.isConnected && session() === initial && noteDraftKey() === owner;
+}
+
 // 后端按路径把本机图片读进来（浏览器读不了 file://，电脑自己可以）。
 async function insertRecordImagePaths(paths, textarea, { onProgress = toast, onError = message => toast(message, "error"), onSuccess = toast } = {}) {
+  if (paths.length > 9) return onError("一次最多插入 9 张图片");
+  const current = recordImageTarget(textarea);
   const inserts = [];
   try {
-    for (const path of paths.slice(0, 9)) {
+    for (const path of paths) {
+      if (!current()) return;
       onProgress("正在插入图片");
       const result = await api("/api/record-images/from-path", {
         method: "POST",
         body: JSON.stringify({ path }),
       });
       const name = path.split(/[\\/]/).pop() || "粘贴图片";
-      inserts.push(`![${name}](${result.url})`);
+      inserts.push(`![${name.replace(/[\[\]\r\n]/g, "-")}](${result.url})`);
     }
   } catch (error) {
     onError(error.message || "读取本地图片失败");
     return;
   }
-  if (!textarea.isConnected) return;
+  if (!current()) return;
   textarea.setRangeText(inserts.join("\n"), textarea.selectionStart, textarea.selectionEnd, "end");
   onSuccess(inserts.length > 1 ? `已插入 ${inserts.length} 张图片` : "已插入图片");
 }
@@ -612,11 +633,12 @@ async function insertRecordImageFiles(files, textarea, {onError = message => toa
 }
 
 async function uploadRecordImageFiles(files, total, textarea, { signal, onProgress = toast, onSuccess = toast } = {}) {
+  const current = recordImageTarget(textarea);
   const inserts = [];
   for await (const rawFile of files) {
     const file = await bmpToPng(rawFile);
     if (file.size > 8 * 1024 * 1024) throw new Error(`图片「${file.name}」不能超过 8 MB`);
-    if (!textarea.isConnected) return;
+    if (!current()) return;
     onProgress(total > 1 ? `正在插入图片 ${inserts.length + 1}/${total}` : "正在插入图片");
     const result = window.handbookOnline
       ? await window.handbookOnline.uploadImage("/api/record-images", file)
@@ -637,7 +659,7 @@ async function uploadRecordImageFiles(files, total, textarea, { signal, onProgre
     inserts.push(`![${label}](${result.url})`);
   }
   signal?.throwIfAborted();
-  if (!textarea.isConnected) return;
+  if (!current()) return;
   const insert = inserts.join("\n");
   textarea.setRangeText(insert, textarea.selectionStart, textarea.selectionEnd, "end");
   if (textarea === $("#noteContent")) saveNoteDraft();
@@ -846,6 +868,7 @@ bindRecordImagePaste($("#noteContent"), {
 // Ctrl+V 被输入法或浏览器吞掉时的退路：直接读剪贴板（需要浏览器授权）。
 $("#notePasteButton")?.addEventListener("click", async () => {
   const textarea = $("#noteContent");
+  const current = recordImageTarget(textarea);
   try {
     if (!navigator.clipboard?.read) throw new Error("这个浏览器不支持读剪贴板");
     const items = await navigator.clipboard.read();
@@ -860,6 +883,7 @@ $("#notePasteButton")?.addEventListener("click", async () => {
       toast("剪贴板里没有图片");
       return;
     }
+    if (!current()) return;
     textarea.focus();
     await insertRecordImageFiles(files, textarea, { onSuccess: () => saveNoteDraft() });
   } catch (error) {
@@ -876,14 +900,6 @@ document.addEventListener("paste", async (event) => {
   const target = event.target;
   if (target === textarea) return;
   if (target instanceof Element && target.closest("input, textarea, [contenteditable='true']")) return;
-  textarea.focus();
-  await handlePasteImages(event, textarea, { onSuccess: () => saveNoteDraft() });
-});
-
-noteComposer.addEventListener("paste", async (event) => {
-  const textarea = $("#noteContent");
-  if (!textarea || event.target === textarea) return;
-  if (event.defaultPrevented) return;
   textarea.focus();
   await handlePasteImages(event, textarea, { onSuccess: () => saveNoteDraft() });
 });
@@ -919,6 +935,7 @@ noteComposer.addEventListener("submit", async (event) => {
       return;
     }
     clearNoteDraft(owner);
+    noteSession++;
     $("#noteContent").value = "";
     $("#noteAnime").value = "";
     noteAnimeExplicit = false;
@@ -1220,6 +1237,7 @@ $("#activateHandbookProfileButton").addEventListener("click", async () => {
     ThemeSettingsSession.finish(false);
     applyCollectionSnapshot(payload);
     if (switchingProfile) {
+      noteSession++;
       $("#noteContent").value = "";
       $("#noteAnime").value = "";
       state.noteThemes = new Set(["other"]);

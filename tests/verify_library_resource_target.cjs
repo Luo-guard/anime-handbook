@@ -20,11 +20,14 @@ const {chromium} = require('C:/Users/han/.cache/codex-runtimes/codex-primary-run
         {id:13,display_name:'单独的作品',air_date:'2026-04-02'},
       ]};
       const toast = () => {};
-      const saveSubscriptionAutoDownload = () => {};
+      ${fs.readFileSync('static/modules/offline.js','utf8')}
       const calls = [];
       let releaseOld;
       const rows = title => ({items:[{title,torrent_url:'magnet:?xt=test',group:'测试组'}]});
       async function api(path, options) {
+        if (path === '/api/offline/torrent/preview') {
+          return {hash:'fixture', preview_tag:'owner', files:[{name:'01.mkv',index:0,size:500}]};
+        }
         calls.push({path,body:options?.body && JSON.parse(options.body)});
         if (path.startsWith('/api/offline/search?')) {
           const query = new URL(path,'https://example.com').searchParams.get('q');
@@ -33,6 +36,7 @@ const {chromium} = require('C:/Users/han/.cache/codex-runtimes/codex-primary-run
         }
         return {ok:true};
       }
+      ${fs.readFileSync('static/modules/torrent-picker.js','utf8')}
       ${fs.readFileSync('static/modules/library-view.js','utf8')}
     `});
     assert.deepEqual(errors, []);
@@ -56,11 +60,13 @@ const {chromium} = require('C:/Users/han/.cache/codex-runtimes/codex-primary-run
     assert.equal(await subscribe.isDisabled(), true);
     await target.selectOption('12');
     await download.click();
-    assert.equal(await download.textContent(), '已提交');
+    await page.locator('.torrent-picker [data-confirm]').click();
+    await page.getByText('已提交',{exact:true}).waitFor({timeout:3000});
+    assert.deepEqual(await page.evaluate(() => calls.at(-1).body.files), [0]);
     await target.selectOption('11');
     await subscribe.click();
     assert.deepEqual(await page.evaluate(() => calls.map(({path,body}) => [path.split('?')[0],body?.anime_id])), [
-      ['/api/offline/search',undefined], ['/api/offline/download',12], ['/api/offline/subscribe',11],
+      ['/api/offline/search',undefined], ['/api/offline/torrent/commit',12], ['/api/offline/subscribe',11],
     ]);
     await search('完全不匹配');
     assert.equal(await download.isDisabled(), true);
@@ -77,6 +83,18 @@ const {chromium} = require('C:/Users/han/.cache/codex-runtimes/codex-primary-run
     await query.fill('换个关键词');
     assert.equal(await target.isVisible(), false);
     assert.equal(await download.count(), 0);
+    await page.evaluate(() => {
+      offlineView.items = rows('取消测试').items;
+      offlineView.searchAnimeId = 12;
+      renderOfflineList();
+      window.finished = startOfflineDownload(0);
+    });
+    await page.locator('.torrent-picker .modal-actions [data-close]').click({timeout:3000});
+    await page.evaluate(() => window.finished);
+    assert.equal(await page.evaluate(() => calls.at(-1).path), '/api/offline/torrent/discard');
+    const retry = page.locator('#offlineList .offline-download');
+    assert.equal(await retry.isEnabled(), true, '取消选文件后应该可以重新下载');
+    assert.equal(await retry.textContent(), '下载');
     console.log('Resource search: ambiguous and manual targets, confirmed download/subscription IDs, one-hit default and stale results passed.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

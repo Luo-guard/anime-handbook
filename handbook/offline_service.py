@@ -1294,34 +1294,24 @@ class OfflineService:
         # 归档失败以前会让任务永远停在 failed，刷新也不再处理。给一个限频的自动重试，
         # 文件晚一点就绪、或 qB 当时还没写好 content_path 都能自己恢复；
         # 重试到上限就停，免得一个真坏掉的任务每 30 秒空转一次，按钮始终可用。
-        # 任务状态和文件表会打架：任务写着失败，文件其实早就躺在媒体库里了
-        # （归档被排两次、重下同一集换了任务号）。有文件就以文件为准，把任务收成完成，
-        # 否则界面会一边列着能播的第 01 集、一边挂「1 集失败」。
-        archived_ids = set()
-        if jobs:
-            try:
-                archived_ids = {
-                    int(row.get("media_id") or 0)
-                    for row in self.store.files_for_anime(int(jobs[0]["anime_id"]))
-                    if Path(str(row.get("file_path") or "")).is_file()
-                }
-            except Exception:  # noqa: BLE001 - 读库失败不该连累状态同步
-                archived_ids = set()
+        archived_web: dict[int, dict[str, dict[str, Any]]] = {}
         for job in jobs:
-            if (
-                job.get("status") == "failed"
-                and "这一集已入库" in str(job.get("error") or "")
-                and int(job["id"]) not in archived_ids
-            ):
-                # 文件已经由别的任务入库，这条是重复任务：收掉，别在界面上留一行「失败」。
-                self.store.delete_job(int(job["id"]))
-                continue
-            if job.get("status") == "failed" and int(job["id"]) in archived_ids:
-                self.store.set_status(
-                    job["id"], "ready", progress=100, error="", archive_retries=0,
-                    allow_from=("failed",),
-                )
-                continue
+            # 网站单集可以按集核实。BT 合集有一行文件不能证明整季齐全，
+            # 旧版「已入库」错误也必须重新逐集核对，不能凭报错删除任务。
+            if job.get("status") == "failed" and job.get("source_kind") == "web" and job.get("episode_key"):
+                anime_id = int(job["anime_id"])
+                if anime_id not in archived_web:
+                    archived_web[anime_id] = {
+                        str(row["episode_key"]): row for row in self.store.files_for_anime(anime_id)
+                    }
+                recorded = archived_web[anime_id].get(str(job["episode_key"]))
+                if (recorded and int(recorded.get("media_id") or 0) == int(job["id"])
+                        and Path(str(recorded.get("file_path") or "")).is_file()):
+                    self.store.set_status(
+                        job["id"], "ready", progress=100, error="", archive_retries=0,
+                        allow_from=("failed",),
+                    )
+                    continue
             if (
                 job.get("status") == "failed"
                 and str(job.get("error") or "").startswith("归档失败")
@@ -1331,11 +1321,12 @@ class OfflineService:
                 attempts = int(job.get("archive_retries") or 0)
                 if attempts >= MAX_ARCHIVE_RETRIES:
                     continue
-                self.store.set_status(
+                updated = self.store.set_status(
                     job["id"], "processing", error="", archive_retries=attempts + 1,
                     allow_from=("failed",),
                 )
-                self._schedule_archive(int(job["id"]))
+                if (updated or {}).get("status") == "processing":
+                    self._schedule_archive(int(job["id"]))
         if not active:
             return live
         client = self.client()
@@ -1742,17 +1733,12 @@ class OfflineService:
         """把已经落地的视频文件封装进媒体库；BT 和网站资源共用这一段。"""
         media_id = int(job["id"])
         anime_id = int(job["anime_id"])
-        done_rows = [
-            row
+        done_keys = {
+            str(row["episode_key"])
             for row in self.store.files_for_anime(anime_id)
-            if int(row.get("media_id") or 0) == media_id
-        ]
-        done_keys = {str(row["episode_key"]) for row in done_rows}
-        # 只有已经整体标记为 ready 的任务才直接跳过，避免每次刷新都重新封装；
-        # 部分入库的失败任务要继续跑，已入库的集数在下面的循环里按 key 跳过。
-        if done_keys and job.get("status") == "ready":
-            self.store.set_status(media_id, "ready", progress=100, error="")
-            return
+            if int(row.get("media_id") or 0) == media_id and Path(str(row.get("file_path") or "")).is_file()
+        }
+        duplicates = 0
         anime = self.db.get_anime(anime_id) or {}
         target_dir = self._archive_directory(
             Path(paths["media_root"]).resolve(), anime_id,
@@ -1815,8 +1801,10 @@ class OfflineService:
                     # 2) 文件行没有归属（或归属的任务已经没了）—— 接回本条，计成已入库。
                     owner = int(error.owner_media_id or 0)
                     if owner and owner != media_id and self.store.job(owner) is not None:
-                        self.store.delete_job(media_id)
-                        return
+                        # 一集重复不能让整季提前退场，后面可能还有新集。
+                        duplicates += 1
+                        already += 1
+                        continue
                     if error.file_id:
                         self.store.relink_file(error.file_id, media_id)
                     already += 1
@@ -1853,6 +1841,9 @@ class OfflineService:
                 "「番名 - 01」这类格式，然后点「重试归档」，已入库的集会跳过"
             )
         if self._archive_cancelled(media_id):
+            raise _ArchiveCancelled()
+        if duplicates == len(files) and not done_keys:
+            self.store.delete_job(media_id)
             return
         self.store.set_status(media_id, "ready", progress=100, error="", archive_retries=0)
 

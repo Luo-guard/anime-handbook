@@ -115,6 +115,7 @@ const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk
     return { defaultPrevented: ev.defaultPrevented, dispatchedReturn: dispatched };
   }, PNG_BASE64);
   await page.waitForTimeout(600);
+  const uploads1 = uploads.length;
   console.log('用例1 粘贴图片 -> defaultPrevented:', case1.defaultPrevented, '| 上传次数:', uploads.length);
 
   // === 用例2：粘贴纯文字，不应被拦截 ===
@@ -130,6 +131,7 @@ const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk
     return { defaultPrevented: ev.defaultPrevented };
   });
   await page.waitForTimeout(400);
+  const uploads2 = uploads.length;
   console.log('用例2 粘贴文字 -> defaultPrevented:', case2.defaultPrevented, '(应为 false)', '| 上传次数:', uploads.length);
 
   // === 用例3：粘贴不支持的类型（GIF），应报错且不上传 ===
@@ -145,7 +147,70 @@ const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk
     return { defaultPrevented: ev.defaultPrevented };
   });
   await page.waitForTimeout(500);
+  const uploads3 = uploads.length;
   console.log('用例3 粘贴 GIF -> defaultPrevented:', case3.defaultPrevented, '| 上传次数:', uploads.length, '(应为0)');
+
+  const checks = await page.evaluate(async () => {
+    const original = api;
+    const release = {};
+    const wait = () => new Promise(resolve => setTimeout(resolve, 0));
+    let posts = 0;
+    api = async (url, options) => {
+      if (url.endsWith('/comments') && options?.method === 'POST') {
+        posts++;
+        await new Promise(resolve => { release.save = resolve; });
+        return {};
+      }
+      if (url.endsWith('/age-related')) {
+        await new Promise(resolve => { release.related = resolve; });
+        return {related:{search_term:'A'}};
+      }
+      if (url.endsWith('/from-path')) return {url:'/api/record-images/a.png'};
+      if (url === '/api/record-images') {
+        await new Promise(resolve => { release.upload = resolve; });
+        return {url:'/api/record-images/b.png'};
+      }
+      return original(url, options);
+    };
+    const ta = document.querySelector('#noteContent');
+    await insertRecordImagePaths(['C:/test/[截图]01.png'], ta);
+    const recognized = recordImageMatches(ta.value).length;
+    ta.value = '';
+    const search = document.querySelector('#noteAnimeSearch');
+    const dt = new DataTransfer();
+    dt.setData('text/html','<img src="file:///C:/test/image.png">');
+    const ev = new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true});
+    search.dispatchEvent(ev);
+    await wait();
+    const intercepted = ev.defaultPrevented || !!ta.value;
+    state.animes = [1,2].map(id => ({id, display_name:'测试'+id, episode_count:2, episodes:[], cover_url:''}));
+    openProgress(1);
+    const comment = document.querySelector('#animeCommentContent');
+    document.querySelector('#openAnimeComment').click();
+    comment.value = 'A';
+    document.querySelector('#saveAnimeComment').click();
+    document.querySelector('#saveAnimeComment').click();
+    document.querySelector('#openAgeRelated').click();
+    const upload = insertRecordImageFiles([new File(['x'],'x.png',{type:'image/png'})], comment);
+    const deadline = performance.now() + 3000;
+    while (!release.upload && performance.now() < deadline) await wait();
+    if (!release.upload) throw new Error('评论图片未发起上传');
+    document.querySelector('#progressModal').close();
+    openProgress(2);
+    document.querySelector('#openAnimeComment').click();
+    comment.value = 'B';
+    release.upload();
+    await upload;
+    const afterImage = comment.value;
+    release.related();
+    release.save();
+    await wait();
+    const relatedShown = !document.querySelector('#ageRelatedSection').classList.contains('hidden');
+    api = original;
+    return {recognized, intercepted, posts, afterImage, afterSave:comment.value, relatedShown};
+  });
+  console.log(checks);
+  assert.deepEqual(checks, {recognized:1, intercepted:false, posts:1, afterImage:'B', afterSave:'B', relatedShown:false});
 
   await browser.close();
   server.close();
@@ -153,7 +218,7 @@ const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk
   // 断言
   assert.equal(pageErrors.length, 0, `页面有未捕获错误: ${pageErrors.join(' | ')}`);
   assert.equal(case1.defaultPrevented, true, '用例1失败：粘贴图片未被接管');
-  assert.ok(uploads.length >= 0, '上传计数异常');
+  assert.deepEqual([uploads1, uploads2, uploads3], [1, 0, 0]);
   assert.equal(case2.defaultPrevented, false, '用例2失败：纯文字粘贴被误拦截');
   assert.equal(case3.defaultPrevented, true, '用例3失败：不支持的图片类型未被拦截');
 

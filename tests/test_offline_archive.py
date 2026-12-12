@@ -444,6 +444,32 @@ class ArchiveTest(unittest.TestCase):
         self.assertEqual([row["episode_key"] for row in rows], ["0:5"])
         self.assertTrue((Path(rows[0]["file_path"]).parent / "第 05 集.mp4").is_file())
 
+    def test_mixed_owners_in_season(self):
+        first = self.make_job(str(self.source_dir), torrent_hash="first")
+        season = self.make_job(str(self.source_dir))
+        fake = FakeClient(str(self.source_dir))
+        service = OfflineService(self.db)
+        offline_config.save(self.root, {"media_root": str(self.media_root), "seed_after_done": False})
+        with patch.object(OfflineService, "client", return_value=fake), patch("handbook.offline_service.time.sleep"):
+            fake.content_path = str(next(self.source_dir.glob("* - 01 *.mkv")))
+            service._archive_job(first["id"])
+            fake.content_path = str(self.source_dir)
+            fake.deleted = None
+            service._archive_job(season["id"])
+        owners = {row["episode_key"]: row["media_id"] for row in self.store.files_for_anime(99)}
+        self.assertEqual(owners, {"0:1": first["id"], "0:2": season["id"]}, str(fake.deleted))
+        self.assertEqual(self.store.job(season["id"])["status"], "ready")
+
+    def test_missing_archive_row_rebuilt(self):
+        job = self.make_job(str(self.source_dir))
+        self.store.replace_file(anime_id=99, episode_key="0:1", file_path=str(self.root / "gone.mp4"),
+                                file_size=10, duration_ms=1000, media_id=job["id"])
+        with patch.object(OfflineService, "client", return_value=FakeClient(str(self.source_dir))), patch(
+            "handbook.offline_service.time.sleep"
+        ):
+            OfflineService(self.db)._archive_job(job["id"])
+        self.assertTrue(Path(self.store.file_for(99, "0:1")["file_path"]).is_file())
+
     def test_partial_ingestion_is_not_ready(self):
         """合集里混进一个认不出集数的文件：已入库的保留，任务不能标记完成。"""
         folder = self.root / "partial"
@@ -458,6 +484,8 @@ class ArchiveTest(unittest.TestCase):
         row = self.store.job(job["id"])
         self.assertEqual(row["status"], "failed")
         self.assertIn("只入库 1/2", row["error"])
+        service._sync(self.store.jobs_for_sync())
+        self.assertEqual(self.store.job(job["id"])["status"], "failed")
         rows = self.store.files_for_anime(99)
         self.assertEqual([row["episode_key"] for row in rows], ["0:1"])
         # 重试时已入库的集不会重新封装：成品文件保持原样（改动时间不变）。
@@ -727,6 +755,13 @@ class ArchiveRetryTest(unittest.TestCase):
         self.assertEqual(row["status"], "processing")
         self.assertEqual(row["archive_retries"], 1)
         self.assertEqual(scheduled, [job["id"]])
+
+    def test_stale_failed_snapshot_cannot_restart_completed_archive(self):
+        old = self.make_failed_job()
+        self.store.set_status(old["id"], "ready", progress=100)
+        with patch.object(self.service, "_schedule_archive") as schedule:
+            self.service._sync([old])
+        schedule.assert_not_called()
 
     def test_retry_stops_at_limit(self):
         job = self.make_failed_job(attempts=MAX_ARCHIVE_RETRIES)

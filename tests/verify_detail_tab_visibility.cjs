@@ -3,9 +3,11 @@
 const assert = require('node:assert/strict');
 const { chromium } = require('C:/Users/han/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 
-const BASE = process.env.HANDBOOK_TEST_URL || 'http://127.0.0.1:43127';
+const { isolatedServer } = require('./isolated_server.cjs');
 
 (async () => {
+  const BASE = await isolatedServer();
+  if (!BASE) return;
   const browser = await chromium.launch({ headless: true });
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
   try {

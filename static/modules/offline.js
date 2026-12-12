@@ -242,13 +242,15 @@ async function startOfflineDownload(index) {
   const item = offlineVisibleItems()[index];
   if (!item) return;
   const button = $(`#offlineList .offline-download[data-index="${index}"]`);
+  if (button?.disabled) return;
+  let submitted = false;
   if (button) {
     button.disabled = true;
     button.textContent = "提交中…";
   }
   try {
     // 和媒体库那边一致：先挑文件再下，避免整包几十 GB 全进磁盘
-    const submitted = await pickTorrentFiles(item.torrent_url, {
+    submitted = await pickTorrentFiles(item.torrent_url, {
       animeId: offlineSearchTargetId(),
       title: item.title,
       group: item.group || "",
@@ -260,11 +262,12 @@ async function startOfflineDownload(index) {
     if (button) button.textContent = "已提交";
     refreshOfflineLocal();
   } catch (error) {
-    if (button) {
+    toast(error.message || "提交失败", "error");
+  } finally {
+    if (!submitted && button) {
       button.disabled = false;
       button.textContent = "下载";
     }
-    toast(error.message || "提交失败", "error");
   }
 }
 

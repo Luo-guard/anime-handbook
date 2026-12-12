@@ -528,9 +528,23 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 });
 
+let detailSession = 0;
+let commentSession = 0;
+
+function resetCommentEditor() {
+  commentSession++;
+  $("#animeCommentForm").classList.add("hidden");
+  $("#animeCommentContent").value = "";
+  $("#saveAnimeComment").disabled = false;
+}
+
 function openProgress(animeId) {
   const anime = state.animes.find((item) => item.id === animeId);
   if (!anime) return;
+  detailSession++;
+  $("#openAgeRelated").disabled = false;
+  const relatedLabel = $("#openAgeRelatedLabel");
+  if (relatedLabel) relatedLabel.textContent = "相关番剧";
   state.progressAnime = anime;
   resetCharacterPanel();
   state.pendingEpisodes = new Set((anime.watched_episode_keys || anime.watched_episodes || []).map(String));
@@ -579,8 +593,7 @@ function openProgress(animeId) {
   const personalText = String(anime.personal_rating_text || (anime.personal_score ? Number(anime.personal_score).toFixed(1) : "")).trim();
   personalRating.classList.toggle("hidden", !personalText);
   personalRating.textContent = personalText ? `我的评分 ${personalText}` : "";
-  $("#animeCommentForm").classList.add("hidden");
-  $("#animeCommentContent").value = "";
+  resetCommentEditor();
   renderAnimeComments(anime.id);
   $("#episodeCountInput").value = episodeTotal(anime);
   $("#episodeCountInput").readOnly = Boolean(anime.has_episode_list);

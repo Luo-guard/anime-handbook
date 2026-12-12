@@ -2,9 +2,9 @@
 const assert = require('node:assert/strict');
 const { chromium } = require('C:/Users/han/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 
-const BASE = process.env.HANDBOOK_TEST_URL || 'http://127.0.0.1:43127';
+const { isolatedServer } = require('./isolated_server.cjs');
 
-async function bootstrap(page, animeId) {
+async function bootstrap(page, animeId, BASE) {
   await page.goto(`${BASE}/`, { waitUntil: 'load', timeout: 30000 });
   // state.settings 一开始是空对象，要等 bootstrap 真正灌好设置。
   await page.waitForFunction(() => typeof state !== 'undefined' && state.settings && 'detail_layout' in state.settings, null, { timeout: 20000 });
@@ -22,6 +22,8 @@ async function bootstrap(page, animeId) {
 }
 
 (async () => {
+  const BASE = await isolatedServer();
+  if (!BASE) return;
   const animes = (await (await fetch(`${BASE}/api/animes`)).json()).animes || [];
   // 挑一个记录最多的番剧，列表更有代表性
   let animeId = null;
@@ -46,7 +48,7 @@ async function bootstrap(page, animeId) {
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 980 }, deviceScaleFactor: 1.5 })).newPage();
     page.on('pageerror', (e) => errors.push(String((e && e.message) || e)));
 
-    await bootstrap(page, animeId);
+    await bootstrap(page, animeId, BASE);
     const head = await page.evaluate(() => {
       const tab = document.querySelector('#recordsDetailTab');
       return { hidden: tab.classList.contains('hidden'), count: tab.querySelector('#recordsDetailCount').textContent };
@@ -85,7 +87,7 @@ async function bootstrap(page, animeId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ detail_records_tab: false }),
     });
-    await bootstrap(page, animeId);
+    await bootstrap(page, animeId, BASE);
     const off = await page.evaluate(() => document.querySelector('#recordsDetailTab').classList.contains('hidden'));
     console.log('关闭设置后分栏隐藏:', off);
     assert.equal(off, true, '关闭设置后记录分栏还在');
@@ -96,7 +98,7 @@ async function bootstrap(page, animeId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ detail_records_tab: true }),
     });
-    await bootstrap(page, animeId);
+    await bootstrap(page, animeId, BASE);
     const on = await page.evaluate(() => !document.querySelector('#recordsDetailTab').classList.contains('hidden'));
     console.log('重新开启后分栏出现:', on);
     assert.equal(on, true, '重新开启后分栏没回来');

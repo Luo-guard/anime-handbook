@@ -30,8 +30,9 @@ class _StubStore:
     def __init__(self):
         self.statuses: list[tuple[int, str, dict]] = []
 
-    def set_status(self, media_id: int, status: str, **fields) -> None:
+    def set_status(self, media_id: int, status: str, **fields) -> dict:
         self.statuses.append((int(media_id), status, fields))
+        return {"id": media_id, "status": status}
 
 
 class _RecordingService(OfflineService):
