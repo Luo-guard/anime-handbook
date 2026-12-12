@@ -12,7 +12,7 @@
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261212-jump" />
+    <link rel="stylesheet" href="/styles.css?v=20261212-back-top" />
   </head>
   <body>
     <div class="app-shell">
@@ -73,7 +73,7 @@
 
       <button type="button" id="shutdownBackendCompact" data-desktop-shutdown class="sidebar-power-button sidebar-power-compact desktop-only hidden" title="关闭手账后台" aria-label="关闭手账后台"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M6.3 5.8a8.5 8.5 0 1 0 11.4 0"/></svg></button>
 
-      <main class="main-content">
+      <main class="main-content" tabindex="-1">
         <section class="view active" id="collectionView">
           <div class="collection-intro">
           <header class="page-header">
@@ -468,77 +468,84 @@
         </section>
       </main>
 
-      <div class="collection-floating-controls" id="collectionFloatingControls" data-floating-view="collection">
-        <dialog class="collection-controls-modal" id="collectionFloatingPanel">
-          <div class="collection-controls-modal-frame">
-            <header class="cc-head">
-              <div class="cc-head-text">
-                <p class="cc-eyebrow">FILTER &amp; SORT</p>
-                <h3>筛选与排序</h3>
-              </div>
-              <button type="button" class="collection-controls-close" id="closeCollectionFloatingPanel" aria-label="关闭">×</button>
-            </header>
-            <div class="cc-body">
-              <div id="collectionQuickActions"></div>
-              <details class="collection-control-section">
-                <summary class="cc-section-head">
-                  <span class="cc-section-title">季度筛选</span>
-                  <span class="cc-section-note" id="ccSeasonNote">全部季度</span>
-                  <span class="cc-section-chevron" aria-hidden="true"></span>
-                </summary>
-                <div class="cc-section-content">
-                  <div class="season-filter-panel" id="seasonFilterPanel"></div>
+      <div class="page-floating-stack">
+        <button type="button" id="backToTop" class="back-to-top" aria-label="返回顶部" title="返回顶部" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 4h14M12 20V9m-6 6 6-6 6 6"/>
+          </svg>
+        </button>
+        <div class="collection-floating-controls" id="collectionFloatingControls" data-floating-view="collection">
+          <dialog class="collection-controls-modal" id="collectionFloatingPanel">
+            <div class="collection-controls-modal-frame">
+              <header class="cc-head">
+                <div class="cc-head-text">
+                  <p class="cc-eyebrow">FILTER &amp; SORT</p>
+                  <h3>筛选与排序</h3>
                 </div>
-              </details>
-              <details class="collection-control-section">
-                <summary class="cc-section-head">
-                  <span class="cc-section-title">排序方式</span>
-                  <span class="cc-section-note" id="ccSortNote">名称 ↑</span>
-                  <span class="cc-section-chevron" aria-hidden="true"></span>
-                </summary>
-                <div class="cc-section-content">
-                  <div class="sort-picker-menu" id="collectionSortPickerMenu">
-                    <div data-sort-mode="name"><span>名称</span><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
-                    <div data-sort-mode="rank"><span>评分</span><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
-                    <div data-sort-mode="popularity"><span>热度</span><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
-                    <div data-sort-mode="airdate"><span>首播</span><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
-                    <div data-sort-mode="latest" title="按最近一集正片的播出时间排序；↑ 最新在前，↓ 最早在前"><span>最新一集</span><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
-                    <div data-sort-mode="kazumi"><span>加入时间</span><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
-                    <div data-sort-mode="custom"><span>自定义</span><em class="sort-row-hint">拖拽调整</em><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
+                <button type="button" class="collection-controls-close" id="closeCollectionFloatingPanel" aria-label="关闭">×</button>
+              </header>
+              <div class="cc-body">
+                <div id="collectionQuickActions"></div>
+                <details class="collection-control-section">
+                  <summary class="cc-section-head">
+                    <span class="cc-section-title">季度筛选</span>
+                    <span class="cc-section-note" id="ccSeasonNote">全部季度</span>
+                    <span class="cc-section-chevron" aria-hidden="true"></span>
+                  </summary>
+                  <div class="cc-section-content">
+                    <div class="season-filter-panel" id="seasonFilterPanel"></div>
                   </div>
-                </div>
-              </details>
+                </details>
+                <details class="collection-control-section">
+                  <summary class="cc-section-head">
+                    <span class="cc-section-title">排序方式</span>
+                    <span class="cc-section-note" id="ccSortNote">名称 ↑</span>
+                    <span class="cc-section-chevron" aria-hidden="true"></span>
+                  </summary>
+                  <div class="cc-section-content">
+                    <div class="sort-picker-menu" id="collectionSortPickerMenu">
+                      <div data-sort-mode="name"><span>名称</span><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
+                      <div data-sort-mode="rank"><span>评分</span><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
+                      <div data-sort-mode="popularity"><span>热度</span><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
+                      <div data-sort-mode="airdate"><span>首播</span><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
+                      <div data-sort-mode="latest" title="按最近一集正片的播出时间排序；↑ 最新在前，↓ 最早在前"><span>最新一集</span><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
+                      <div data-sort-mode="kazumi"><span>加入时间</span><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
+                      <div data-sort-mode="custom"><span>自定义</span><em class="sort-row-hint">拖拽调整</em><div class="sort-dir"><button data-sort-direction="asc" aria-label="升序">↑</button><button data-sort-direction="desc" aria-label="降序">↓</button></div></div>
+                    </div>
+                  </div>
+                </details>
+              </div>
+              <footer class="cc-foot">
+                <button type="button" class="cc-foot-reset" id="ccResetAll">恢复默认</button>
+                <button type="button" class="cc-foot-done" id="ccDone">完成</button>
+              </footer>
             </div>
-            <footer class="cc-foot">
-              <button type="button" class="cc-foot-reset" id="ccResetAll">恢复默认</button>
-              <button type="button" class="cc-foot-done" id="ccDone">完成</button>
-            </footer>
-          </div>
-        </dialog>
-        <button type="button" class="collection-floating-button" id="collectionFloatingButton" aria-label="筛选和排序" title="筛选和排序">☷</button>
-      </div>
-      <div class="collection-floating-controls hidden" data-floating-view="schedule">
-        <button type="button" class="collection-floating-button" id="scheduleFilterButton" aria-label="排序与筛选" title="排序与筛选" aria-haspopup="dialog" aria-controls="scheduleFilterModal">☷</button>
-      </div>
-      <div class="collection-floating-controls hidden" data-floating-view="timeline">
-        <dialog class="collection-controls-modal" id="timelineDatePanel" aria-labelledby="timelineDateTitle">
-          <form class="collection-controls-modal-frame" id="timelineDateForm">
-            <header class="cc-head">
-              <h3 id="timelineDateTitle">筛选日期</h3>
-              <button type="button" class="collection-controls-close" id="closeTimelineDatePanel" aria-label="关闭">×</button>
-            </header>
-            <div class="cc-body timeline-date-fields">
-              <label>起始日期<input type="date" id="timelineDateStart"></label>
-              <label>结束日期<input type="date" id="timelineDateEnd"></label>
-              <p class="timeline-date-hint">可以只填一端。日期按手账的每日起算时间计算。</p>
-            </div>
-            <footer class="cc-foot">
-              <button type="button" class="cc-foot-reset" id="timelineDateClear" disabled>清除日期</button>
-              <button type="submit" class="cc-foot-done">应用筛选</button>
-            </footer>
-          </form>
-        </dialog>
-        <button type="button" class="collection-floating-button" id="timelineDateButton" aria-label="筛选日期" title="筛选日期" aria-haspopup="dialog" aria-controls="timelineDatePanel" aria-expanded="false">☷</button>
+          </dialog>
+          <button type="button" class="collection-floating-button" id="collectionFloatingButton" aria-label="筛选和排序" title="筛选和排序">☷</button>
+        </div>
+        <div class="collection-floating-controls hidden" data-floating-view="schedule">
+          <button type="button" class="collection-floating-button" id="scheduleFilterButton" aria-label="排序与筛选" title="排序与筛选" aria-haspopup="dialog" aria-controls="scheduleFilterModal">☷</button>
+        </div>
+        <div class="collection-floating-controls hidden" data-floating-view="timeline">
+          <dialog class="collection-controls-modal" id="timelineDatePanel" aria-labelledby="timelineDateTitle">
+            <form class="collection-controls-modal-frame" id="timelineDateForm">
+              <header class="cc-head">
+                <h3 id="timelineDateTitle">筛选日期</h3>
+                <button type="button" class="collection-controls-close" id="closeTimelineDatePanel" aria-label="关闭">×</button>
+              </header>
+              <div class="cc-body timeline-date-fields">
+                <label>起始日期<input type="date" id="timelineDateStart"></label>
+                <label>结束日期<input type="date" id="timelineDateEnd"></label>
+                <p class="timeline-date-hint">可以只填一端。日期按手账的每日起算时间计算。</p>
+              </div>
+              <footer class="cc-foot">
+                <button type="button" class="cc-foot-reset" id="timelineDateClear" disabled>清除日期</button>
+                <button type="submit" class="cc-foot-done">应用筛选</button>
+              </footer>
+            </form>
+          </dialog>
+          <button type="button" class="collection-floating-button" id="timelineDateButton" aria-label="筛选日期" title="筛选日期" aria-haspopup="dialog" aria-controls="timelineDatePanel" aria-expanded="false">☷</button>
+        </div>
       </div>
     </div>
 
@@ -2264,7 +2271,7 @@
     <script src="/modules/theme-session.js?v=20261105-direct-preview" defer></script>
     <script src="/modules/settings-help.js?v=20261116-library-settings" defer></script>
     <script src="/modules/settings-save.js?v=20261212-layout" defer></script>
-    <script src="/modules/events.js?v=20261212-follow-draft-tls" defer></script>
+    <script src="/modules/events.js?v=20261212-back-top" defer></script>
     <script src="/modules/keyboard.js?v=20261210-quick-record-pin" defer></script>
     <script src="/modules/desktop-control.js?v=20261025-shutdown-settings" defer></script>
     <script src="/modules/toolbar-buttons.js?v=20261111-playback-history" defer></script>

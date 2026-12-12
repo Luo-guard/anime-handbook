@@ -90,6 +90,48 @@ function scriptUrls() {
     }
     assert.equal(await page.evaluate(() => document.querySelector('#jumpHistoryButton').classList.contains('icon-only')), true, 'history button defaults to icon-only');
 
+    // 仅主页面长距离滚动才提供回顶入口，底部导航和筛选按钮仍可点击。
+    const topButton = page.getByRole("button", {name:"返回顶部",exact:true});
+    await page.evaluate(() => {
+      const spacer = document.createElement("div");
+      spacer.id = "scrollTestSpace";
+      spacer.style.height = "3000px";
+      $(".main-content").append(spacer);
+      window.scrollTo(0, 100);
+    });
+    await page.waitForTimeout(80);
+    assert.equal(await topButton.isVisible(),false);
+    for (const [width,height] of [[1366,720],[390,844]]) {
+      await page.setViewportSize({width,height});
+      await page.evaluate(() => window.scrollTo(0,1200));
+      await topButton.waitFor({state:"visible",timeout:2500});
+      const back = await topButton.boundingBox();
+      const filter = await page.locator("#collectionFloatingButton").boundingBox();
+      assert.ok(back.y + back.height < filter.y);
+      if (width < 780) {
+        const sidebar = await page.locator(".sidebar").boundingBox();
+        assert.ok(filter.y + filter.height < sidebar.y);
+      }
+      await page.locator("#collectionFloatingButton").click({timeout:2000});
+      assert.ok(await page.locator("#collectionFloatingPanel").isVisible());
+      await page.keyboard.press("Escape");
+      await topButton.click({timeout:2500});
+      await page.waitForFunction(() => window.scrollY === 0 && $("#backToTop").hidden,null,{timeout:3000});
+    }
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await page.evaluate(() => {
+      window.scrollTo(0,900);
+      document.body.classList.add("schedule-picking");
+    });
+    await page.waitForFunction(() => !$("#backToTop").hidden);
+    assert.equal(await topButton.isVisible(),false);
+    await page.evaluate(() => document.body.classList.remove("schedule-picking"));
+    await topButton.press("Enter",{timeout:2000});
+    assert.equal(await page.evaluate(() => window.scrollY),0);
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    await page.evaluate(() => $("#scrollTestSpace").remove());
+    await page.setViewportSize({width:1180,height:900});
+
     // 首屏布局、悬浮操作和壁纸文字。仅在模拟页面内使用合成图片。
     await page.evaluate(() => {
       $("#collectionEmpty").classList.add("hidden");
@@ -167,6 +209,7 @@ function scriptUrls() {
     await page.locator('#settingsJumpTop').click({timeout:2500});
     assert.equal(await page.locator('.settings-layout').evaluate(node=>node.scrollTop),0);
     assert.equal(await size.inputValue(),draftSize);
+    assert.equal(await page.locator('#backToTop').isVisible(), false);
     await page.evaluate(() => {switchSettingsTab("keyboard");renderKeyboardSettings()});
     await sectionNav.getByRole('button',{name:'字幕与截图'}).click({timeout:2500});
     assert.equal(await sectionNav.locator('[aria-current]').textContent(),'字幕与截图');

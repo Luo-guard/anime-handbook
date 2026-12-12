@@ -59,6 +59,25 @@ $("#timelineDateForm").onsubmit = event => {
 };
 $("#timelineDateClear").onclick = () => { setTimelineDateRange(); timelineDatePanel.close(); renderTimeline(); };
 
+// 只响应主页面滚动，弹窗和列表内部滚动不影响按钮。
+function bindBackToTop() {
+  const button = $("#backToTop");
+  const update = () => {
+    const hidden = window.scrollY < Math.min(500, window.innerHeight * 0.65);
+    if (button.hidden !== hidden) button.hidden = hidden;
+  };
+  button.addEventListener("click", event => {
+    if (event.detail === 0) $(".main-content").focus({preventScroll:true});
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({top:0, behavior:reduced ? "instant" : "smooth"});
+  });
+  window.addEventListener("scroll", update, {passive:true});
+  window.addEventListener("resize", update);
+  window.addEventListener("pageshow", update);
+  update();
+}
+bindBackToTop();
+
 $("#collectionFloatingButton").addEventListener("click", () => {
   const panel = $("#collectionFloatingPanel");
   $$(".collection-control-section", panel).forEach((section) => { section.open = false; });
