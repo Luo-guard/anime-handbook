@@ -12,7 +12,7 @@
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261212-layout" />
+    <link rel="stylesheet" href="/styles.css?v=20261212-jump" />
   </head>
   <body>
     <div class="app-shell">
@@ -945,6 +945,11 @@
           </div>
         </div>
         </div>
+        <nav id="settingsJump" class="settings-jump" aria-label="当前分类快速定位" hidden>
+          <button type="button" id="settingsJumpTop" title="回到当前分类顶部">↑ 顶部</button>
+          <div class="settings-jump-links"></div>
+          <select aria-label="跳转到设置分组"></select>
+        </nav>
         <div class="settings-layout">
           <aside class="settings-side-nav" id="settingsSideNav" aria-label="设置分类">
 <button type="button" class="active" data-settings-tab="main">主界面设置</button>
@@ -1303,7 +1308,7 @@
             </div>
           </div>
           <div class="setting-row stacked">
-            <span><strong id="episodeMouseGestureHeading" tabindex="-1">单集鼠标手势</strong><small>同一个动作最多绑定 4 个手势。</small></span>
+            <span><strong id="episodeMouseGestureHeading" data-jump-label="单集鼠标手势" tabindex="-1">单集鼠标手势</strong><small>同一个动作最多绑定 4 个手势。</small></span>
             <div id="episodeGestureBindings" class="eg-grid"></div>
             <p class="eg-warning" id="episodeGestureDoubleWarning" hidden>绑定左键双击后，左键单击会延迟约 0.25 秒。</p>
             <p id="episodeGestureStatus" role="status"></p>
@@ -1551,7 +1556,7 @@
             <span><strong>排名名称悬停时间</strong><small>停留多久后显示封面对应的动漫名称。</small></span>
             <span class="background-opacity-input"><input id="rankingHoverDelayInput" type="range" min="0" max="10" step="1" /><output id="rankingHoverDelayValue">2 秒</output></span>
           </label>
-          <div class="settings-section-title" data-settings-section="keyboard">快捷键</div>
+          <div class="settings-section-title" data-settings-section="keyboard" data-jump-label="通用">快捷键</div>
           <label class="setting-row"><span><strong>启用快捷键</strong><small>在手账页面生效，输入时暂停。快速写记录也可在内置播放器里使用。</small></span><span class="switch-row compact"><input type="checkbox" id="keyboardEnabledInput" /><span class="switch"></span></span></label>
           <label class="setting-row"><span><strong>快速写记录的生效范围</strong><small>「只在手账页面」时，页面有焦点才响应；选「任何地方」后由后台向 Windows 登记这个组合键，在别的软件里也能按。前台是管理员权限窗口、UAC 提示或锁屏时，系统不会投递。改完立即生效。</small><small id="hotkeyStatus" class="hotkey-state" hidden></small></span><select id="hotkeyScopeInput" aria-label="快速写记录的生效范围"><option value="app">只在手账页面</option><option value="global">任何地方</option></select></label>
           <div class="setting-row">
@@ -1563,7 +1568,7 @@
             <button type="button" class="secondary-button compact-button" id="goToEpisodeMouseGestures">前往番剧详情设置</button>
           </div>
           <div class="setting-row stacked"><span><strong>按键与操作</strong><small>点按键框再按新组合键或鼠标侧键；退格清空，Esc 取消，与已启用按键重复的不能保存。侧键绑定后不再触发浏览器自身的前进／后退。</small></span><div id="keyboardBindings"></div><p id="keyboardStatus" role="status"></p><button type="button" id="resetKeyboardBindings" class="secondary-button compact-button">恢复默认快捷键</button></div>
-          <div class="settings-section-title" data-settings-section="data">数据来源</div>
+          <div class="settings-section-title" data-settings-section="data" data-jump-label="来源说明">数据来源</div>
           <details class="setting-row airing-source-guide">
             <summary>
               <span class="airing-source-guide-label"><strong>周表与番剧详情</strong><span>查看数据来源与更新方式</span></span>
@@ -1753,7 +1758,7 @@
               <button type="button" class="secondary-button compact-button" id="offlineReloadSettings" hidden>重新读取</button>
             </div>
           </div>
-          <div class="settings-section-title" data-settings-section="sharing">账号与同步</div>
+          <div class="settings-section-title" data-settings-section="sharing" data-jump-label="Kazumi 同步">账号与同步</div>
           <label class="setting-row desktop-only"><span><strong>只读 Kazumi 数据</strong><small>开启后手账不再修改 Kazumi：搜索添加收藏、周表加入收藏、详情修改状态一并关闭，自动写回也会暂停，已有待写回任务保留。</small></span><span class="switch-row compact"><input type="checkbox" id="kazumiReadOnlyInput"><span class="switch"></span></span></label>
           <label class="setting-row desktop-only"><span><strong>自动写回 Kazumi 收藏</strong><small>Kazumi 关闭后执行；开启期间等待。手账后台须保持运行，仅同步收藏新增和状态，不写观看进度。</small></span><span class="switch-row compact"><input type="checkbox" id="kazumiWritebackInput"><span class="switch"></span></span></label>
           <label class="setting-row desktop-only"><span><strong>同步坚果云时一并推送 Kazumi 收藏</strong><small>仅在两边一致或云端保持已确认版本时推送本机收藏；若两边不同，请先用 Kazumi 自身同步。Kazumi 运行中或云端无法校验版本时会跳过。</small></span><span class="switch-row compact"><input type="checkbox" id="webdavKazumiSyncInput"><span class="switch"></span></span></label>
@@ -2255,7 +2260,7 @@
     <script src="/modules/ranking.js?v=20261118-ranking-drafts" defer></script>
     <script src="/modules/statistics.js?v=20261119-statistics-restored" defer></script>
     <script src="/modules/lifecycle.js?v=20261119-collection-snapshot" defer></script>
-    <script src="/modules/settings.js?v=20261212-layout" defer></script>
+    <script src="/modules/settings.js?v=20261212-jump" defer></script>
     <script src="/modules/theme-session.js?v=20261105-direct-preview" defer></script>
     <script src="/modules/settings-help.js?v=20261116-library-settings" defer></script>
     <script src="/modules/settings-save.js?v=20261212-layout" defer></script>

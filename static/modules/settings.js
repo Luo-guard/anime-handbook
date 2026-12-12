@@ -1081,6 +1081,92 @@ function syncSettingsNavigation(preview = false) {
   });
   if ([...tabs.values()].some(button => button.classList.contains("active") && button.classList.contains("hidden"))) switchSettingsTab("main");
 }
+// 目录与设置项共用同一份标题。快捷键分组重绘后，重新读取锚点。
+function setupSettingsJump() {
+  const modal = $("#settingsModal");
+  const nav = $("#settingsJump");
+  const list = $(".settings-layout", modal);
+  const links = $(".settings-jump-links", nav);
+  const picker = $("select", nav);
+  let headings = [];
+  let selected = -1;
+  let lastJump = -1;
+
+  function mark(index) {
+    if (selected === index) return;
+    links.children[selected]?.removeAttribute("aria-current");
+    selected = index;
+    links.children[index]?.setAttribute("aria-current", "location");
+    picker.value = String(index);
+  }
+
+  function track() {
+    if (!modal.open || nav.hidden || !headings.length || modal.classList.contains("settings-searching")) return;
+    const top = list.getBoundingClientRect().top;
+    const bottom = list.scrollHeight - list.clientHeight;
+    // 最后几节可能同时落在一屏，优先保留用户点选的那节。
+    if (bottom > 0 && list.scrollTop >= bottom - 1) {
+      const chosen = headings[lastJump];
+      mark(chosen && chosen.getBoundingClientRect().top >= top - 1 ? lastJump : headings.length - 1);
+      return;
+    }
+    lastJump = -1;
+    const current = headings.findLastIndex(node => node.getBoundingClientRect().top <= top + 14);
+    mark(current < 0 && headings[0].getBoundingClientRect().top <= top + 55 ? 0 : current);
+  }
+
+  function jump(index) {
+    const target = headings[index];
+    lastJump = index;
+    list.scrollTop = target
+      ? list.scrollTop + target.getBoundingClientRect().top - list.getBoundingClientRect().top - 4
+      : 0;
+    track();
+  }
+
+  function fit() {
+    if (!modal.open || modal.classList.contains("settings-searching")) return;
+    // 导航本身不能让原本能一屏显示的页面多出滚动条。
+    nav.hidden = headings.length < 2 || list.scrollHeight <= list.clientHeight + nav.offsetHeight;
+    if (nav.hidden) return;
+    nav.classList.remove("condensed");
+    nav.classList.toggle("condensed", links.scrollWidth > links.clientWidth);
+    track();
+  }
+
+  function refresh() {
+    const group = $(".settings-group:not(.hidden)", modal);
+    if (!modal.open || !group || modal.classList.contains("settings-searching")) return;
+    headings = $$(".settings-subsection-title, .keyboard-group-title, [data-jump-label]", group)
+      .filter(node => node.getClientRects().length);
+    selected = lastJump = -1;
+    nav.hidden = headings.length < 2;
+    links.replaceChildren();
+    picker.replaceChildren(new Option("跳转到分组…", "-1"));
+    if (nav.hidden) return;
+    headings.forEach((node, index) => {
+      const label = node.dataset.jumpLabel || node.firstChild.textContent.trim().replace(/^播放器 · /, "");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.onclick = () => jump(index);
+      links.append(button);
+      picker.add(new Option(label, String(index)));
+    });
+    fit();
+  }
+
+  $("#settingsJumpTop").onclick = () => jump(-1);
+  picker.onchange = () => jump(Number(picker.value));
+  list.addEventListener("scroll", track, {passive:true});
+  const resize = new ResizeObserver(fit);
+  resize.observe(modal);
+  resize.observe($(".settings-list", modal));
+  new MutationObserver(refresh).observe($("#keyboardBindings"), {childList:true});
+  return refresh;
+}
+let refreshSettingsJump;
+
 function switchSettingsTab(tab) {
   $$(".settings-group").forEach((group) => group.classList.toggle("hidden", group.dataset.settingsGroup !== tab));
   $$("[data-settings-tab]").forEach((button) => button.classList.toggle("active", button.dataset.settingsTab === tab));
@@ -1091,6 +1177,8 @@ function switchSettingsTab(tab) {
   const draft = $("#offlineSettingsDraftStatus");
   if (draft) draft.hidden = !offline;
   $("#settingsModal .settings-layout").scrollTop = 0;
+  refreshSettingsJump ??= setupSettingsJump();
+  refreshSettingsJump();
   if (tab === "playback") window.onlinePlayback?.loadRuleCatalogue();
 }
 
@@ -1565,6 +1653,7 @@ function runSettingsSearch(query) {
   if (!tokens.length) {
     modal.classList.remove("settings-searching");
     panel.hidden = true;
+    refreshSettingsJump?.();
     panel.replaceChildren();
     if (count) { count.textContent = ""; count.classList.add("hidden"); }
     $("#settingsSearchPrev")?.classList.add("hidden");

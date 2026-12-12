@@ -3134,6 +3134,41 @@ dialog::backdrop {
   padding: 12px 0 16px;
 }
 
+.settings-jump, .settings-jump-links {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+}
+.settings-jump { flex: none; padding-bottom: 10px; }
+.settings-jump[hidden], .settings-searching .settings-jump,
+.settings-jump:not(.condensed) select, .settings-jump.condensed .settings-jump-links { display: none; }
+.settings-jump-links { flex: 1; overflow: hidden; }
+.settings-jump button, .settings-jump select {
+  flex: none;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  line-height: 1.4;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.settings-jump button:hover { background: var(--green-100); color: var(--green-900); }
+.settings-jump button[aria-current] { background: var(--green-800); color: white; }
+.settings-jump button:focus-visible { outline: 2px solid var(--green-500); outline-offset: -2px; }
+#settingsJumpTop { color: var(--green-800); background: var(--green-50); margin-right: 6px; }
+.settings-jump select { flex: 1; min-width: 0; color: var(--green-900); background: var(--green-100); }
+.settings-sticky-head .settings-title-row { margin-bottom: 0; }
+@media (max-height: 620px) {
+  .settings-jump { padding-bottom: 6px; }
+  .settings-jump button, .settings-jump select { padding-block: 5px; }
+}
+
 .settings-layout {
   display: grid;
   grid-template-columns: 145px minmax(0, 1fr);

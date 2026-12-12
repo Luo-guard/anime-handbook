@@ -145,6 +145,41 @@ function scriptUrls() {
     await page.waitForTimeout(200);
     assert.equal(await page.locator('#settingsModal').evaluate(node => node.open), false);
 
+    // 长页面目录、键盘分组重绘、搜索还原与窄屏定位都应保留当前表单。
+    await page.evaluate(() => openHandbookSettings("detail"));
+    await page.waitForTimeout(240);
+    const sectionNav = page.locator("#settingsJump");
+    assert.ok(await sectionNav.isVisible());
+    const size = page.locator("#detailSizeInput");
+    const draftSize = (await size.inputValue()) === 'large' ? 'small' : 'large';
+    await size.selectOption(draftSize, {timeout:2500});
+    await sectionNav.getByRole('button',{name:'单集鼠标手势'}).click({timeout:2500});
+    assert.equal(await sectionNav.locator('[aria-current]').textContent(),'单集鼠标手势');
+    assert.ok(await page.evaluate(() => {
+      const target = $("#episodeMouseGestureHeading").getBoundingClientRect();
+      const list = $("#settingsModal .settings-layout").getBoundingClientRect();
+      return target.top >= list.top && target.bottom <= list.bottom;
+    }));
+    await page.locator('#settingsSearch').fill('壁纸');
+    assert.equal(await sectionNav.isVisible(),false);
+    await page.locator('#settingsSearch').fill('');
+    assert.ok(await sectionNav.isVisible());
+    await page.locator('#settingsJumpTop').click({timeout:2500});
+    assert.equal(await page.locator('.settings-layout').evaluate(node=>node.scrollTop),0);
+    assert.equal(await size.inputValue(),draftSize);
+    await page.evaluate(() => {switchSettingsTab("keyboard");renderKeyboardSettings()});
+    await sectionNav.getByRole('button',{name:'字幕与截图'}).click({timeout:2500});
+    assert.equal(await sectionNav.locator('[aria-current]').textContent(),'字幕与截图');
+    await page.setViewportSize({width:390,height:720});
+    await page.evaluate(() => switchSettingsTab("offline"));
+    await sectionNav.locator('select').selectOption({label:'订阅'},{timeout:2500});
+    assert.equal(await sectionNav.locator('[aria-current]').textContent(),'订阅');
+    assert.ok(await page.locator('#offlineSaveSettings').isVisible());
+    await page.evaluate(() => switchSettingsTab("ranking"));
+    assert.equal(await sectionNav.isVisible(),false);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+
     // 真实设置页中的详情开关和媒体库保存按钮不能与页脚重叠。
     for (const [width,height] of [[1024,580],[1366,720],[1536,731],[1920,940]]) {
       await page.setViewportSize({width,height});
