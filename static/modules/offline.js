@@ -2112,7 +2112,37 @@ async function saveSubscriptionAutoDownload(event) {
   }
 }
 
+let savedPlaybackTls = null;
+function resetPlaybackTlsSettings() {
+  const mode = $("#playbackTlsMode");
+  const hosts = $("#playbackTlsHosts");
+  if (!mode || !hosts || !savedPlaybackTls) return;
+  mode.disabled = hosts.disabled = false;
+  mode.value = savedPlaybackTls.playback_tls;
+  hosts.value = savedPlaybackTls.playback_hosts;
+  mode.onchange = () => $("#playbackTlsSites").classList.toggle("hidden", mode.value !== "sites");
+  mode.onchange();
+}
+
+async function savePlaybackTlsSettings() {
+  if (!savedPlaybackTls) return true;
+  const playback_tls = $("#playbackTlsMode").value;
+  const playback_hosts = $("#playbackTlsHosts").value.trim();
+  if (playback_tls === savedPlaybackTls.playback_tls && playback_hosts === savedPlaybackTls.playback_hosts) return true;
+  const scope = playback_tls === "compat" ? "所有播放来源" : playback_tls === "sites" ? playback_hosts : "";
+  if (scope && !confirm("以下播放来源将跳过证书校验，可能被冒充。确认继续？\n" + scope)) return false;
+  const data = await api("/api/offline/settings", {
+    method: "POST", body: JSON.stringify({playback_tls, playback_hosts}),
+  });
+  if (data.config?.playback_tls !== playback_tls) throw new Error("证书设置未保存，请重启桌面端后重试");
+  savedPlaybackTls = data.config;
+  resetPlaybackTlsSettings();
+  return true;
+}
+
 const OFFLINE_EDIT_FIELDS = {
+  follow_mode: ["offlineFollowMode", "latest"],
+  follow_retries: ["offlineFollowRetries", 3],
   // 网站资源下载的并发（设置 › 媒体库）：和目录一起走「保存媒体库设置」。
   parallel_episodes: ["offlineParallelEpisodes", 1],
   segment_workers: ["offlineSegmentWorkers", 4],
@@ -2149,6 +2179,7 @@ function offlineScreenshotExample(template) {
 function renderOfflineSettingsDraft() {
   if (!offlineSavedSettings) return;
   const draft = readOfflineSettingsDraft();
+  $("#offlineFollowRetries").disabled = draft.follow_mode === "latest";
   const changes = Object.keys(draft).filter(key => draft[key] !== offlineSavedSettings[key]);
   $$("[data-offline-value]").forEach(row => {
     const key = row.dataset.offlineValue;
@@ -2203,6 +2234,10 @@ async function loadOfflineSettings() {
     const revision = subscriptionAutoDownloadRevision;
     const data = await api("/api/offline/settings");
     applyOfflineSavedSettings(data, offlineSavedSettings);
+    if (!savedPlaybackTls && data.config.playback_tls) {
+      savedPlaybackTls = data.config;
+      resetPlaybackTlsSettings();
+    }
     if (!subscriptionAutoDownloadSaving && revision === subscriptionAutoDownloadRevision) {
       syncSubscriptionAutoDownload(data.config.auto_follow === true);
     }
@@ -2215,11 +2250,14 @@ async function loadOfflineSettings() {
     return;
   }
   inputs.forEach(input => { input.disabled = false; });
+  renderOfflineSettingsDraft();
 }
 
 async function saveOfflineSettings() {
   if (offlineSettingsBusy || !offlineSavedSettings) return;
   const draft = readOfflineSettingsDraft();
+  if (draft.follow_mode === "season" && offlineSavedSettings.follow_mode !== "season" &&
+      !confirm("整季补集会对所有启用的订阅补下载历史集，可能占用较多流量和磁盘空间。升级前的删除记录无法识别，确认开启？")) return;
   const invalid = [
     [!draft.qb_host, "offlineQbHost", "请输入 qBittorrent 主机。"],
     [!$("#offlineQbPort").checkValidity(), "offlineQbPort", "端口请输入 1 到 65535 之间的整数。"],
@@ -2291,7 +2329,9 @@ async function checkSubscriptions() {
     });
     const downloaded = Number(data.downloaded || 0);
     const checked = Number(data.checked || 0);
-    toast(checked ? (downloaded ? `检查 ${checked} 条，下载了 ${downloaded} 集` : `检查 ${checked} 条，没有新集`) : "没有需要检查的订阅");
+    const failure = data.items?.find(item => item.status === "error");
+    if (failure) toast(failure.title, "error");
+    else toast(data.reason || ("检查 " + checked + " 条订阅，已提交 " + downloaded + " 集"));
     refreshOfflineLocal();
   } catch (error) {
     toast(error.message || "检查失败", "error");

@@ -294,7 +294,7 @@ let quickRecordSession = null;
 let noteSaving = false;
 let noteSession = 0;
 // 只有用户在本次记录里手动选了番剧，才认为这条记录「属于」它。
-// 草稿恢复、上一次留下的下拉值都不算（2026-12-08 反馈：其他记录被关联到上一篇番剧）。
+// 同一份草稿保留明确选择，开始新记录时清空。
 let noteAnimeExplicit = false;
 const noteDraftKey = () => `handbook:note-draft:${state.active_profile?.id || state.user?.id || "default"}`;
 
@@ -320,8 +320,8 @@ function restoreNoteDraft() {
   const draft = readNoteDraft();
   if (!draft || $("#noteContent").value || currentNoteAnime()) return;
   $("#noteContent").value = typeof draft.content === "string" ? draft.content : "";
-  $("#noteAnime").value = draft.anime || "";
-  noteAnimeExplicit = Boolean(draft.anime);
+  $("#noteAnime").value = newRecordDefaultsToOther() ? "" : draft.anime || "";
+  noteAnimeExplicit = Boolean($("#noteAnime").value);
   if (Array.isArray(draft.themes)) state.noteThemes = new Set(draft.themes);
   renderNoteThemePicker();
   updateAssociatedAnimeLabel();
@@ -334,24 +334,35 @@ function clearNoteDraft(key = noteDraftKey()) {
 noteComposer.addEventListener("input", saveNoteDraft);
 noteComposer.addEventListener("change", saveNoteDraft);
 $("#resumeNoteDraft").onclick = () => $("#writeNoteButton").click();
-$("#discardNoteDraft").onclick = () => {
-  if (!confirm("丢弃这份未保存的感想？")) return;
-  clearNoteDraft();
+function resetNoteEditor() {
   noteSession++;
   $("#noteContent").value = "";
   $("#noteAnime").value = "";
+  noteAnimeExplicit = false;
+  state.noteThemes = new Set(["other"]);
+  renderNoteThemePicker();
   updateAssociatedAnimeLabel();
   updateNoteDraftActions();
+}
+
+$("#discardNoteDraft").onclick = () => {
+  if (noteSaving || !confirm("丢弃这份未保存的感想？")) return;
+  clearNoteDraft();
+  resetNoteEditor();
+};
+$("#newNoteDraft").onclick = () => {
+  if (noteSaving) return;
+  if (($("#noteContent").value.trim() || currentNoteAnime() || readNoteDraft()) &&
+      !confirm("新建记录将丢弃当前草稿及关联番剧，继续吗？")) return;
+  clearNoteDraft();
+  resetNoteEditor();
+  $("#noteContent").focus();
 };
 
 function openQuickRecord() {
   if (state.user?.read_only) return false;
   if (quickRecordSession) return true;
-  // 每次打开都是一条新记录：草稿里带过来的番剧不算「本次选择」。
-  noteAnimeExplicit = false;
   restoreNoteDraft();
-  // 上次关掉面板时下拉可能还留着某部番：既然不算关联，界面也要清掉，
-  // 否则「显示关联了、保存却不关联」比直接没了更让人困惑。
   if (!noteAnimeExplicit) {
     const select = $("#noteAnime");
     if (select?.value) {
@@ -910,6 +921,7 @@ noteComposer.addEventListener("submit", async (event) => {
   noteSaving = true;
   const owner = noteDraftKey();
   const submitted = $("#noteContent").value;
+  const submittedThemes = JSON.stringify([...state.noteThemes]);
   const submittedAnime = $("#noteAnime").value;
   const submit = noteComposer.querySelector('button[type="submit"]');
   submit.disabled = true;
@@ -929,17 +941,13 @@ noteComposer.addEventListener("submit", async (event) => {
       }),
     });
     if (owner !== noteDraftKey()) { clearNoteDraft(owner); return; }
-    if ($("#noteContent").value !== submitted || $("#noteAnime").value !== submittedAnime) {
+    if ($("#noteContent").value !== submitted || $("#noteAnime").value !== submittedAnime || JSON.stringify([...state.noteThemes]) !== submittedThemes) {
       saveNoteDraft();
       toast("感想已保存，后续修改留在草稿里");
       return;
     }
     clearNoteDraft(owner);
-    noteSession++;
-    $("#noteContent").value = "";
-    $("#noteAnime").value = "";
-    noteAnimeExplicit = false;
-    updateAssociatedAnimeLabel();
+    resetNoteEditor();
     if (quickRecordDialog.open) quickRecordDialog.close("saved");
     else noteComposer.classList.add("hidden");
     updateNoteDraftActions();
@@ -966,6 +974,7 @@ function openHandbookSettings(tab = "main", target) {
 }
 
 function prepareHandbookSettings() {
+  if (typeof resetPlaybackTlsSettings === "function") resetPlaybackTlsSettings();
   ThemeSettingsSession.begin();
   $("#dayStartInput").value = state.settings.day_start_hour;
   $("#showEpisodeBalanceInput").checked = state.settings.show_episode_balance !== false;
@@ -1237,10 +1246,7 @@ $("#activateHandbookProfileButton").addEventListener("click", async () => {
     ThemeSettingsSession.finish(false);
     applyCollectionSnapshot(payload);
     if (switchingProfile) {
-      noteSession++;
-      $("#noteContent").value = "";
-      $("#noteAnime").value = "";
-      state.noteThemes = new Set(["other"]);
+      resetNoteEditor();
       populateAnimeSelect();
       noteComposer.classList.add("hidden");
       updateNoteDraftActions();

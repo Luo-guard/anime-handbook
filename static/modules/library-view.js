@@ -719,6 +719,7 @@ function renderLibrarySubs() {
   host.innerHTML = librarySidebar.subs.map((sub) => {
     const last = sub.last_checked ? String(sub.last_checked).slice(0, 16).replace("T", " ") : "还没检查过";
     const bits = [`关键词：${sub.keyword}`];
+    if (sub.follow_summary) bits.push(sub.follow_summary);
     if (sub.group_name) bits.push(`字幕组：${sub.group_name}`);
     bits.push(`上次检查：${last}`);
     return `<div class="lib-sub-item${sub.enabled ? "" : " off"}" data-id="${sub.id}">
@@ -764,10 +765,12 @@ async function libCheckSubs() {
   if (status) status.textContent = "正在检查全部订阅…";
   try {
     const data = await api("/api/offline/check", { method: "POST", timeoutMs: 120000, body: JSON.stringify({ force: true }) });
+    const failure = data.items?.find(item => item.status === "error");
+    if (failure) toast(failure.title, "error");
     if (status) {
       status.textContent = data.skipped
         ? `没跑：${data.reason || "订阅新集自动下载未开启"}（打开上面的开关后用「立即检查」手动跑一次）`
-        : `检查了 ${data.checked || 0} 条订阅，新下载 ${data.downloaded || 0} 集`;
+        : `检查了 ${data.checked || 0} 条订阅，已提交 ${data.downloaded || 0} 集`;
     }
     loadLibrarySubs();
   } catch (error) {

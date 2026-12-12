@@ -85,6 +85,7 @@ const HandbookSettings = (() => {
       // 只有默认展示记录真的变了，才覆盖时间线当前的临时筛选。
       const previousTimelineDefaults = JSON.stringify(Array.isArray(state.settings.timeline_default_themes) ? state.settings.timeline_default_themes : []);
       await requireScheduleSortingSupport();
+      if (!window.handbookOnline && typeof savePlaybackTlsSettings === "function" && !await savePlaybackTlsSettings()) return;
       const payload = await api("/api/settings", {
         method: "PATCH",
         body: JSON.stringify({

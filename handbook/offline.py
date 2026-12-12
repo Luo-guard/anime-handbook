@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import json
 import threading
 from typing import Any
 
@@ -247,8 +248,11 @@ class OfflineStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def delete_job(self, media_id: int) -> bool:
+    def delete_job(self, media_id: int, *, exclude_key: str = "") -> bool:
         with self.db.connect() as db:
+            if exclude_key:
+                db.execute("INSERT OR IGNORE INTO local_follow_excluded SELECT anime_id, ? FROM local_media WHERE id=?",
+                           (exclude_key, media_id))
             cursor = db.execute("DELETE FROM local_media WHERE id = ?", (int(media_id),))
         return cursor.rowcount > 0
 
@@ -291,6 +295,7 @@ class OfflineStore:
                     stamp,
                 ),
             )
+            db.execute("DELETE FROM local_follow_excluded WHERE anime_id=? AND episode_key=?", (anime_id, key))
         return self.file_for(anime_id, key) or {}
 
     def file_for(self, anime_id: int, episode_key: str) -> dict[str, Any] | None:
@@ -343,16 +348,34 @@ class OfflineStore:
                 (int(media_id), now_iso(), int(file_id)),
             )
 
-    def delete_file(self, anime_id: int, episode_key: str) -> bool:
+    def delete_file(self, anime_id: int, episode_key: str, *, exclude=False) -> bool:
         with self.db.connect() as db:
             cursor = db.execute(
                 "DELETE FROM local_files WHERE anime_id = ? AND episode_key = ?",
                 (int(anime_id), str(episode_key or "")),
             )
+            if exclude and cursor.rowcount:
+                db.execute("INSERT OR IGNORE INTO local_follow_excluded VALUES (?,?)", (anime_id, episode_key))
         return cursor.rowcount > 0
 
 
     # ---- 订阅 ---------------------------------------------------------
+
+    def follow_excluded(self, anime_id: int) -> set[str]:
+        with self.db.connect() as db:
+            return {row[0] for row in db.execute(
+                "SELECT episode_key FROM local_follow_excluded WHERE anime_id=?", (anime_id,)
+            )}
+
+    def follow_state(self, sub_id: int) -> dict:
+        with self.db.connect() as db:
+            row = db.execute("SELECT payload FROM local_follow_state WHERE sub_id=?", (sub_id,)).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def save_follow_state(self, sub_id: int, state: dict) -> None:
+        with self.db.connect() as db:
+            db.execute("INSERT OR REPLACE INTO local_follow_state SELECT id, ? FROM local_subscriptions WHERE id=?",
+                       (json.dumps(state, ensure_ascii=False), sub_id))
 
     def add_subscription(
         self,
@@ -425,6 +448,7 @@ class OfflineStore:
 
     def delete_subscription(self, sub_id: int) -> bool:
         with self.db.connect() as db:
+            db.execute("DELETE FROM local_follow_state WHERE sub_id=?", (sub_id,))
             cursor = db.execute("DELETE FROM local_subscriptions WHERE id = ?", (int(sub_id),))
         return cursor.rowcount > 0
 

@@ -119,6 +119,52 @@ class CheckLogicTest(unittest.TestCase):
             result = self.service.check_subscriptions(force=force)
         return sub, result
 
+    def enable_fill(self, mode, retries=3):
+        config = offline_config.save_settings(self.root, {"follow_mode": mode, "follow_retries": retries})
+        self.assertTrue(offline_config.ensure_dirs(config)["ok"])
+
+    def test_new_episodes_keep_baseline_and_ignore_busy_special_and_removed(self):
+        self.enable_fill("new")
+        self.run_check([item("06", "A", "")])
+        self.store.create_job(anime_id=7, episode_key="0:9")
+        self.store.replace_file(anime_id=7, episode_key="0:8", file_path=str(self.root / "8.mp4"))
+        self.service.delete_episode_file(7, "0:8")
+        self.store.replace_file(anime_id=7, episode_key="0:10", file_path=str(self.root / "missing.mp4"))
+        self.run_check([item(n, "A", "") for n in ["06", "07", "08", "09", "10", "SP 12"]])
+        self.assertEqual([d["episode_key"] for d in self.downloaded], ["0:7", "0:10"])
+        self.store.replace_file(anime_id=7, episode_key="0:8", file_path=str(self.root / "8.mp4"))
+        self.assertNotIn("0:8", self.store.follow_excluded(7))
+
+    def test_season_retry_limit_and_missing_drive(self):
+        self.enable_fill("season", 1)
+        self.store.create_job(anime_id=7, episode_key="0:7", status="failed")
+        episodes = [item("07", "A", "")]
+        with patch.object(OfflineService, "download", side_effect=RuntimeError("offline")) as send:
+            self.run_check(episodes)
+            self.run_check(episodes)
+            self.assertEqual(send.call_count, 1)
+        self.assertIn("上限", self.store.follow_state(self.store.subscriptions()[0]["id"])["summary"])
+        offline_config.save_settings(self.root, {"media_root": str(self.root / "absent")})
+        _, result = self.run_check([item("08", "A", "")])
+        self.assertIn("暂停", result["items"][0]["title"])
+        self.assertFalse(self.downloaded)
+
+    def test_season_skip_existing_limit_batch_and_no_retries(self):
+        self.enable_fill("season", 0)
+        self.store.create_job(anime_id=7, episode_key="0:2", status="failed")
+        path = self.root / "1.mp4"
+        path.write_bytes(b"video")
+        self.store.replace_file(anime_id=7, episode_key="0:1", file_path=str(path))
+        self.run_check([item(n, "A", "") for n in ["01", "02", "03", "04", "05", "06-09"]])
+        self.assertEqual([d["episode_key"] for d in self.downloaded], ["0:3", "0:4"])
+
+    def test_reused_broken_torrent_does_not_report_success(self):
+        self.enable_fill("season")
+        with patch.object(OfflineService, "download", return_value={"reused": True, "task_state": "missingFiles"}):
+            _, result = self.run_check([item("07", "A", "")])
+        self.assertEqual(result["downloaded"], 0)
+        self.assertEqual(result["items"][0]["status"], "error")
+
     def test_disabled_when_auto_follow_off_and_not_forced(self):
         offline_config.save(self.root, {"media_root": str(self.root / "media"), "auto_follow": False})
         self.store.add_subscription(anime_id=7, keyword="番")

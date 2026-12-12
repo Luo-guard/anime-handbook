@@ -32,6 +32,13 @@ function startServer() {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
 
+    if (p === '/api/offline/settings') {
+      const config = {playback_tls:'sites', playback_hosts:'', follow_mode:'latest', follow_retries:3};
+      let body = '';
+      req.on('data', data => body += data);
+      req.on('end', () => json(res, {config:{...config, ...JSON.parse(body || '{}')}, paths:{}, writable:{ok:true}}));
+      return;
+    }
     if (p === '/api/bootstrap') return json(res, BOOTSTRAP);
     if (p === '/api/record-images' && req.method === 'POST') {
       const chunks = [];
@@ -73,6 +80,49 @@ const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk
   page.on('pageerror', e => pageErrors.push(String(e)));
 
   await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'networkidle' });
+
+  const openDraft = () => page.evaluate(() => {
+    state.animes = [{id: 7, display_name: '测试番'}];
+    populateAnimeSelect();
+    openQuickRecord();
+  });
+  await openDraft();
+  await page.locator('#noteContent').fill('感想与图片 ![](/media/records/demo.png)');
+  await page.evaluate(() => {
+    const select = document.querySelector('#noteAnime');
+    select.value = '7';
+    select.dispatchEvent(new Event('change', {bubbles:true}));
+    quickRecordDialog.close();
+  });
+  await page.waitForFunction(() => !quickRecordSession);
+  await openDraft();
+  assert.equal(await page.evaluate(() => currentNoteAnime()), '7');
+  await page.reload({waitUntil:'networkidle'});
+  await openDraft();
+  assert.equal(await page.evaluate(() => currentNoteAnime()), '7');
+  assert.match(await page.locator('#noteContent').inputValue(), /demo.png/);
+  page.once('dialog', d => d.dismiss());
+  await page.locator('#newNoteDraft').click({timeout:3000});
+  assert.equal(await page.evaluate(() => currentNoteAnime()), '7');
+  page.once('dialog', d => d.accept());
+  await page.locator('#newNoteDraft').click({timeout:3000});
+  assert.deepEqual(await page.evaluate(() => [currentNoteAnime(), readNoteDraft(), $("#noteContent").value]), ['',null,'']);
+  await page.evaluate(() => quickRecordDialog.close());
+  await page.waitForFunction(() => !quickRecordSession);
+  await page.evaluate(() => openHandbookSettings('playback'));
+  assert.equal(await page.locator('#playbackTlsMode').isVisible(), true);
+  await page.selectOption('#playbackTlsMode', 'strict', {timeout:3000});
+  assert.equal(await page.locator('#playbackTlsSites').isVisible(), false);
+  assert.equal(await page.evaluate(() => savePlaybackTlsSettings()), true);
+  await page.evaluate(() => showSettingsSection('offline'));
+  assert.equal(await page.locator('#offlineFollowMode').isVisible(), true);
+  await page.selectOption('#offlineFollowMode', 'new', {timeout:3000});
+  await page.selectOption('#offlineFollowRetries', '0', {timeout:3000});
+  assert.deepEqual(await page.evaluate(() => {
+    const d = readOfflineSettingsDraft();
+    return [d.follow_mode, d.follow_retries];
+  }), ['new',0]);
+  await page.evaluate(() => $("#settingsModal").close());
 
   // 进入手账页
   await page.evaluate(() => {

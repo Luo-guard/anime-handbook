@@ -249,6 +249,15 @@ class HandbookDB:
                     ON local_files(anime_id, episode_key);
                 -- 自动追番订阅：一部番 + 一个关键词 + 一个字幕组，一条记录。
                 -- 关键词单独存，是因为用户可能用与番名不同的词去搜；字幕组为空表示不限。
+                CREATE TABLE IF NOT EXISTS local_follow_state (
+                    sub_id INTEGER PRIMARY KEY,
+                    payload TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS local_follow_excluded (
+                    anime_id INTEGER NOT NULL,
+                    episode_key TEXT NOT NULL,
+                    PRIMARY KEY(anime_id, episode_key)
+                );
                 CREATE TABLE IF NOT EXISTS local_subscriptions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     anime_id INTEGER NOT NULL DEFAULT 0,

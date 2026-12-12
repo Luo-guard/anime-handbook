@@ -192,6 +192,7 @@
                 <h2 id="noteComposerTitle">记下这一刻</h2>
               </div>
               <div class="composer-heading-actions">
+                <button type="button" class="text-button" id="newNoteDraft">新建记录</button>
                 <button type="button" class="icon-button composer-pin" id="quickRecordPin" aria-label="窗口置顶" aria-pressed="true" hidden>
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3h8l-1 2v5l3 3v1H6v-1l3-3V5L8 3Z M12 14v7" /></svg>
                 </button>
@@ -1341,6 +1342,18 @@
           </label>
           <div class="settings-section-title" data-settings-section="playback">播放设置</div>
           <h3 class="settings-subsection-title">播放偏好</h3>
+          <label class="setting-row desktop-only">
+            <span><strong>在线播放证书校验</strong><small>适用于手账代理的 HTTPS 片源。按站点兼容只对下方指定域名放宽校验，其他站点仍严格校验。</small></span>
+            <select id="playbackTlsMode" disabled>
+              <option value="sites">按站点兼容（推荐）</option>
+              <option value="strict">全部严格校验</option>
+              <option value="compat">全部兼容（有风险）</option>
+            </select>
+          </label>
+          <label class="setting-row desktop-only" id="playbackTlsSites">
+            <span><strong>证书例外域名</strong><small>只填报错的完整域名，多个用逗号分隔，不含协议和路径。留空时全部严格校验。例外站点可能被冒充。</small></span>
+            <input id="playbackTlsHosts" type="text" placeholder="video.example.com" disabled />
+          </label>
           <label class="setting-row">
             <span><strong>本地与在线播放偏好</strong><small>点击番剧详情或单集扇区里的「播放」时，决定使用本地缓存还是在线播放。</small></span>
             <select id="episodePlaybackSourceInput">
@@ -1705,6 +1718,14 @@
             <label class="offline-switch">
               <span><strong>自动下载订阅的新集</strong><small>定时检查订阅并交给 qBittorrent 下载新集。此项切换后立即保存。</small></span>
               <span class="switch-row compact"><input type="checkbox" id="offlineAutoFollow" /><span class="switch"></span></span>
+            </label>
+            <label class="offline-field offline-choice">
+              <span><strong>追番下载范围</strong><small>仅最新沿用原规则。补新集从首次检查时的最新集往后补，整季会补历史集。自动检查间隔 6 小时，每次每条订阅最多补 2 集，仅处理搜索结果中能识别的正片，跳过此后在手账里主动删除的集。手动检查也遵循此范围。</small></span>
+              <select id="offlineFollowMode"><option value="latest">仅下载最新一集</option><option value="new">补齐订阅后新集</option><option value="season">补齐整季</option></select>
+            </label>
+            <label class="offline-field offline-choice">
+              <span><strong>补集失败后重试</strong><small>仅在两种补集模式下生效。每次检查最多为同一集重试一次，达到上限后请手动处理。</small></span>
+              <select id="offlineFollowRetries" data-numeric="1"><option value="0">不重试</option><option value="1">1 次</option><option value="2">2 次</option><option value="3">3 次</option><option value="4">4 次</option><option value="5">5 次</option></select>
             </label>
             <div class="offline-setting-tools">
               <span><strong>手动检查订阅</strong><small>立即检查全部订阅，找到新集时会提交下载任务。</small></span>
@@ -2221,8 +2242,8 @@
     <script src="/modules/settings.js?v=20261119-cleanup" defer></script>
     <script src="/modules/theme-session.js?v=20261105-direct-preview" defer></script>
     <script src="/modules/settings-help.js?v=20261116-library-settings" defer></script>
-    <script src="/modules/settings-save.js?v=20261119-card-progress" defer></script>
-    <script src="/modules/events.js?v=20261210-quick-record" defer></script>
+    <script src="/modules/settings-save.js?v=20261212-follow-draft-tls" defer></script>
+    <script src="/modules/events.js?v=20261212-follow-draft-tls" defer></script>
     <script src="/modules/keyboard.js?v=20261210-quick-record-pin" defer></script>
     <script src="/modules/desktop-control.js?v=20261025-shutdown-settings" defer></script>
     <script src="/modules/toolbar-buttons.js?v=20261111-playback-history" defer></script>
@@ -2231,9 +2252,9 @@
     <script src="/modules/collection-import.js?v=20261118-import-resume" defer></script>
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
     <script src="/modules/danmaku.js?v=20261113-danmaku-auto-match" defer></script>
-    <script src="/modules/offline.js?v=20261122-offline-query" defer></script>
-    <script src="/modules/online-playback.js?v=20261210-web-download" defer></script>
-    <script src="/modules/library-view.js?v=20261118-library-target" defer></script>
+    <script src="/modules/offline.js?v=20261212-follow-draft-tls" defer></script>
+    <script src="/modules/online-playback.js?v=20261212-follow-draft-tls" defer></script>
+    <script src="/modules/library-view.js?v=20261212-follow-draft-tls" defer></script>
     <script src="/modules/torrent-picker.js?v=20261210-torrent-pick" defer></script>
     <script src="/app.js?v=20261023-modules" defer></script>
   </body>

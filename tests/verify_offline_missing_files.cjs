@@ -12,7 +12,11 @@ const modal = html.slice(start, end);
 const settingsStart = html.indexOf('<div class="offline-settings">');
 const settingsEnd = html.indexOf('<div class="settings-section-title" data-settings-section="sharing"');
 assert(settingsStart > 0 && settingsEnd > settingsStart, 'offline settings block exists');
-const settingsBlock = html.slice(settingsStart, settingsEnd);
+// 媒体库的保存按钮和状态提示位于设置弹窗的共享页脚。
+const footer = html.indexOf('id="offlineSettingsDraftStatus"', settingsEnd);
+assert(footer > settingsEnd);
+const settingsBlock = html.match(/<input[^>]+id="libAutoFollow"[^>]*>/)[0] + html.slice(settingsStart, settingsEnd)
+  + html.slice(html.lastIndexOf('<div class="modal-actions">', footer), html.indexOf('</div>', footer) + 6);
 
 
 const setup = `
@@ -21,7 +25,9 @@ const escapeHtml=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;')
 const state={progressAnime:null,settings:{}};
 window.toasts=[];
 const toast=(text,kind)=>toasts.push({text,kind});
-window.api=async(url)=>({ok:true,files:[],jobs:[]});
+window.api=async(url, options={})=>url === '/api/offline/settings'
+  ? {ok:true, config: JSON.parse(options.body || '{}'), writable:{ok:true}, paths:{}}
+  : {ok:true,files:[],jobs:[]};
 `;
 
 (async () => {
@@ -33,6 +39,13 @@ window.api=async(url)=>({ok:true,files:[],jobs:[]});
     await page.setContent(`<style>${fs.readFileSync('static/styles.css', 'utf8')}</style>${modal}<div>${settingsBlock}</div>`);
     await page.addScriptTag({ content: setup + fs.readFileSync('static/modules/offline.js', 'utf8') });
     await page.evaluate(() => document.dispatchEvent(new Event('DOMContentLoaded')));
+
+    assert.equal(await page.locator('#offlineFollowMode').inputValue(), 'latest');
+    assert.equal(await page.locator('#offlineFollowRetries').isDisabled(), true);
+    await page.selectOption('#offlineFollowMode', 'new', {timeout:3000});
+    await page.selectOption('#offlineFollowRetries', '0', {timeout:3000});
+    await page.evaluate(() => saveOfflineSettings());
+    assert.deepEqual(await page.evaluate(() => [offlineSavedSettings.follow_mode, offlineSavedSettings.follow_retries]), ['new',0]);
 
     // 1) 盘上还在的和已经不在的分成两组，缺失的不给播放按钮，也不计入角标。
     await page.evaluate(() => {

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -32,6 +33,10 @@ DEFAULTS: dict[str, Any] = {
     "qb_category": DEFAULT_CATEGORY,
     "seed_after_done": True,
     "auto_follow": False,
+    "follow_mode": "latest",
+    "follow_retries": 3,
+    "playback_tls": "sites",
+    "playback_hosts": "",
     # 网站资源下载的并发：一次批量同时下几集（1 = 串行，最稳）、
     # 单集内同时抓几个分片。都只影响「网站资源」，qB 任务不受影响。
     "parallel_episodes": 1,
@@ -45,6 +50,7 @@ DEFAULTS: dict[str, Any] = {
 
 _BOOLS = ("seed_after_done", "auto_follow")
 _INTS = {
+    "follow_retries": (0, 5),
     "qb_port": (1, 65535),
     "warn_size_gb": (1, 500),
     "low_space_gb": (1, 5000),
@@ -92,10 +98,34 @@ def _clean_text(value: Any) -> str:
     return text.replace("\\", "/").rstrip("/") if text else ""
 
 
+def certificate_hosts(value: Any) -> str:
+    hosts = []
+    for token in re.split(r"[\s,，;；]+", str(value or "").strip()):
+        if not token:
+            continue
+        host = token.lower().rstrip(".")
+        if len(host) > 253 or "." not in host or not all(
+            re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in host.split(".")
+        ):
+            raise ValueError("例外请填写完整域名，不含协议、路径、端口或通配符")
+        if host not in hosts:
+            hosts.append(host)
+        if len(hosts) > 50:
+            raise ValueError("最多可设置 50 个例外域名")
+    return ", ".join(hosts)
+
+
 def normalize(document: Any) -> dict[str, Any]:
     """把任意输入收敛成合法配置；不认识的多余键直接丢弃。"""
     source = document if isinstance(document, dict) else {}
     result: dict[str, Any] = {}
+    for field, choices in (("follow_mode", ("latest", "new", "season")), ("playback_tls", ("strict", "sites", "compat"))):
+        value = source.get(field)
+        result[field] = value if value in choices else DEFAULTS[field]
+    try:
+        result["playback_hosts"] = certificate_hosts(source.get("playback_hosts"))
+    except ValueError:
+        result["playback_hosts"] = ""
     for key in _TEXTS:
         result[key] = _clean_text(source.get(key, DEFAULTS[key]))
     for key in _BOOLS:
@@ -185,6 +215,8 @@ def save_settings(asset_root: Path, document: Any) -> dict[str, Any]:
     （搜索时记下的字幕组偏好），整份覆盖会把这两个静默清掉。
     """
     submitted = document if isinstance(document, dict) else {}
+    if "playback_hosts" in submitted:
+        certificate_hosts(submitted["playback_hosts"])
     with _LOCK:
         config = load(asset_root)
         for key in submitted:

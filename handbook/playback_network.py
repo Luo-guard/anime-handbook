@@ -8,40 +8,44 @@ import socket
 import ssl
 import threading
 from contextlib import contextmanager
+from functools import lru_cache
 from http.client import HTTPConnection, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, urljoin, urlsplit
 
 from .http_support import RequestProblem
+from . import offline_config
+from .common import DATA_ROOT
 
 TIMEOUT = 8
 
-# 片源站点不做证书链校验，对齐 Kazumi 的做法（它在开代理时直接
-# badCertificateCallback = (cert, host, port) => true）。
-#
-# 起因：不少片源站的证书链是「叶子 + 两张同名交叉签名中间证书」，
-# OpenSSL 只会沿第一张往下找；第一张指向的根（如 Comodo 的
-# AAA Certificate Services）不在本机信任库里时，它直接报
-# error 20，不会改用第二张。Windows schannel（curl/浏览器）会回退，
-# 所以浏览器能开、Python 不能。片源不是我们自己的域名，无法要求对方修配置。
-#
-# 想恢复严格校验：设环境变量 ANIME_HANDBOOK_VERIFY_PLAYBACK_CERT=1。
-ALLOW_BAD_CERTIFICATES = os.environ.get("ANIME_HANDBOOK_VERIFY_PLAYBACK_CERT") != "1"
-_TLS_CONTEXT = None
+# 设置仅作用于桌面片源。旧的强制校验环境变量优先于本机设置。
+@lru_cache(maxsize=1)
+def _certificate_policy(root, stamp):
+    config = offline_config.load(root)
+    return config["playback_tls"], frozenset(config["playback_hosts"].split(", "))
 
 
-def tls_context():
-    """Shared TLS context for片源 requests (built once)."""
-    global _TLS_CONTEXT
-    if _TLS_CONTEXT is None:
-        if ALLOW_BAD_CERTIFICATES:
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
-        else:
-            context = ssl.create_default_context()
-        _TLS_CONTEXT = context
-    return _TLS_CONTEXT
+@lru_cache(maxsize=2)
+def _context(verify):
+    if verify:
+        return ssl.create_default_context()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+def tls_context(host=""):
+    if os.environ.get("ANIME_HANDBOOK_VERIFY_PLAYBACK_CERT") == "1":
+        return _context(True)
+    try:
+        stamp = offline_config.config_path(DATA_ROOT).stat().st_mtime_ns
+        mode, hosts = _certificate_policy(DATA_ROOT, stamp)
+    except (OSError, ValueError):
+        return _context(True)
+    exempt = mode == "sites" and host and host.lower().rstrip(".") in hosts
+    return _context(mode != "compat" and not exempt)
 
 
 def public_url(value):
@@ -82,7 +86,7 @@ def request_public(value, *, method="GET", headers=None, body=None, follow=True)
     for _ in range(6):
         url, port = public_url(value)
         if url.scheme == "https":
-            conn = HTTPSConnection(url.hostname, port, timeout=TIMEOUT, context=tls_context())
+            conn = HTTPSConnection(url.hostname, port, timeout=TIMEOUT, context=tls_context(url.hostname))
         else:
             conn = HTTPConnection(url.hostname, port, timeout=TIMEOUT)
         conn._create_connection = lambda address, timeout, source: connect_public(*address, timeout)
@@ -90,8 +94,14 @@ def request_public(value, *, method="GET", headers=None, body=None, follow=True)
             path = quote(url.path or "/", safe="/%:@!$&'()*+,;=-._~")
             if url.query:
                 path += "?" + quote(url.query, safe="/?%:@!$&'()*+,;=-._~")
-            conn.request(method, path, body=body, headers=headers)
-            response = conn.getresponse()
+            try:
+                conn.request(method, path, body=body, headers=headers)
+                response = conn.getresponse()
+            except ssl.SSLCertVerificationError:
+                raise RequestProblem(
+                    f"无法验证 {url.hostname} 的证书。请换源，或在播放设置中检查该域名。",
+                    502, "site_certificate",
+                ) from None
             location = response.getheader("Location")
             if not follow or response.status not in {301, 302, 303, 307, 308} or not location:
                 yield response, value
