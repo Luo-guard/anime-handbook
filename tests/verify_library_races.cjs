@@ -18,7 +18,7 @@ const context = vm.createContext({
   },
   $$: () => [],
   state: { activeView: "library", settings: {} },
-  window: { addEventListener() {}, setTimeout() {} },
+  window: { addEventListener() {}, setTimeout() {}, clearTimeout() {} },
   document: { addEventListener() {} },
   api: (url) => new Promise((resolve, reject) => pending.push({ url, resolve, reject })),
   offlineView: { localToken: 0 },
