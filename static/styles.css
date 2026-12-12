@@ -1800,6 +1800,7 @@ input[type="number"] {
 }
 
 .day-label {
+  justify-self: end;
   position: sticky;
   top: 20px;
   align-self: start;
@@ -1809,6 +1810,7 @@ input[type="number"] {
 
 .day-label strong {
   display: block;
+  white-space: nowrap;
   color: var(--ink);
   font-family: Georgia, serif;
   font-size: 22px;
@@ -4080,6 +4082,7 @@ dialog::backdrop {
   }
 
   .day-label {
+    justify-self: start;
     position: static;
     display: flex;
     align-items: baseline;
