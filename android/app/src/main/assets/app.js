@@ -638,7 +638,6 @@ function renderSchedule() {
       scheduleWeek = button.dataset.week;
       scheduleDay = 0;
       scheduleError = '';
-      writeLocal('mobile-player:schedule-week', scheduleWeek);
       loadSchedule(scheduleWeek);
     };
   });
@@ -676,11 +675,16 @@ function loadSchedule(week){
  return scheduleRequests.get(key);
 }
 
+// 只在进入周表时定位今天。刷新、筛选和从详情返回都保留正在浏览的日期。
+function resetScheduleToToday(){
+ scheduleWeek=isoWeekKey(new Date());
+ scheduleDay=0;
+ scheduleError='';
+ ui.positions.schedule=0;
+}
+
 function schedule(){
- if(!scheduleWeek){
-  const saved=readLocal('mobile-player:schedule-week','');
-  scheduleWeek=/^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])$/.test(saved)?saved:isoWeekKey(new Date());
- }
+ if(!scheduleWeek)resetScheduleToToday();
  loadSchedule(scheduleWeek);
  const next=shiftWeek(scheduleWeek,1);
  if(!cachedWeek(next))loadSchedule(next);
@@ -1657,7 +1661,11 @@ function restorePosition(){window.scrollTo(0,Number(ui.positions[viewKey()])||0)
 let navOverride='';
 function syncNav(override){navOverride=override||'';document.querySelectorAll('nav button').forEach(b=>{const on=(navOverride||page)===b.dataset.page;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')})}
 
-function showPage(p){if(!mayLeave())return;if(p==='rules'){window.HandbookRules?.open('app');syncNav('rules');return}if(window.HandbookRules?.isOpen())window.HandbookRules.close();captureUi();page=p;selected=null;composerOpen=false;editingNoteId=null;render();syncNav();restorePosition();schedulePendingStatusFlush();persistUi()}
+function showPage(p){if(!mayLeave())return;if(p==='rules'){window.HandbookRules?.open('app');syncNav('rules');return}if(window.HandbookRules?.isOpen())window.HandbookRules.close();captureUi();
+ page=p;selected=null;composerOpen=false;editingNoteId=null;
+ if(page==='schedule')resetScheduleToToday();
+ render();syncNav();restorePosition();schedulePendingStatusFlush();persistUi()
+}
 function render(){rendering=true;try{if(selected!==null)return detail();if(composerOpen&&editingNoteId!==null){if(renderNoteEdit(editingNoteId))return;editingNoteId=null;composerOpen=false;}if(composerOpen)return noteForm();if(page==='records')return records();if(page==='stats')return stats();if(page==='schedule')return schedule();if(page==='settings')return settings();home()}finally{rendering=false}}
 function setCat(c){captureUi();category=c;render();restorePosition();persistUi()}
 function openAnime(id){captureUi();selected=id;composerOpen=false;render();restorePosition();persistUi()}

@@ -6,8 +6,9 @@ const { chromium } = require('C:/Users/han/.cache/codex-runtimes/codex-primary-r
 async function main() {
   const browser = await chromium.launch({ channel: 'msedge' });
   try {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'light' });
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'light', timezoneId: 'Asia/Shanghai' });
     const page = await context.newPage();
+    await page.clock.setFixedTime(new Date('2025-01-08T12:00:00+08:00'));
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(() => {
@@ -31,7 +32,7 @@ async function main() {
         uiState: () => localStorage.getItem('audit-ui') || '{}', saveUiState: raw => localStorage.setItem('audit-ui', raw),
         config: () => '{}', version: () => '1.0.58',
       };
-      localStorage.setItem('mobile-player:schedule-week', JSON.stringify('2025-W02'));
+      localStorage.setItem('mobile-player:schedule-week', JSON.stringify('2024-W52'));
       window.scheduleReplies = {};
       window.collectionWrites = [];
       window.AndroidPlayer = {
@@ -72,6 +73,7 @@ async function main() {
     assert.match(await page.locator('.anime').innerText(), /番剧 114/);
 
     await page.locator('nav [data-page="schedule"]').click();
+    assert.match(await page.locator('.sch-head').innerText(), /第 2 周/);
     await page.getByRole('button', { name: '下一周' }).click();
     await page.evaluate(() => {
       window.replyWeek = (week, title, error) => {
@@ -96,6 +98,25 @@ async function main() {
     }
     await page.getByRole('button', { name: '周表', exact: true }).first().click();
     await page.getByRole('button', { name: /刷新后的数据/ }).waitFor();
+    assert.match(await page.locator('.sch-head').innerText(), /第 3 周/);
+    await page.locator('.sch-daychip[data-day="5"]').click();
+    await page.locator('nav [data-page="home"]').click();
+    await page.locator('nav [data-page="schedule"]').click();
+    await page.evaluate(() => window.replyWeek('2025-W02', '本周节目'));
+    const today = page.locator('.sch-daychip.on.is-today');
+    await today.waitFor({ timeout: 3000 });
+    assert.equal(await today.getAttribute('data-day'), '3');
+    await page.locator('.sch-daychip[data-day="6"]').click();
+    await page.locator('nav [data-page="schedule"]').click();
+    assert.equal(await today.getAttribute('data-day'), '3');
+    await page.getByRole('button', { name: '上一周' }).click();
+    await page.reload();
+    assert.match(await page.locator('.sch-head').innerText(), /第 2 周/);
+    assert.equal(await today.getAttribute('data-day'), '3');
+    await page.clock.setFixedTime(new Date('2025-01-13T00:01:00+08:00'));
+    await page.locator('nav [data-page="schedule"]').click();
+    assert.match(await page.locator('.sch-head').innerText(), /第 3 周/);
+    assert.equal(await today.getAttribute('data-day'), '1');
 
     await page.locator('nav [data-page="records"]').click();
     await page.evaluate(() => noteForm());
