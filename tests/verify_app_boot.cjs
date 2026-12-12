@@ -218,6 +218,26 @@ function scriptUrls() {
     await page.click('#settingsButton');
     await page.waitForSelector('#settingsModal[open]', { timeout: 5000 });
     assert.ok(await page.locator('#settingsModal .setting-help').count() > 50, 'help buttons are wired in the integrated page');
+    // 目录优先收紧间隔，极矮窗口仍能独立滚到最后一个分类。
+    for (const [width, height] of [[1920,915],[1528,732],[1366,720],[1024,580]]) {
+      await page.setViewportSize({width,height});
+      await page.waitForTimeout(200);
+      const result = await page.locator("#settingsSideNav").evaluate(nav => {
+        const list = nav.closest(".settings-layout");
+        const before = list.scrollTop;
+        nav.scrollTop = nav.scrollHeight;
+        const bottom = nav.lastElementChild.getBoundingClientRect().bottom;
+        const reachable = bottom <= nav.getBoundingClientRect().bottom + 1;
+        const scroll = nav.scrollTop;
+        nav.scrollTop = 0;
+        return {scroll, reachable, gap:parseFloat(getComputedStyle(nav).rowGap),
+          independent:list.scrollTop === before && list.scrollHeight > list.clientHeight};
+      });
+      assert.equal(result.scroll > 0, height === 580, JSON.stringify({width, height, result}));
+      assert.ok(result.reachable && result.independent);
+      if (height === 915) assert.equal(result.gap,5);
+    }
+    await page.setViewportSize({width:1180,height:900});
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
     assert.equal(await page.locator('#settingsModal').evaluate(node => node.open), false);

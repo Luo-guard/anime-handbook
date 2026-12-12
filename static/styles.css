@@ -3222,7 +3222,13 @@ dialog::backdrop {
 }
 .settings-layout .settings-list { min-width: 0; }
 @media (min-width: 561px) {
-  .settings-layout .settings-side-nav { max-height: 100cqh; overflow-y: auto; scrollbar-width: thin; }
+  .settings-layout .settings-side-nav {
+    /* 使用指南和 12 个分类占约 448px，剩余高度分给 12 个间隔。 */
+    row-gap: clamp(2px, (100cqh - 450px) / 12, 5px);
+    max-height: 100cqh;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
 }
 @media (max-height: 620px) {
   .settings-modal .settings-sticky-head h2 { margin-bottom: 6px; font-size: 23px; }
