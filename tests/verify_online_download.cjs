@@ -80,6 +80,7 @@ const pickerDom = `
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
+    page.setDefaultTimeout(3500);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.setContent(pickerDom);
@@ -129,6 +130,7 @@ const pickerDom = `
 
     await page.goto('about:blank');
     await page.setContent(html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ''));
+    await page.addStyleTag({ content: fs.readFileSync('static/styles.css', 'utf8') });
     await page.addScriptTag({ content: stubs + source });
     await page.evaluate(async () => {
       const episodes = [
@@ -137,15 +139,18 @@ const pickerDom = `
         { id: 'ep2', number: '2', title: '第二集', url: 'https://example.invalid/2' },
       ];
       const source = { id: 'line', name: '测试线路', episodes };
+      window.lines = [source];
       const anime = { id: 9, display_name: '测试番', episodes: [{ key: '0:1' }, { key: '0:2' }] };
       state.animes = [anime];
       window.offlineView = {};
       for (const name of ['pcResetVideo', 'clearSubtitleSession', 'pcSetTitle', 'pcSetPlaybackState',
         'pcRefreshEpisodes', 'dmLoadFor', 'pcLoadVideo', 'openOfflinePlayerDialog']) window[name] = () => {};
       window.api = async (url, options) => {
-        if (url.startsWith('/api/playback/catalogue')) return { id: 'site', rule: 'demo', title: '测试番', sources: [source] };
+        if (url.startsWith('/api/playback/rules')) return { items: [{ id: 'demo', name: '站点' }] };
+        if (url.startsWith('/api/playback/search')) return { items: [{ id: 'site', title: '测试番' }] };
+        if (url.startsWith('/api/playback/catalogue')) return { id: 'site', rule: 'demo', title: '测试番', sources: window.lines };
         if (url.startsWith('/api/playback/play')) return { url: '/api/playback/stream/test/main', format: 'file' };
-        if (url.startsWith('/api/offline/state')) return {
+        if (url.startsWith('/api/offline/state')) return window.mockState || {
           jobs: [{ source_kind: 'web', status: 'failed', episode_key: '0:2' }], ready_episodes: [],
         };
         if (url === '/api/offline/web-download-batch') {
@@ -172,6 +177,50 @@ const pickerDom = `
     }]);
     assert.equal(await page.locator('#onlinePlayerDownload').isEnabled(), true, '下载另一集不应禁用当前集按钮');
 
+    const line = page.locator('#episodeDownloadSource');
+    const picks = page.locator('#episodeDownloadList input');
+    await page.evaluate(() => {
+      window.lines[0].episodes.splice(1);
+      window.lines.push({ id: 'other', name: '完整线路', episodes: [
+        { id: 'seven', number: 7 }, { id: 'ep1', number: 1 },
+      ] });
+      window.lines.push({ id: 'broken', name: '坏线', episodes: [{ id: 'no', number: 1, playable: false }] });
+      document.querySelector('#onlinePlayerDownload').click();
+    });
+    assert.equal(await line.inputValue(), 'line');
+    assert.equal(await line.locator('option').last().evaluate(option => option.disabled), true);
+    await line.selectOption('other');
+    assert.equal(await picks.nth(1).isChecked(), true);
+    await page.locator('#episodeDownloadConfirm').click();
+    assert.equal(await page.evaluate(() => window.queuedDownload.source), 'other');
+    assert.equal(await page.locator('#onlinePlayerSource').inputValue(), 'line');
+
+    for (const watched of [1, 6, 12, 13]) {
+      await page.setViewportSize({ width: watched === 13 ? 390 : 1024, height: 700 });
+      await page.evaluate(async watched => {
+        const anime = { ...state.animes[0], episode_count: watched === 13 ? 24 : 12, watched_episode_keys: ['0:' + watched] };
+        window.lines = [6, 12].map(n => ({ id: n, name: '线路' + n,
+          episodes: Array.from({ length: n }, (_, k) => ({ id: n + '-' + (k+1), number: k+1 })) }));
+        window.mockState = { jobs: [{ source_kind: 'web', status: 'ready', episode_key: '0:1' }], ready_episodes: ['0:1'] };
+        await window.onlinePlayback.openAnime(anime, '', null, { choose: true, mode: 'download' });
+      }, watched);
+      await page.locator('.online-source summary').click();
+      await page.locator('.online-source-results button').click();
+      assert.equal(await line.inputValue(), '12');
+      assert.ok(await line.evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+      if (watched >= 12) assert.equal(await page.locator('#episodeDownloadConfirm').isDisabled(), true);
+      assert.equal(await picks.count(), 12);
+      assert.equal(await picks.first().isDisabled(), true);
+      assert.equal(await picks.nth(6).isChecked(), watched === 6);
+      await line.selectOption('6');
+      assert.equal(await picks.count(), 6);
+      if (watched === 6) assert.equal(await page.locator('#episodeDownloadConfirm').isDisabled(), true);
+      await line.selectOption('12');
+      await page.locator('#episodeDownloadSelectAll').click();
+      assert.equal(await page.locator('#episodeDownloadList input:checked').count(), 11);
+      await page.locator('#episodeDownloadConfirm').click();
+      assert.equal(await page.evaluate(() => queuedDownload.items[5].episode_id), '12-7');
+    }
     assert.deepEqual(errors, []);
     console.log('ok: 详情页与播放器两个下载入口、选集对话框与批量请求都符合预期');
   } finally {

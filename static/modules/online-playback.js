@@ -45,9 +45,9 @@ function episodePickRow(row, index, checked) {
   const blocked = row.playable === false;
   const reason = escapeHtml(row.reason || "这一集在站点上打不开");
   return `<label class="episode-pick-row${blocked ? " is-blocked" : ""}"${blocked ? ` title="${reason}"` : ""}>
-        <input type="checkbox" data-pick="${index}" ${checked && !blocked ? "checked" : ""} ${blocked ? "disabled" : ""} />
+        <input type="checkbox" data-pick="${index}" ${checked && !blocked ? "checked" : ""} ${blocked || row.stored ? "disabled" : ""} />
         <span class="episode-pick-label">${escapeHtml(row.label)}</span>
-        <span class="episode-pick-state" data-state="${index}">${blocked ? "打不开" : ""}</span>
+        <span class="episode-pick-state" data-state="${index}" data-kind="${escapeHtml(row.kind || "")}">${blocked ? "打不开" : escapeHtml(row.status || "")}</span>
       </label>`;
 }
 
@@ -106,7 +106,7 @@ function onlineEpisodeLabel(session, episode = session.episode) {
   return name ? `${label} · ${name}` : label;
 }
 
-function mainPlaybackEpisode(anime, key, { providerEpisode, source } = {}) {
+function mainPlaybackEpisode(anime, key, { providerEpisode, source, download = false } = {}) {
   const episodes = (anime.episodes || []).filter(episode => Number(episode.type || 0) === 0);
   const numberOf = value => Number(/^0:(\d+)$/.exec(episodeStorageKey(value, anime))?.[1]) || 0;
   const numbers = episodes.map(episode => numberOf(episode.key)).filter(Boolean);
@@ -116,8 +116,10 @@ function mainPlaybackEpisode(anime, key, { providerEpisode, source } = {}) {
     : key ? numberOf(key) : Math.max(first - 1, ...watched.map(numberOf)) + 1;
   if (!number) throw new Error("该播放源暂只支持正片集数。");
   const total = Number(anime.episode_count) || numbers.length;
-  if (!key && !providerEpisode && total > 0 && number >= first + total)
+  if (!key && !providerEpisode && total > 0 && number >= first + total) {
+    if (download) return { number: null, first };
     throw new Error("已看完手账目前收录的正片，可从单集菜单重播。");
+  }
   return { number, first };
 }
 
@@ -259,7 +261,9 @@ window.onlinePlayback = (() => {
     const button = $("#onlinePlayerDownload");
     if (!button) return;
     button.textContent = text;
-    button.disabled = Boolean(disabled);
+    const canChoose = current?.catalogue.sources.some(line => line !== current.source || line.episodes.length > 1);
+    button.disabled = Boolean(disabled && !canChoose);
+    button.title = canChoose ? "选集下载，可切换线路" : text;
   }
 
   function downloadEpisodeName(session) {
@@ -348,7 +352,7 @@ window.onlinePlayback = (() => {
 
   // ---- 选集下载：和 Kazumi 一样，先选集再入队 ----
 
-  const downloadSheet = { session: null, rows: [], selected: new Set(), busy: false };
+  const downloadSheet = { origin: null, lines: [], session: null, rows: [], selected: new Set(), busy: false };
 
   function sheetNumber(session, episode) {
     const first = session?.context?.target?.first || 1;
@@ -356,20 +360,30 @@ window.onlinePlayback = (() => {
       || (episode === session?.episode ? Number(session?.context?.target?.number || 0) : 0);
   }
 
+  function selectable(row) {
+    return row?.playable && !row.stored;
+  }
+
   function updateDownloadSheet() {
     const count = downloadSheet.selected.size;
-    const total = downloadSheet.rows.filter((row) => row.playable !== false).length;
+    const overLimit = count > 60;
+    const total = downloadSheet.rows.filter(selectable).length;
     const hint = $("#episodeDownloadHint");
-    if (hint) hint.textContent = count ? `已选 ${count} 集` : "还没选";
+    if (hint) hint.textContent = overLimit ? `已选 ${count} 集，一次最多 60 集` : count ? `已选 ${count} 集` : "还没选";
     const confirm = $("#episodeDownloadConfirm");
     if (confirm) {
-      confirm.disabled = downloadSheet.busy || count === 0;
+      confirm.disabled = downloadSheet.busy || overLimit || count === 0;
       confirm.textContent = downloadSheet.busy ? "提交中…" : count ? `下载选中（${count} 集）` : "开始下载";
     }
     const all = $("#episodeDownloadSelectAll");
     if (all) {
       all.textContent = count && count === total ? "取消全选" : "全选";
-      all.disabled = total === 0;
+      all.disabled = downloadSheet.busy || total === 0;
+    }
+    const selector = $("#episodeDownloadSource");
+    selector.disabled = downloadSheet.busy || selector.options.length < 2;
+    for (const input of $$("#episodeDownloadList input[data-pick]")) {
+      input.disabled = downloadSheet.busy || !selectable(downloadSheet.rows[input.dataset.pick]);
     }
   }
 
@@ -383,12 +397,12 @@ window.onlinePlayback = (() => {
   }
 
   // 已经在下载或已入库的集标出来：用户不用点开媒体库才知道哪几集有了。
-  async function markDownloadSheetStates(session, rows) {
+  async function markDownloadSheetStates(session, lines) {
     const animeId = Number(session?.animeId || 0);
     if (!animeId) return;
     try {
       const data = await api(`/api/offline/state?anime_id=${animeId}`);
-      if (downloadSheet.rows !== rows || !$("#episodeDownloadSheet")?.open) return;
+      if (downloadSheet.lines !== lines || downloadSheet.busy || !$("#episodeDownloadSheet")?.open) return;
       const status = new Map();
       (data.jobs || []).forEach(job => {
         if (String(job.source_kind || "") === "web") {
@@ -396,50 +410,33 @@ window.onlinePlayback = (() => {
           if (!status.has(key)) status.set(key, job);
         }
       });
-      downloadSheet.rows.forEach((row, index) => {
-        if (row.playable === false) return;   // 打不开的集保留自己的说明
-        const node = document.querySelector(`#episodeDownloadList [data-state="${index}"]`);
-        if (!node) return;
+      for (const { rows } of lines) for (const row of rows) {
         const job = status.get(`0:${row.number}`);
         const value = job?.status;
         const ready = !Array.isArray(data.ready_episodes) || data.ready_episodes.includes(`0:${row.number}`);
-        node.textContent = job?.live?.paused ? "已暂停" : ({
+        row.stored = value === "ready" && ready;
+        row.status = job?.live?.paused ? "已暂停" : ({
           ready: ready ? "已入库" : "文件已缺失",
           queued: "排队中", downloading: "在下载", processing: "正在整理", failed: "下载失败",
         })[value] || "";
-        node.dataset.kind = value || "";
-      });
-      updateDownloadSheet();
+        row.kind = value || "";
+      }
+      for (const index of downloadSheet.selected) {
+        if (!selectable(downloadSheet.rows[index])) downloadSheet.selected.delete(index);
+      }
+      renderDownloadSheet();
     } catch { /* 状态只是锦上添花，读不到不挡下载 */ }
   }
 
-  function openDownloadSheet(preset = null) {
-    // preset：从「从网站下载」进来时还没有在播的会话，直接把线路与目标集传进来。
-    const session = preset || current;
-    if (!session) return;
-    const animeId = Number(session.animeId || 0);
-    if (!animeId) {
-      toast("先在详情页打开这一部，再下载才能归档到对应的番剧里。", "error");
-      return;
-    }
-    const numbered = (session.source?.episodes || [])
-      .map(episode => ({ episode, number: sheetNumber(session, episode) }))
-      .filter(item => item.number > 0);
+  function downloadLine(source, first) {
+    const offset = first > 1 && onlineLineStartsAtOne(source) ? first - 1 : 0;
+    const numbered = source.episodes
+      .map(episode => ({ episode, number: Number(episode.number) + offset }))
+      .filter(item => Number.isFinite(item.number) && item.number > offset);
     const counts = new Map();
     for (const { number } of numbered) counts.set(number, (counts.get(number) || 0) + 1);
     const episodes = numbered.filter(item => counts.get(item.number) === 1);
-    if (!episodes.length) {
-      toast("这条线路的集号缺失或重复，先切换到集号明确的线路。", "error");
-      return;
-    }
-    // 只有一集、而且就是正在播的那一集：直接走单集下载（有现成的令牌）。
-    // 这一集打不开时不能走捷径，得让下面的提示说清楚。
-    if (episodes.length === 1 && !preset && episodes[0].episode === session.episode && session.episode.playable !== false) {
-      startWebDownload();
-      return;
-    }
-    downloadSheet.session = session;
-    downloadSheet.rows = episodes.map(item => ({
+    const rows = episodes.map(item => ({
       id: String(item.episode.id),
       number: item.number,
       episodeTitle: String(item.episode.title || ""),
@@ -447,35 +444,67 @@ window.onlinePlayback = (() => {
       reason: String(item.episode.reason || ""),
       label: `第 ${String(item.number).padStart(2, "0")} 集${item.episode.title ? ` · ${item.episode.title}` : ""}`,
     }));
-    const blocked = downloadSheet.rows.filter((row) => !row.playable);
-    if (blocked.length === downloadSheet.rows.length) {
-      downloadSheet.session = null;
-      downloadSheet.rows = [];
-      toast("这条线路的集数在站点上都打不开，换一条线路再下。", "error");
-      return;
-    }
-    downloadSheet.selected = new Set(
-      downloadSheet.rows.reduce((picked, row, index) => {
-        if (row.playable && row.number === sheetNumber(session, session.episode)) picked.push(index);
-        return picked;
-      }, []),
-    );
-    if (!downloadSheet.selected.size) {
-      const first = downloadSheet.rows.findIndex((row) => row.playable);
-      if (first >= 0) downloadSheet.selected.add(first);
-    }
-    downloadSheet.busy = false;
-    $("#episodeDownloadTarget").textContent = `${session.catalogue?.title || ""}${session.source?.name ? ` · ${session.source.name}` : ""}`;
-    // 打不开的集留在列表里（集号不会错位），这里说明有几集、为什么不能下。
-    const excluded = (session.source?.episodes || []).length - episodes.length;
+    return { source, rows, available: rows.filter(row => row.playable).length };
+  }
+
+  function chooseDownloadLine(index, numbers) {
+    const { origin, lines } = downloadSheet;
+    const { source, rows, available } = lines[index];
+    // 不同线路可能复用集 ID，播放令牌只可用于正在播放的线路。
+    downloadSheet.session = source === origin.source ? origin : {
+      animeId: origin.animeId, catalogue: origin.catalogue, context: origin.context, source,
+    };
+    downloadSheet.rows = rows;
+    downloadSheet.selected = new Set();
+    rows.forEach((row, i) => {
+      if (selectable(row) && numbers.has(row.number)) downloadSheet.selected.add(i);
+    });
+    const missing = numbers.size - downloadSheet.selected.size;
+    const blocked = rows.length - available;
+    const excluded = source.episodes.length - rows.length;
+    $("#episodeDownloadSource").selectedIndex = index;
     $("#episodeDownloadStatus").textContent = [
-      blocked.length ? `有 ${blocked.length} 集打不开，可换一条线路再试。` : "",
+      missing ? `本线路有 ${missing} 集无法匹配，请核对勾选。` : "",
+      blocked ? `有 ${blocked} 集打不开，可换一条线路再试。` : "",
       excluded ? `已跳过 ${excluded} 条集号缺失或重复的条目。` : "",
     ].filter(Boolean).join(" ");
     renderDownloadSheet();
+    $("#episodeDownloadList").scrollTop = 0;
+  }
+
+  function openDownloadSheet(preset = null) {
+    const session = preset || current;
+    if (!session) return;
+    if (!Number(session.animeId)) {
+      toast("先在详情页打开这一部，再下载才能归档到对应的番剧里。", "error");
+      return;
+    }
+    const lines = session.catalogue.sources.map(source => downloadLine(source, session.context?.target?.first || 1));
+    const target = preset ? session.context.target.number : sheetNumber(session, session.episode);
+    const usable = lines.filter(line => line.available);
+    if (!usable.length) {
+      toast("所有线路都缺少可下载且集号明确的条目，请换个来源。", "error");
+      return;
+    }
+    const playing = usable.find(line => line.source === session.source);
+    if (lines.length === 1 && playing?.source.episodes.length === 1 && !preset && playing.source.episodes[0] === session.episode) {
+      startWebDownload();
+      return;
+    }
+    const matching = usable.filter(line => line.rows.some(row => row.playable && row.number === target));
+    const best = playing || (matching.length ? matching : usable).reduce((a, b) => b.available > a.available ? b : a);
+    Object.assign(downloadSheet, { origin: session, lines, busy: false });
+    $("#episodeDownloadTarget").textContent = session.catalogue.title || session.context?.anime?.display_name || "";
+    $("#episodeDownloadSource").replaceChildren(...lines.map(({ source, available }, i) => {
+      const option = new Option(`${source.name || `线路 ${i + 1}`} · ${available} 集可用`, String(source.id));
+      option.disabled = !available;
+      return option;
+    }));
+    chooseDownloadLine(lines.indexOf(best), new Set(target ? [target] : []));
     const dialog = $("#episodeDownloadSheet");
-    if (dialog && !dialog.open) dialog.showModal();
-    markDownloadSheetStates(session, downloadSheet.rows);
+    if (!dialog.open) dialog.showModal();
+    markDownloadSheetStates(session, lines);
+    return true;
   }
 
   // 批量下载时每集自己的标题：番名 · 第 XX 集[ · 本集标题] · 线路
@@ -489,20 +518,21 @@ window.onlinePlayback = (() => {
   async function submitDownloadSheet(event) {
     event?.preventDefault();
     const session = downloadSheet.session;
-    if (!session || downloadSheet.busy) return;
+    if (!session || downloadSheet.busy || downloadSheet.selected.size > 60) return;
     const rows = downloadSheet.rows;
     const picked = [...downloadSheet.selected]
       .sort((a, b) => a - b)
       .map(index => downloadSheet.rows[index])
-      .filter(row => row && row.playable !== false);
+      .filter(selectable);
     if (!picked.length) {
       toast("先勾选要下载的集", "error");
       return;
     }
     downloadSheet.busy = true;
     updateDownloadSheet();
-    const currentNumber = sheetNumber(session, session.episode);
-    const onlyCurrent = picked.length === 1 && picked[0].id === String(session.episode?.id);
+    const origin = downloadSheet.origin;
+    const currentNumber = origin.episode ? sheetNumber(origin, origin.episode) : 0;
+    const onlyCurrent = session.episode && picked.length === 1 && picked[0].id === String(session.episode?.id);
     const token = playbackToken(session.playback?.url);
     try {
       if (onlyCurrent && token) {
@@ -532,7 +562,7 @@ window.onlinePlayback = (() => {
           rule: session.catalogue?.rule || "",
           catalogue: String(session.catalogue?.id ?? ""),
           source: String(session.source?.id ?? ""),
-          title: downloadEpisodeName(session),
+          title: batchEpisodeTitle(session, picked[0]),
           group_name: session.catalogue?.ruleName || session.catalogue?.rule || "",
           items: picked.map(row => ({
             episode_key: `0:${row.number}`,
@@ -548,7 +578,7 @@ window.onlinePlayback = (() => {
       const currentJob = (data.jobs || []).find(
         job => String(job.episode_key || "") === `0:${currentNumber}`,
       );
-      if (current === session && currentJob) watchDownload(session, currentJob.id);
+      if (current === origin && currentJob) watchDownload(origin, currentJob.id);
     } catch (error) {
       toast(error.message || "没能加入下载队列", "error");
       if (downloadSheet.rows === rows) {
@@ -1098,18 +1128,12 @@ window.onlinePlayback = (() => {
       try {
         const catalogue = await request("catalogue", { rule, anime: item.id }, openingSignal);
         if (!isCurrent() || openingSignal.aborted || $("#settingsModal").open) return;
-        const { source, episode } = matchOnlineEpisode(catalogue, target);
+        catalogue.title ||= anime.display_name || item.title;
+        if (!openDownloadSheet({ animeId: Number(anime.id) || 0, catalogue, context })) return;
         lastRule = rule;
         try { localStorage.setItem("handbook:online-rule", rule); }
         catch { /* 存不下也能下载 */ }
         dialog.close();
-        openDownloadSheet({
-          animeId: Number(anime.id) || 0,
-          catalogue,
-          source,
-          episode,
-          context,
-        });
       } catch (error) {
         if (isCurrent() && !openingSignal.aborted) {
           hint.textContent = PLAYBACK_ERRORS[error?.code]?.short || "无法下载";
@@ -1213,7 +1237,7 @@ window.onlinePlayback = (() => {
 
   async function openAnime(anime, key, _button, { choose = false, mode = "play", focusRule = "" } = {}) {
     let target;
-    try { target = mainPlaybackEpisode(anime, key); }
+    try { target = mainPlaybackEpisode(anime, key, { download: mode === "download" }); }
     catch (error) { toast(error.message, "error"); return; }
     abortLookup();
     clearSourceSearches();
@@ -1223,7 +1247,7 @@ window.onlinePlayback = (() => {
     const status = $("#onlineRuleStatus");
     // 同一个面板两种用途：播还是下。标题写清楚，免得用户以为点错了。
     $("#onlinePlaybackPickerTitle").textContent = mode === "download" ? "从网站下载" : "播放来源";
-    $("#onlineSourceAnime").textContent = `${anime.display_name || anime.name_cn || anime.name} · 第 ${target.number} 集`;
+    $("#onlineSourceAnime").textContent = `${anime.display_name || anime.name_cn || anime.name} · ${mode === "download" ? "选集下载" : `第 ${target.number} 集`}`;
     $("#onlinePlaybackResults").replaceChildren();
     status.textContent = "正在读取已安装来源…";
     if (!dialog.open) {
@@ -1355,12 +1379,16 @@ window.onlinePlayback = (() => {
       button.addEventListener("click", () => refreshRuleCatalogue({ fresh: true }));
     }
     $("#onlinePlayerDownload").addEventListener("click", () => openDownloadSheet());
+    $("#episodeDownloadSource").addEventListener("change", event => {
+      const numbers = new Set([...downloadSheet.selected].map(i => downloadSheet.rows[i].number));
+      chooseDownloadLine(event.target.selectedIndex, numbers);
+    });
     $("#episodeDownloadForm").addEventListener("submit", submitDownloadSheet);
     $("#episodeDownloadClose").addEventListener("click", () => $("#episodeDownloadSheet").close());
     $("#episodeDownloadCancel").addEventListener("click", () => $("#episodeDownloadSheet").close());
     $("#episodeDownloadSelectAll").addEventListener("click", () => {
       const usable = downloadSheet.rows
-        .map((row, index) => (row.playable === false ? -1 : index))
+        .map((row, index) => (selectable(row) ? index : -1))
         .filter((index) => index >= 0);
       const all = usable.length > 0 && downloadSheet.selected.size === usable.length;
       downloadSheet.selected = all ? new Set() : new Set(usable);

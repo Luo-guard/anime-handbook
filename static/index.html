@@ -12,7 +12,7 @@
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261212-back-top" />
+    <link rel="stylesheet" href="/styles.css?v=20261212-download-lines" />
   </head>
   <body>
     <div class="app-shell">
@@ -754,6 +754,9 @@
         <p class="eyebrow">DOWNLOAD</p>
         <h2 id="episodeDownloadTitle">选集下载</h2>
         <p class="offline-target" id="episodeDownloadTarget"></p>
+        <label class="episode-pick-line">下载线路
+          <select id="episodeDownloadSource"></select>
+        </label>
         <div class="episode-pick-toolbar">
           <button type="button" class="season-text-button" id="episodeDownloadSelectAll">全选</button>
           <span class="episode-pick-hint" id="episodeDownloadHint">已选 1 集</span>
@@ -2281,7 +2284,7 @@
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
     <script src="/modules/danmaku.js?v=20261113-danmaku-auto-match" defer></script>
     <script src="/modules/offline.js?v=20261212-follow-draft-tls" defer></script>
-    <script src="/modules/online-playback.js?v=20261212-follow-draft-tls" defer></script>
+    <script src="/modules/online-playback.js?v=20261212-download-lines" defer></script>
     <script src="/modules/library-view.js?v=20261212-follow-draft-tls" defer></script>
     <script src="/modules/torrent-picker.js?v=20261210-torrent-pick" defer></script>
     <script src="/app.js?v=20261023-modules" defer></script>

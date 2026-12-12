@@ -7903,6 +7903,8 @@ dialog.offline-player:focus, dialog.offline-player:focus-visible { outline: none
 }
 
 /* 选集下载：一行一集，勾选后一次入队。样式跟着媒体库列表走，不另起一套。 */
+.episode-pick-line { display:flex; align-items:center; gap:12px; margin-top:12px; font-size:14px; font-weight:600; }
+.episode-pick-line select { flex:1; min-width:0; padding:9px 12px; border:1px solid var(--line); border-radius:12px; background:var(--surface); color:inherit; font:inherit; }
 .episode-pick-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:10px 0 8px; }
 .episode-pick-hint { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
 .episode-pick-list { max-height:46vh; overflow:auto; border:1px solid var(--line); border-radius:12px; background:var(--surface); display:grid; align-content:start; }
