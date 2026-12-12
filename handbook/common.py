@@ -556,7 +556,8 @@ def with_initial_appearance(html: str, settings: dict[str, Any], account_id: str
     周计划优先于随机主题：今天指定了方案就用它；没指定就保持数据库里的方案，
     不会退回随机。两者都在这里定下来，首屏第一帧即最终配色，避免二次切换。
     """
-    keys = ("theme_color", "custom_theme_color", "custom_background_enabled",
+    keys = ("collection_layout", "wallpaper_text_mode", "wallpaper_text_shadow",
+            "theme_color", "custom_theme_color", "custom_background_enabled",
             "active_theme_profile", "custom_background_version", "custom_background_overlay_opacity")
     appearance = {key: settings[key] for key in keys if key in settings}
     weekly_profile = pick_weekly_theme_profile(settings, now=now)

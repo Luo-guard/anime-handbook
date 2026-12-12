@@ -149,6 +149,9 @@ def _normalize_settings(body, settings):
         "hide_missing_as_schedule",
         "schedule_airing_source",
         "show_collection_progress_control",
+        "collection_layout",
+        "wallpaper_text_mode",
+        "wallpaper_text_shadow",
         "collection_exclude_oped_enabled",
         "show_create_collection_control",
         "show_collection_add_button",
@@ -481,7 +484,13 @@ def _normalize_settings(body, settings):
                     raise ValueError("自定义颜色应为 6 位 HEX 色值，例如 #2E6D4E")
             elif key == "custom_background_enabled":
                 value = bool(value)
-            elif key == "custom_background_overlay_opacity":
+            elif key == "collection_layout":
+                if value not in ("standard", "compact", "immersive"):
+                    raise ValueError("收藏夹布局无效")
+            elif key == "wallpaper_text_mode":
+                if value not in ("auto", "light", "dark", "theme"):
+                    raise ValueError("壁纸文字模式无效")
+            elif key in ("custom_background_overlay_opacity", "wallpaper_text_shadow"):
                 value = min(100, max(0, int(value)))
             elif key == "top_sync_action":
                 if value not in {"webdav", "kazumi"}:

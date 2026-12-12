@@ -90,6 +90,53 @@ function scriptUrls() {
     }
     assert.equal(await page.evaluate(() => document.querySelector('#jumpHistoryButton').classList.contains('icon-only')), true, 'history button defaults to icon-only');
 
+    // 首屏布局、悬浮操作和壁纸文字。仅在模拟页面内使用合成图片。
+    await page.evaluate(() => {
+      $("#collectionEmpty").classList.add("hidden");
+      $("#animeGrid").classList.remove("hidden");
+      $("#animeGrid").innerHTML = animeCard({id:77,display_name:"首屏测试",cover_url:"data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="});
+    });
+    for (const [width,height] of [[1024,580],[1366,720],[1536,731],[1920,940],[390,844]]) {
+      await page.setViewportSize({width,height});
+      const boxes = await page.evaluate(() => ["standard","compact","immersive"].map(layout => {
+        state.settings.collection_layout = layout;
+        applyTheme();
+        const card = $("#animeGrid .anime-card").getBoundingClientRect();
+        return {top: Math.round(card.top), bottom:Math.round(card.bottom), overflow: document.documentElement.scrollWidth-innerWidth};
+      }));
+      console.log(width,boxes);
+      assert.ok(boxes[0].top > boxes[1].top && boxes[1].top > boxes[2].top);
+      assert.ok(boxes.every(box=>box.overflow <= 1));
+      assert.ok(boxes[1].bottom <= height && boxes[2].bottom <= height);
+    }
+    await page.locator("#collectionFloatingButton").click({timeout:3000});
+    assert.ok(await page.locator('#collectionQuickActions #collectionSearchButton').isVisible());
+    await page.locator("#collectionSearchButton").click({timeout:3000});
+    assert.equal(await page.locator("#collectionFloatingPanel").isVisible(), false);
+    assert.ok(await page.locator("#collectionSearchModal").isVisible());
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({width:1180,height:900});
+    await page.evaluate(() => {
+      $("#animeGrid").innerHTML = "";
+      $("#animeGrid").classList.add("hidden");
+      $("#collectionEmpty").classList.remove("hidden");
+      state.settings.collection_layout = "standard";
+      applyTheme();
+      window.testInk = (color, mode, opacity) => {
+        const canvas=document.createElement("canvas"), ctx=canvas.getContext("2d");
+        ctx.fillStyle=color;
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        window.handbookAppearance.apply({custom_background_enabled:true, custom_background_overlay_opacity:opacity,wallpaper_text_mode:mode}, "test", {backgroundUrl:canvas.toDataURL()});
+      };
+    });
+    for (const [bg,mode,opacity,ink] of [["black","auto",0,"light"],["black","auto",90,"dark"],["white","auto",0,"dark"],["white","light",0,"light"],["black","dark",0,"dark"],["black","theme",0,null]]) {
+      await page.evaluate(args => window.testInk(...args), [bg,mode,opacity]);
+      await page.waitForFunction(expected => (document.documentElement.dataset.wallpaperInk || null) === expected,ink,{timeout:2000});
+      if (ink) assert.equal(await page.locator("#collectionView h1").evaluate(node=>getComputedStyle(node).color),ink==="light"?"rgb(255, 255, 255)":"rgb(22, 34, 29)");
+    }
+    await page.evaluate(() => applyTheme());
+    assert.ok(await page.locator('#collectionView #collectionSearchButton').isVisible());
+
     // 设置面板能在整页环境里打开，问号说明已挂满。
     await page.click('#settingsButton');
     await page.waitForSelector('#settingsModal[open]', { timeout: 5000 });
@@ -97,6 +144,29 @@ function scriptUrls() {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
     assert.equal(await page.locator('#settingsModal').evaluate(node => node.open), false);
+
+    // 真实设置页中的详情开关和媒体库保存按钮不能与页脚重叠。
+    for (const [width,height] of [[1024,580],[1366,720],[1536,731],[1920,940]]) {
+      await page.setViewportSize({width,height});
+      await page.evaluate(() => openHandbookSettings("detail"));
+      await page.waitForTimeout(220);
+      for (const tab of ["detail","offline"]) {
+        const safe = await page.evaluate(tab => {
+          switchSettingsTab(tab);
+          const list = $("#settingsModal .settings-layout");
+          const save = $(tab === "offline" ? "#offlineSaveSettings" : "#saveSettings");
+          const box = list.getBoundingClientRect();
+          const button = save.getBoundingClientRect();
+          const close = $("#settingsModal .modal-close").getBoundingClientRect();
+          const search = $("#settingsSearch").getBoundingClientRect();
+          return box.bottom <= button.top && button.width > 0 && (close.left >= search.right || close.bottom <= search.top);
+        },tab);
+        assert.ok(safe, tab + " layout at " + width);
+      }
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(100);
+    }
+    await page.setViewportSize({width:1180,height:900});
 
     // 未发生写入时不应重复拉取收藏。
     const collectionFetches = await page.evaluate(() => performance.getEntriesByType('resource').filter(entry => entry.name.endsWith('/api/collection-state')).length);

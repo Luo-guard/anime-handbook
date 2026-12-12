@@ -99,6 +99,9 @@ const HandbookSettings = (() => {
           statistics_show_zero_periods: $("#showZeroStatisticsInput").checked,
           // 外观草稿与其他设置由同一次保存提交。
           ...await ThemeSettingsSession.payload(),
+          collection_layout: $("#collectionLayoutInput").value,
+          wallpaper_text_mode: $("#wallpaperTextMode").value,
+          wallpaper_text_shadow: Number($("#wallpaperTextShadow").value),
           default_view: $("#defaultViewInput").value,
           schedule_preferences: schedulePreferencesNested,
           kazumi_writeback: $("#kazumiWritebackInput").checked,

@@ -6,13 +6,13 @@
     <meta name="theme-color" content="#173f2d" />
     <title>动漫手账</title>
     <script id="initialAppearance" type="application/json">{}</script>
-    <script src="/appearance.js?v=20261104-theme-studio"></script>
+    <script src="/appearance.js?v=20261212-layout"></script>
     <script>
       if (window.qt?.webChannelTransport && new URLSearchParams(location.search).get("window") === "quick") {
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261210-quick-record-pin" />
+    <link rel="stylesheet" href="/styles.css?v=20261212-layout" />
   </head>
   <body>
     <div class="app-shell">
@@ -75,6 +75,7 @@
 
       <main class="main-content">
         <section class="view active" id="collectionView">
+          <div class="collection-intro">
           <header class="page-header">
             <div>
               <p class="eyebrow">KAZUMI COLLECTION</p>
@@ -108,6 +109,8 @@
               <span class="status-dot"></span>
               <span id="syncText">尚未同步</span>
             </div>
+          </div>
+
           </div>
 
           <div class="category-tabs" id="categoryTabs" role="tablist"></div>
@@ -476,6 +479,7 @@
               <button type="button" class="collection-controls-close" id="closeCollectionFloatingPanel" aria-label="关闭">×</button>
             </header>
             <div class="cc-body">
+              <div id="collectionQuickActions"></div>
               <details class="collection-control-section">
                 <summary class="cc-section-head">
                   <span class="cc-section-title">季度筛选</span>
@@ -961,6 +965,14 @@
           <div class="settings-section-title" data-settings-section="main">主界面设置</div>
 <h3 class="settings-subsection-title">主题外观</h3>
 <div class="theme-profile-grid" id="themeProfileGrid" role="list" aria-label="主题方案"></div>
+<label class="setting-row">
+            <span><strong>壁纸文字适配</strong><small>全局生效，自动模式根据壁纸和遮罩亮度选择深浅文字。只影响直接显示在壁纸上的文字，跟随主题可恢复原样。</small></span>
+            <select id="wallpaperTextMode"><option value="auto">自动识别深浅</option><option value="light">浅色文字</option><option value="dark">深色文字</option><option value="theme">跟随主题</option></select>
+          </label>
+          <label class="setting-row">
+            <span><strong>文字阴影强度</strong><small>为壁纸上的文字增加对比度。跟随主题时沿用原样，强度为 0 时关闭阴影。</small></span>
+            <span class="wallpaper-shadow-control"><input type="range" id="wallpaperTextShadow" min="0" max="100" value="45" /><output id="wallpaperShadowValue" for="wallpaperTextShadow">45%</output></span>
+          </label>
 <h3 class="settings-subsection-title">主题自动切换</h3>
 <label class="setting-row">
             <span>
@@ -1043,6 +1055,10 @@
 
           <div class="settings-section-title" data-settings-section="collection" data-page-label="collection">收藏夹</div>
           <h3 class="settings-subsection-title">主页与分类</h3>
+          <label class="setting-row">
+            <span><strong>收藏夹布局</strong><small>标准版保留完整页头，紧凑版合并标题与统计。沉浸版将同步、添加番剧等操作收进右下角的悬浮按钮。</small></span>
+            <select id="collectionLayoutInput"><option value="standard">标准版</option><option value="compact">紧凑版</option><option value="immersive">沉浸版</option></select>
+          </label>
           <label class="setting-row">
             <span><strong>每行番剧数</strong><small>适用于所有收藏分类。空间不足时自动减少列数。</small></span>
             <select id="collectionGridColumnsInput"><option value="0">自动</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select>
@@ -2226,7 +2242,7 @@
     <script src="/modules/core.js?v=20261118-ranking-drafts" defer></script>
     <script src="/modules/network.js?v=20261104-hardening" defer></script>
     <script src="/modules/collection.js?v=20261119-cleanup" defer></script>
-    <script src="/modules/presentation.js?v=20261119-cleanup" defer></script>
+    <script src="/modules/presentation.js?v=20261212-layout" defer></script>
     <script src="/modules/collection-cards.js?v=20261119-card-progress" defer></script>
     <script src="/modules/composer.js?v=20261119-journal-tools" defer></script>
     <script src="/modules/video-links.js?v=20261111-playback-history" defer></script>
@@ -2239,10 +2255,10 @@
     <script src="/modules/ranking.js?v=20261118-ranking-drafts" defer></script>
     <script src="/modules/statistics.js?v=20261119-statistics-restored" defer></script>
     <script src="/modules/lifecycle.js?v=20261119-collection-snapshot" defer></script>
-    <script src="/modules/settings.js?v=20261119-cleanup" defer></script>
+    <script src="/modules/settings.js?v=20261212-layout" defer></script>
     <script src="/modules/theme-session.js?v=20261105-direct-preview" defer></script>
     <script src="/modules/settings-help.js?v=20261116-library-settings" defer></script>
-    <script src="/modules/settings-save.js?v=20261212-follow-draft-tls" defer></script>
+    <script src="/modules/settings-save.js?v=20261212-layout" defer></script>
     <script src="/modules/events.js?v=20261212-follow-draft-tls" defer></script>
     <script src="/modules/keyboard.js?v=20261210-quick-record-pin" defer></script>
     <script src="/modules/desktop-control.js?v=20261025-shutdown-settings" defer></script>

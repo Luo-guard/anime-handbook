@@ -3104,56 +3104,63 @@ dialog::backdrop {
   height: calc(100dvh - 28px);
   max-height: calc(100vh - 28px);
   max-height: calc(100dvh - 28px);
-  /* 两边都留槽：只留右边的话，卡片右边缘会比左边多空一截。 */
-  scrollbar-gutter: stable both-edges;
-  overscroll-behavior: contain;
+  overflow: hidden;
   background: #fbfcf9;
 }
 
 .settings-modal > .modal-frame {
   display: flex;
   flex-direction: column;
-  min-height: 100%;
-  padding-bottom: 0;
+  height: 100%;
+  padding-block: clamp(12px, 3vh, 26px) 0;
 }
 
-.settings-modal .settings-layout { flex: 1 0 auto; }
-
-/* 设置页的标题和搜索框固定在卡片顶部：滚到下面的设置项时，
-   搜索框和「下一个匹配」按钮都不能跟着滚走。 */
 .settings-sticky-head {
-  position: sticky;
-  top: 0;
-  z-index: 6;
-  margin-inline: calc(-1 * clamp(22px, 4vw, 36px));
-  padding: 2px clamp(22px, 4vw, 36px) 10px;
-  background: #fbfcf9;
+  position: relative;
+  flex: none;
+  padding: 2px 0 10px;
 }
 .settings-sticky-head > .modal-close {
   top: 0;
-  right: 0;
+  right: -12px;
   z-index: 7;
 }
 
 .settings-modal > .modal-frame > .modal-actions {
-  position: sticky;
-  bottom: 16px;
-  z-index: 5;
-  align-self: flex-end;
+  flex: none;
   align-items: center;
-  max-width: 100%;
-  margin-top: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  justify-content: flex-end;
+  margin: 0;
+  padding: 12px 0 16px;
 }
 
-.settings-modal { scroll-padding-bottom: 110px; }
-
-
-.settings-layout { display:grid; grid-template-columns:145px minmax(0,1fr); gap:14px; align-items:start; }
+.settings-layout {
+  display: grid;
+  grid-template-columns: 145px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 2px 8px 4px 1px;
+  container-type: size;
+  scroll-padding-block: 8px;
+}
+.settings-layout .settings-list { min-width: 0; }
+@media (min-width: 561px) {
+  .settings-layout .settings-side-nav { max-height: 100cqh; overflow-y: auto; scrollbar-width: thin; }
+}
+@media (max-height: 620px) {
+  .settings-modal .settings-sticky-head h2 { margin-bottom: 6px; font-size: 23px; }
+  .settings-sticky-head .eyebrow { display: none; }
+  .settings-modal > .modal-frame > .modal-actions { padding-block: 7px; }
+  .settings-sticky-head .settings-title-row { margin-bottom: 4px; }
+}
+.wallpaper-shadow-control { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.wallpaper-shadow-control input { accent-color: var(--green-700); min-width: 0; }
+.wallpaper-shadow-control output { width: 4ch; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
 .settings-side-nav { display:grid; gap:5px; position:sticky; top:0; padding:7px; border:1px solid var(--line); border-radius:13px; background:rgb(255 255 255 / .7); }
 .settings-side-nav button { padding:9px 10px; border:0; border-radius:8px; color:var(--muted); background:transparent; cursor:pointer; font-size:12px; font-weight:700; text-align:left; }
 .settings-side-nav button.active { color:var(--green-800); background:var(--green-100); }
@@ -5613,13 +5620,13 @@ dialog.offline-player:focus, dialog.offline-player:focus-visible { outline: none
    标题和设置项贴在一起。 */
 .settings-title-row {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
-  padding-right: 0;
-  margin-bottom: 30px;
+  padding-right: 36px;
+  margin-bottom: 12px;
 }
 .settings-title-row h2 { margin: 0; }
 .settings-search { position: relative; flex: 0 1 280px; min-width: 200px; }
 @media (max-width: 460px) {
-  .settings-title-row { flex-direction: column; align-items: stretch; }
+  .settings-title-row { flex-direction: column; align-items: stretch; padding-right: 0; gap: 8px; }
   .settings-search { flex: auto; min-width: 0; }
 }
 @media (max-width: 380px) {
@@ -8111,3 +8118,76 @@ body.quick-window .quick-record-dialog textarea {
   min-height: 120px;
 }
 
+
+/* 收藏页密度只调整页头，沿用原卡片列数与行距。 */
+.collection-intro { display: contents; }
+#collectionQuickActions:empty { display: none; }
+:root:is([data-collection-layout="compact"], [data-collection-layout="immersive"]) .main-content:has(#collectionView.active) {
+  padding-top: 16px;
+}
+:root:is([data-collection-layout="compact"], [data-collection-layout="immersive"]) #collectionView .category-tabs { margin-top: 6px; }
+:root:is([data-collection-layout="compact"], [data-collection-layout="immersive"]) #collectionView .collection-toolbar { margin: 10px 0 15px; flex-wrap: wrap; gap: 10px; }
+:root:is([data-collection-layout="compact"], [data-collection-layout="immersive"]) #collectionView .search-box { min-width: 0; flex: 1 1 150px; }
+:root[data-collection-layout="compact"] .collection-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+}
+:root[data-collection-layout="compact"] .collection-intro .page-header { display: contents; }
+:root[data-collection-layout="compact"] .collection-intro :is(.eyebrow,.page-subtitle) { display: none; }
+:root[data-collection-layout="compact"] .collection-intro h1 { margin: 0; font-size: 26px; }
+:root[data-collection-layout="compact"] .collection-intro .summary-strip {
+  display: flex;
+  flex: 1 1 330px;
+  min-width: 0;
+  min-height: 0;
+  padding: 9px 16px;
+  gap: clamp(10px, 1.2vw, 22px);
+  border-radius: 14px;
+  background: rgb(255 255 255 / .90);
+  box-shadow: none;
+}
+:root[data-collection-layout="compact"] .summary-item { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+:root[data-collection-layout="compact"] .summary-value { font-size: 21px; }
+:root[data-collection-layout="compact"] .summary-divider { height: 20px; }
+:root[data-collection-layout="compact"] #syncIndicator { min-width: 0; padding: 0; border: 0; }
+:root[data-collection-layout="compact"] #syncText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root[data-collection-layout="compact"] .collection-intro :is(#syncButton,.online-actions) { order: 2; margin-left: auto; }
+:root[data-collection-layout="compact"] .collection-toolbar-actions { max-width: 100%; }
+@media (max-width: 1140px) {
+  :root[data-collection-layout="compact"] .summary-item { display: grid; gap: 0; }
+}
+@media (max-width: 820px) {
+  :root[data-collection-layout="compact"] .collection-intro .summary-strip { order: 3; flex-basis: 100%; justify-content: space-between; }
+  :root[data-collection-layout="compact"] .collection-intro #syncIndicator { margin-left: auto; max-width: 32%; }
+}
+:root[data-collection-layout="immersive"] .collection-intro :is(.summary-strip,.page-header > div:first-child) { display: none; }
+:root[data-collection-layout="immersive"] .collection-intro .page-header { display: contents; }
+:root[data-collection-layout="immersive"] #collectionView .search-box { max-width: 100%; }
+#collectionQuickActions { display: grid; gap: 12px; padding: 14px; background: var(--green-50); border-radius: 14px; }
+#collectionQuickActions .collection-toolbar-actions { flex-wrap: wrap; max-width: 100%; gap: 10px; }
+#collectionQuickActions #syncIndicator { margin: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+#collectionQuickActions #syncButton { justify-self: start; }
+
+/* 只对直接叠在壁纸上的文字设色，面板和卡片保持主题色。 */
+:root[data-wallpaper-ink="light"] { --wall-ink: #fff; --wall-shade: 0 0 0; }
+:root[data-wallpaper-ink="dark"] { --wall-ink: #16221d; --wall-shade: 255 255 255; }
+:root[data-wallpaper-ink] .view :is(.page-header h1, .page-header .eyebrow, .page-header .page-subtitle,
+  #categoryTabs .category-tab, .day-label, .day-label strong, .day-summary, .statistics-summary,
+  .statistics-summary strong, .schedule-source, #collectionView .collection-toolbar .switch-row) {
+  color: var(--wall-ink);
+  text-shadow: 0 1px 3px rgb(var(--wall-shade) / var(--wallpaper-shadow)), 0 0 9px rgb(var(--wall-shade) / var(--wallpaper-shadow));
+}
+:root[data-wallpaper-ink] #categoryTabs .tab-count { text-shadow: none; }
+:root[data-wallpaper-ink] #categoryTabs .category-tab.active::after { background: var(--wall-ink); }
+:root[data-wallpaper-ink] #categoryTabs .category-tab.active { background: rgb(var(--wall-shade) / .15); border-radius: 10px 10px 0 0; }
+:root[data-wallpaper-ink] .statistics-balance { text-shadow: none; }
+
+@media (min-width: 821px) and (max-height: 660px) {
+  :root[data-collection-layout="compact"] .main-content:has(#collectionView.active) { padding-top: 10px; }
+  :root[data-collection-layout="compact"] .collection-intro .summary-strip { padding-block: 3px; }
+  :root[data-collection-layout="compact"] #collectionView .category-tabs { margin-top: 3px; }
+  :root[data-collection-layout="compact"] #categoryTabs .category-tab { padding-block: 6px 7px; }
+  :root[data-collection-layout="compact"] #collectionView .collection-toolbar { margin: 6px 0 9px; }
+}

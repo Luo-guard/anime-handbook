@@ -8,6 +8,20 @@ from handbook.settings_service import normalize_settings
 
 
 class TimelineDefaultThemesSettingTest(unittest.TestCase):
+    def test_layout_and_wallpaper_preferences(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = database.HandbookDB(Path(temp) / "handbook.db", asset_root=Path(temp))
+            settings = db.get_settings()
+            self.assertEqual(settings["collection_layout"], "standard")
+            self.assertEqual(settings["wallpaper_text_mode"], "auto")
+            changes = {"collection_layout": "immersive", "wallpaper_text_mode": "light", "wallpaper_text_shadow": 0}
+            values, _, _ = normalize_settings(changes, settings)
+            db.set_settings(values)
+            self.assertEqual({key: db.get_settings()[key] for key in changes}, changes)
+            for key in ["collection_layout", "wallpaper_text_mode"]:
+                with self.assertRaises(ValueError):
+                    normalize_settings({key: "bad"}, settings)
+
     def test_collection_card_progress_option_defaults_on_and_can_be_disabled(self):
         with tempfile.TemporaryDirectory() as temp:
             db = database.HandbookDB(Path(temp) / "handbook.db")

@@ -161,11 +161,36 @@ function quickRecordActionEnabled(action) {
   return false;
 }
 
+function placeCollectionActions() {
+  const tray = $("#collectionQuickActions");
+  if (!tray) return;
+  const immersive = document.documentElement.dataset.collectionLayout === "immersive";
+  const label = immersive ? "收藏操作与筛选" : "筛选与排序";
+  const button = $("#collectionFloatingButton");
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  $("#collectionFloatingPanel h3").textContent = label;
+  // 移动原控件，保留用户设置的显隐、事件及同步状态。
+  for (const [control, home] of [
+    [".collection-toolbar-actions", "#collectionView .collection-toolbar"],
+    ["#syncButton", "#collectionView .page-header"],
+    ["#syncIndicator", "#collectionView .summary-strip"],
+  ]) {
+    const node = $(control);
+    const parent = immersive ? tray : $(home);
+    if (node && parent && node.parentElement !== parent) parent.append(node);
+  }
+  tray.onclick = event => {
+    if (event.target.closest("button")) $("#collectionFloatingPanel").close();
+  };
+}
+
 function applyTheme() {
   // 主题编辑器里未保存的背景图只存在于内存，用 data URL 覆盖真实文件地址。
   const preview = window.handbookThemePreview;
   window.handbookAppearance.apply(state.settings, state.active_profile?.id || "local",
     preview?.backgroundUrl ? { backgroundUrl: preview.backgroundUrl } : undefined);
+  placeCollectionActions();
 }
 
 function applyNoteComposerMode() {

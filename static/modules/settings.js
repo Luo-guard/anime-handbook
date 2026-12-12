@@ -207,6 +207,16 @@ function renderCustomCollectionSettings() {
 
 function renderSettingsPanels() {
   $("#detailWheelStyleInput").value = state.settings.detail_wheel_style === "modern" ? "modern" : "classic";
+  $("#collectionLayoutInput").value = state.settings.collection_layout || "standard";
+  const mode = $("#wallpaperTextMode"), strength = $("#wallpaperTextShadow");
+  mode.value = state.settings.wallpaper_text_mode || "auto";
+  strength.value = state.settings.wallpaper_text_shadow ?? 45;
+  const refreshShadow = () => {
+    strength.disabled = mode.value === "theme";
+    $("#wallpaperShadowValue").value = strength.disabled ? "默认" : strength.value + "%";
+  };
+  mode.onchange = strength.oninput = refreshShadow;
+  refreshShadow();
   $("#collectionGridColumnsInput").value = String(state.settings.collection_grid_columns || 0);
   $("#scheduleGridColumnsInput").value = String(state.settings.schedule_grid_columns || 0);
   const background = $$('input[name="detailBackground"]').find(input => input.value === state.settings.detail_layout);
@@ -1080,7 +1090,7 @@ function switchSettingsTab(tab) {
   $("#saveSettings")?.classList.toggle("hidden", offline);
   const draft = $("#offlineSettingsDraftStatus");
   if (draft) draft.hidden = !offline;
-  $("#settingsModal").scrollTop = 0;
+  $("#settingsModal .settings-layout").scrollTop = 0;
   if (tab === "playback") window.onlinePlayback?.loadRuleCatalogue();
 }
 
@@ -1498,24 +1508,13 @@ function applySearchHighlight(root, tokens) {
   }
 }
 
-// 跳到某个匹配时不能用 scrollIntoView({block:"center"})：
-// 一是顶部有粘性标题+搜索框，居中会把行顶到它下面藏起来；
-// 二是居中要求上下都有余量，靠近底部的行会滚不动。
-// 这里手算：让行首正好落在粘性头部下方，行太高也至少露出开头。
+// 只移动中间的设置列表，标题和保存栏都有自己的空间。
 function scrollMatchIntoView(row) {
-  const modal = $("#settingsModal");
-  if (!modal || !row) return;
-  const head = document.querySelector(".settings-sticky-head");
-  const headHeight = head ? Math.round(head.getBoundingClientRect().height) : 0;
-  const modalBox = modal.getBoundingClientRect();
-  const rowBox = row.getBoundingClientRect();
-  const gap = 14;
-  const delta = rowBox.top - modalBox.top - headHeight - gap;
-  // 已经完整落在可视区（头部下方到底边之间）就别动，免得连续按“下一个”时画面乱晃。
-  const fullyVisible = rowBox.top >= modalBox.top + headHeight + gap - 1
-    && rowBox.bottom <= modalBox.bottom - 12;
-  if (fullyVisible) return;
-  modal.scrollTop += delta;
+  const list = $("#settingsModal .settings-layout");
+  if (!list || !row) return;
+  const box = list.getBoundingClientRect();
+  const target = row.getBoundingClientRect();
+  if (target.top < box.top || target.bottom > box.bottom) list.scrollTop += target.top - box.top - 8;
 }
 
 function gotoSearchMatch(step) {
