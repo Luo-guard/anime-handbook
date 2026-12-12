@@ -493,7 +493,9 @@ function clipboardHtmlPaths(html) {
     if (src.slice(0, 5).toLowerCase() !== "file:") continue;
     let rest = src.slice(5);
     while (rest.startsWith("/")) rest = rest.slice(1);
-    const path = decodeURIComponent(rest).split("/").join("\\");
+    let path;
+    try { path = decodeURIComponent(rest).split("/").join("\\"); }
+    catch { continue; }
     if (path && !found.includes(path)) found.push(path);
   }
   return found;
@@ -533,38 +535,37 @@ function describeClipboard(data) {
 
 function bindRecordImagePaste(textarea, { onProgress, onError, onSuccess } = {}) {
   if (!textarea) return;
-  textarea.addEventListener("paste", async event => {
-    const handled = await handlePasteImages(event, textarea, { onProgress, onError, onSuccess });
-    if (handled) return;
-    // 纯文字粘贴照旧交给浏览器；但如果剪贴板看着是图片却认不出来，要说清楚，
-    // 否则用户看到的只是「Ctrl+V 没反应」。
-    const data = event.clipboardData;
-    const html = String(data?.getData("text/html") || "");
-    const looksLikeImage = [...(data?.types || [])].some(type => /image|files/i.test(type))
-      || /<img/i.test(html);
-    if (looksLikeImage) {
-      onError?.(`没认出剪贴板里的图片（${describeClipboard(data)}）`);
-      event.preventDefault();
-    }
-  });
+  textarea.addEventListener("paste", event =>
+    handlePasteImages(event, textarea, { onProgress, onError, onSuccess })
+  );
 }
 
 // 三种来源依次尝试：文件对象 → data URI → 本地文件路径（QQ 截图常见）。
 // 返回 true 表示已经接管这次粘贴。
 async function handlePasteImages(event, textarea, options = {}) {
   const data = event.clipboardData;
-  const files = clipboardImageFiles(event, options.onError);
+  const onError = options.onError ?? (message => toast(message, "error"));
+  let imageError = "";
+  const files = clipboardImageFiles(event, message => { imageError = message; });
   if (files.length) {
     event.preventDefault();
+    if (imageError) onError(imageError);
     const plain = String(data?.getData("text/plain") || "");
     if (plain) textarea.setRangeText(plain, textarea.selectionStart, textarea.selectionEnd, "end");
     await insertRecordImageFiles(files, textarea, options);
     return true;
   }
-  const paths = clipboardHtmlPaths(String(data?.getData("text/html") || ""));
+  const html = String(data?.getData("text/html") || "");
+  const paths = clipboardHtmlPaths(html);
   if (paths.length) {
     event.preventDefault();
     await insertRecordImagePaths(paths, textarea, options);
+    return true;
+  }
+  if (imageError || [...(data?.types || [])].some(type => /^image\//i.test(type)) || /<img\b/i.test(html)) {
+    // 粘贴默认动作必须在事件派发期间拦截，异步回调到达时已经太晚。
+    event.preventDefault();
+    onError(imageError || `没认出剪贴板里的图片（${describeClipboard(data)}）`);
     return true;
   }
   return false;

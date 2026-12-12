@@ -50,7 +50,8 @@ class NormalizeTest(unittest.TestCase):
 
 class ResolveTest(unittest.TestCase):
     def test_default_media_root_is_absolute(self):
-        root = cfg.default_media_root()
+        with patch.dict(os.environ, {"ANIME_HANDBOOK_SANDBOX": "0"}):
+            root = cfg.default_media_root()
         self.assertTrue(Path(root).is_absolute())
         # 默认放在项目内的 media/，跟项目同盘，备份/搬移时媒体跟着走
         self.assertEqual(Path(root), Path(cfg.__file__).resolve().parents[1] / "media")

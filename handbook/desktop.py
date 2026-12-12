@@ -207,16 +207,16 @@ def quick_record_binding(settings):
     return keys[0] if keys else ""
 
 
-def trigger_quick_record() -> None:
+def trigger_quick_record() -> bool:
     """全局快捷键 / 页面里的入口：一律弹独立的「写记录」窗口。
 
     以前页面开着就复用页面内的弹窗，用户看到的其实是浏览器里的一个对话框；
-    现在统一走 pywebview 无边框窗口（重复触发只会把已有窗口叫到前面）。
+    现在统一走 Qt 无边框窗口（重复触发只会把已有窗口叫到前面）。
     """
     from .global_hotkey import open_quick_record_window
 
     # 用 127.0.0.1 而不是 localhost：服务只监听 IPv4，localhost 有些环境先解析到 ::1 会连不上
-    open_quick_record_window(f"http://127.0.0.1:{PORT}/?window=quick&chrome=qt#quick-record")
+    return open_quick_record_window(f"http://127.0.0.1:{PORT}/?window=quick&chrome=qt#quick-record")
 
 
 def refresh_hotkey_scope() -> None:

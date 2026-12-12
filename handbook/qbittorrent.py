@@ -325,6 +325,9 @@ class Client:
     def resume(self, torrent_hashes: list[str]) -> None:
         self._first_working(_RESUME_PATHS, {"hashes": "|".join(torrent_hashes)})
 
+    def remove_tag(self, torrent_hash: str, tag: str) -> None:
+        self._post_form("/torrents/removeTags", {"hashes": torrent_hash, "tags": tag})
+
     def delete(self, torrent_hashes: list[str], *, delete_files: bool = False) -> None:
         self._post_form(
             "/torrents/delete",

@@ -172,6 +172,7 @@ def _release_order(item: dict[str, Any]) -> tuple[int, str]:
 # 2026-12-06 的「15 集同时失败、进度 0%」就是这个原因。
 _BATCH_LOCK = threading.Lock()
 _WEB_JOB_LOCK = threading.Lock()
+_TORRENT_PICK_LOCK = threading.Lock()
 _WEB_BATCH_PENDING: set[int] = set()      # 活批次正在排的集
 _BATCH_THREADS: list[threading.Thread] = []
 _BATCH_EPOCH = 0                          # 切账号 / 测试收尾时 +1，旧批次看到就停手
@@ -1022,40 +1023,42 @@ class OfflineService:
             raise OfflineError("这个种子的信息不完整，换一个资源试试")
         client = self.client(config)
         client.ensure_running()
-        existing = client.torrent(infohash)
-        if not existing:
-            tag = "hb" + uuid.uuid4().hex[:10]
-            try:
-                client.add_torrent(
-                    payload,
-                    f"{tag}.torrent",
-                    save_path=paths["download_root"],
-                    category=str(config.get("qb_category") or ""),
-                    tags=("handbook", tag),
-                    paused=True,
-                )
-            except QBError as error:
-                # 并发点两次之类：按 infohash 再认一次，认到就当复用
-                if not client.torrent(infohash):
-                    raise OfflineError(f"{error}（下载器没有接受这个种子）") from error
-        task = client.torrent(infohash)
+        if client.torrent(infohash):
+            raise OfflineError("qBittorrent 里已有这个种子，请在下载器中管理原任务")
+        preview_tag = "hbpreview-" + uuid.uuid4().hex
         files: list[dict[str, Any]] = []
-        # 刚加进去时 qB 还在读元数据；.torrent 很快，磁力要等 DHT，给到 20 秒
-        for _ in range(40):
-            task = client.torrent(infohash) or task
-            listing = client.files(infohash)
-            if listing:
-                files = listing
-                break
-            time.sleep(0.5)
-        if not files:
-            raise OfflineError("还没拿到文件列表（磁力链接可能要等一会儿），稍后再试一次")
+        try:
+            client.add_torrent(
+                payload,
+                f"{preview_tag}.torrent",
+                save_path=paths["download_root"],
+                category=str(config.get("qb_category") or ""),
+                tags=("handbook", preview_tag),
+                paused=True,
+            )
+            for _ in range(40):
+                task = client.torrent(infohash)
+                if task and not self._owns_torrent_preview(task, infohash, preview_tag):
+                    raise OfflineError("qBittorrent 里已有这个种子，请在下载器中管理原任务")
+                if task:
+                    files = client.files(infohash)
+                    if files:
+                        break
+                time.sleep(0.5)
+            else:
+                raise OfflineError("还没拿到种子的文件列表，稍后再试一次")
+        except QBError as error:
+            self.discard_preview(torrent_hash=infohash, preview_tag=preview_tag)
+            raise OfflineError(str(error)) from error
+        except OfflineError:
+            self.discard_preview(torrent_hash=infohash, preview_tag=preview_tag)
+            raise
         return {
             "ok": True,
             "hash": infohash,
             "name": str((task or {}).get("name") or ""),
             "size": int((task or {}).get("size") or 0),
-            "already": bool(existing),
+            "preview_tag": preview_tag,
             "files": [
                 {
                     "index": int(item.get("index", position)),
@@ -1067,14 +1070,29 @@ class OfflineService:
             ],
         }
 
-    def discard_preview(self, *, torrent_hash: str) -> dict[str, Any]:
+    @staticmethod
+    def _owns_torrent_preview(task: dict[str, Any], torrent_hash: str, preview_tag: str) -> bool:
+        tags = str(task.get("tags") or "").split(",")
+        return (
+            task.get("hash") == torrent_hash
+            and preview_tag.startswith("hbpreview-")
+            and preview_tag in {tag.strip() for tag in tags}
+        )
+
+    def discard_preview(self, *, torrent_hash: str, preview_tag: str) -> dict[str, Any]:
         """用户取消挑文件：把刚才暂停加入的种子删掉，别在 qB 里留一条孤儿任务。"""
-        if not torrent_hash:
+        if not torrent_hash or not preview_tag:
             return {"ok": True}
         client = self.client(self.config())
         try:
-            client.ensure_running()
-            client.delete([torrent_hash], delete_files=True)
+            with _TORRENT_PICK_LOCK:
+                task = client.torrent(torrent_hash)
+                if (
+                    task
+                    and self._owns_torrent_preview(task, torrent_hash, preview_tag)
+                    and task.get("state") in {"pausedDL", "stoppedDL", "pausedUP", "stoppedUP"}
+                ):
+                    client.delete([torrent_hash], delete_files=False)
         except QBError:
             # 删不掉也不该挡住用户，只是 qB 里多一条暂停任务
             return {"ok": False}
@@ -1085,6 +1103,7 @@ class OfflineService:
         *,
         anime_id: int,
         torrent_hash: str,
+        preview_tag: str,
         files: list[int],
         title: str = "",
         episode_key: str = "",
@@ -1101,32 +1120,36 @@ class OfflineService:
             raise OfflineError("缺少任务标识，请重新选一次资源")
         client = self.client(config)
         client.ensure_running()
-        task = client.torrent(torrent_hash)
-        if not task:
-            raise OfflineError("下载器里找不到这个任务，可能已被删除，请重新选一次资源")
-        listing = client.files(torrent_hash)
-        all_ids = [int(item.get("index", position)) for position, item in enumerate(listing)]
-        keep = sorted({int(value) for value in (files or []) if int(value) in set(all_ids)})
-        if not keep:
-            raise OfflineError("没有选中任何文件")
-        skip = [index for index in all_ids if index not in set(keep)]
-        if skip:
-            client.set_file_priorities(torrent_hash, skip, 0)
-        client.set_file_priorities(torrent_hash, keep, 1)
-        client.resume([torrent_hash])
-        refreshed = client.torrent(torrent_hash) or task
-        return self._register_job(
-            anime_id=anime_id,
-            task=refreshed,
-            title=title,
-            display_name=str(refreshed.get("name") or ""),
-            episode_key=episode_key,
-            group_name=group_name,
-            resolution=resolution,
-            codec=codec,
-            download_root=paths["download_root"],
-            reused=True,
-        )
+        with _TORRENT_PICK_LOCK:
+            task = client.torrent(torrent_hash)
+            if not task or not self._owns_torrent_preview(task, torrent_hash, preview_tag):
+                raise OfflineError("选文件会话已失效，请重新选一次资源")
+            listing = client.files(torrent_hash)
+            all_ids = {int(item.get("index", position)) for position, item in enumerate(listing)}
+            keep = {int(value) for value in files} & all_ids
+            if not keep:
+                raise OfflineError("没有选中任何文件")
+            client.set_file_priorities(torrent_hash, sorted(all_ids - keep), 0)
+            client.set_file_priorities(torrent_hash, sorted(keep), 1)
+            client.resume([torrent_hash])
+            result = self._register_job(
+                anime_id=anime_id,
+                task=task,
+                title=title,
+                display_name=str(task.get("name") or ""),
+                episode_key=episode_key,
+                group_name=group_name,
+                resolution=resolution,
+                codec=codec,
+                download_root=paths["download_root"],
+                reused=False,
+            )
+            try:
+                client.remove_tag(torrent_hash, preview_tag)
+            except QBError:
+                # 下载已经启动并登记，清理标签失败不应报成下载失败。
+                pass
+            return result
 
     def _register_job(
         self,

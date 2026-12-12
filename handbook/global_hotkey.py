@@ -416,7 +416,7 @@ def _dress_when_ready(existing: set, width: int, height: int) -> None:
 
 
 def _spawn_native_window(url: str, width: int, height: int) -> bool:
-    """用项目自带的窗口壳开独立进程；没装 pywebview 就返回 False 让调用方回退。"""
+    """用 Qt 窗口壳开独立进程。"""
     try:
         import importlib.util
 
@@ -446,7 +446,8 @@ LAST_SPAWN: dict[str, object] = {}
 
 
 def open_quick_record_window(url: str, width: int = 620, height: int = 520) -> bool:
-    """弹一个独立的「写记录」窗口：优先 pywebview，缺依赖才退回浏览器无边框窗口。"""
+    """弹一个独立的「写记录」窗口，返回启动请求是否被接受。"""
+    LAST_SPAWN.clear()
     # 窗口壳在某些机器上会白屏（WebView2 渲染不出来，连纯 HTML 都画不出）。
     # 遇到这种机器设 ANIME_HANDBOOK_QUICK_WINDOW=browser 强制走浏览器无边框窗口。
     if str(os.environ.get("ANIME_HANDBOOK_QUICK_WINDOW") or "").lower() != "browser":
@@ -456,11 +457,13 @@ def open_quick_record_window(url: str, width: int = 620, height: int = 520) -> b
     if executable:
         try:
             existing = {hwnd for hwnd, _, _ in _top_windows()} if ON_WINDOWS else set()
-            subprocess.Popen(
+            process = subprocess.Popen(
                 [executable, f"--app={url}", f"--window-size={width},{height}"],
                 close_fds=True,
                 creationflags=0x08000000 if ON_WINDOWS else 0,
             )
+            LAST_SPAWN.clear()
+            LAST_SPAWN.update({"mode": "browser-app", "pid": process.pid, "url": url})
             if ON_WINDOWS:
                 threading.Thread(
                     target=_dress_when_ready,
@@ -472,10 +475,13 @@ def open_quick_record_window(url: str, width: int = 620, height: int = 520) -> b
         except Exception:
             pass
     try:
-        webbrowser.open(url)
-        return True
+        if webbrowser.open(url):
+            LAST_SPAWN.clear()
+            LAST_SPAWN.update({"mode": "browser", "url": url})
+            return True
     except Exception:
-        return False
+        pass
+    return False
 
 
 SERVICE = HotkeyService()

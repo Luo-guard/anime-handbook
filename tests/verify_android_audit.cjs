@@ -33,11 +33,15 @@ async function main() {
       };
       localStorage.setItem('mobile-player:schedule-week', JSON.stringify('2025-W02'));
       window.scheduleReplies = {};
+      window.collectionWrites = [];
       window.AndroidPlayer = {
         pcGet(id, relative) {
           const week = new URL(`https://desktop.test/${relative}`).searchParams.get('week');
           if (week) window.scheduleReplies[week] = id;
           else setTimeout(() => window.HandbookPc.result(id, '{}', null), 0);
+        },
+        pcPost(id, relative, body) {
+          if (relative === 'api/collection-status') window.collectionWrites.push({ id, ...JSON.parse(body) });
         },
       };
     });
@@ -48,6 +52,16 @@ async function main() {
       return fs.existsSync(file) ? route.fulfill({ path: file }) : route.fulfill({ status: 404 });
     });
     await page.goto('http://mobile.test/');
+    await page.evaluate(() => {
+      syncStatusToPc(7, 3);
+      syncStatusToPc(7, 2);
+    });
+    assert.deepEqual(await page.evaluate(() => collectionWrites.map(item => item.status)), [3]);
+    await page.evaluate(() => HandbookPc.result(collectionWrites[0].id, null, '电脑暂未连接'));
+    await page.waitForFunction(() => collectionWrites.length === 2);
+    assert.deepEqual(await page.evaluate(() => collectionWrites.map(item => item.status)), [3, 2]);
+    await page.evaluate(() => HandbookPc.result(collectionWrites[1].id, '{"ok":true}', null));
+    await page.waitForFunction(() => pendingStatusList().length === 0);
     if (process.env.HANDBOOK_ANDROID_SHOTS) {
       await page.screenshot({ path: path.join(process.env.HANDBOOK_ANDROID_SHOTS, '收藏.png') });
     }

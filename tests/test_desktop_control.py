@@ -57,6 +57,14 @@ class DesktopShutdownTest(unittest.TestCase):
         with self.assertRaises(OSError):
             self.call('GET', '/api/health')
 
+    def test_quick_record_reports_failed_launch(self):
+        with patch('handbook.desktop.trigger_quick_record', return_value=False):
+            status, result = self.call('POST', '/api/quick-record/open', {
+                'Origin': self.origin, 'Content-Type': 'application/json',
+            })
+        self.assertEqual(status, 502)
+        self.assertIn('无法启动独立写记录窗口', result['message'])
+
 
 class WriteGateScopeTest(unittest.TestCase):
     """Network-bound writes must not freeze every other save in the window."""

@@ -80,7 +80,9 @@
       dialog.querySelector("[data-confirm]").disabled = picked.size === 0;
       return picked;
     };
-    list.addEventListener("change", update);
+    list.addEventListener("change", () => {
+      if (!dialog.__submitting) update();
+    });
     dialog.__picked = update;
     update();
   }
@@ -134,12 +136,11 @@
     const closed = new Promise((resolve) => {
       dialog.addEventListener("close", async () => {
         // 没点「开始下载」就关掉：把暂停加入的种子删掉，别在 qB 里留孤儿任务。
-        // 已经在下载的种子（already=true）绝不能删。
-        if (!dialog.__submitted && !data.already) {
+        if (!dialog.__submitted) {
           try {
             await api("/api/offline/torrent/discard", {
               method: "POST", timeoutMs: 20000,
-              body: JSON.stringify({ hash: data.hash }),
+              body: JSON.stringify({ hash: data.hash, preview_tag: data.preview_tag }),
             });
           } catch { /* 清理失败不影响用户 */ }
         }
@@ -148,15 +149,23 @@
     });
 
     dialog.querySelectorAll("[data-close]").forEach((button) => {
-      button.addEventListener("click", () => dialog.close());
+      button.addEventListener("click", () => {
+        if (!dialog.__submitting) dialog.close();
+      });
+    });
+    dialog.addEventListener("cancel", event => {
+      if (dialog.__submitting) event.preventDefault();
     });
 
     const confirmed = new Promise((resolve) => {
       dialog.querySelector("[data-confirm]").addEventListener("click", async () => {
+        if (dialog.__submitting) return;
         const picked = dialog.__picked();
         if (!picked.size) return;
         const confirm = dialog.querySelector("[data-confirm]");
-        confirm.disabled = true;
+        const controls = dialog.querySelectorAll("button, input");
+        dialog.__submitting = true;
+        controls.forEach(control => { control.disabled = true; });
         confirm.textContent = "提交中…";
         try {
           await api("/api/offline/torrent/commit", {
@@ -165,6 +174,7 @@
             body: JSON.stringify({
               anime_id: meta.animeId || 0,
               hash: data.hash,
+              preview_tag: data.preview_tag,
               files: [...picked],
               title: meta.title || "",
               group_name: meta.group || "",
@@ -176,7 +186,8 @@
           dialog.close();
           resolve(true);
         } catch (error) {
-          confirm.disabled = false;
+          dialog.__submitting = false;
+          controls.forEach(control => { control.disabled = false; });
           confirm.textContent = "开始下载";
           toast(`提交失败：${error.message || error}`, "error");
         }

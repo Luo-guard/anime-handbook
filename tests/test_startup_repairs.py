@@ -61,7 +61,15 @@ class StartupOrderTest(unittest.TestCase):
 
         with patch.object(desktop, "_startup_repairs", slow_repair), \
              patch.object(desktop, "DesktopHTTPServer", FakeServer), \
+             patch.object(desktop, "acquire_single_instance", return_value=True), \
              patch.object(desktop, "server_is_running", return_value=False), \
+             patch.object(desktop, "refresh_hotkey_scope"), \
+             patch("handbook.global_hotkey.SERVICE.stop"), \
+             patch("handbook.mobile_gallery.apply"), \
+             patch("handbook.mobile_gallery.start_beacon"), \
+             patch("handbook.mobile_gallery.stop"), \
+             patch("handbook.mobile_gallery.stop_beacon"), \
+             patch("handbook.offline_service.start_background_worker", return_value=threading.Event()), \
              patch.object(desktop.SYNC, "start_background"), \
              patch.object(desktop.SHARING, "start_resident_refresh"), \
              patch.object(desktop.WEBDAV, "start_background"), \

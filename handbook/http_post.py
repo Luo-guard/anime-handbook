@@ -124,7 +124,8 @@ class PostRoutes:
                 ))
             elif path == "/api/quick-record/open":
                 # 主界面里的入口：同样弹独立窗口，而不是页面内对话框
-                _desktop().trigger_quick_record()
+                if not _desktop().trigger_quick_record():
+                    raise OfflineError("无法启动独立写记录窗口")
                 from .global_hotkey import LAST_SPAWN
 
                 self.send_json({"ok": True, "spawn": dict(LAST_SPAWN)})
@@ -139,6 +140,7 @@ class PostRoutes:
                 service = OfflineService(self.database)
                 self.send_json(service.discard_preview(
                     torrent_hash=str(body.get("hash") or ""),
+                    preview_tag=str(body.get("preview_tag") or ""),
                 ))
             elif path == "/api/offline/torrent/commit":
                 # 按选中的文件设优先级并开始下载
@@ -149,6 +151,7 @@ class PostRoutes:
                 self.send_json(service.commit_torrent(
                     anime_id=int(body.get("anime_id") or 0),
                     torrent_hash=str(body.get("hash") or ""),
+                    preview_tag=str(body.get("preview_tag") or ""),
                     files=[int(value) for value in files],
                     title=str(body.get("title") or ""),
                     episode_key=str(body.get("episode_key") or ""),

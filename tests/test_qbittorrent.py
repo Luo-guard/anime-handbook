@@ -45,6 +45,7 @@ class Recorder:
 
 
 @unittest.skipUnless(os.name == "nt", "Windows qBittorrent startup")
+@patch.dict(os.environ, {"ANIME_HANDBOOK_SANDBOX": "0"})
 class StartupTest(unittest.TestCase):
     def test_starts_once_on_connection_refused_and_waits_for_web_ui(self):
         refused = urllib.error.URLError(ConnectionRefusedError())

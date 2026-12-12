@@ -900,7 +900,7 @@ function saveNoteEdit(){
 }
 
 function readLocal(key,fallback){try{const raw=localStorage.getItem(key);return raw===null?fallback:JSON.parse(raw)}catch(_){return fallback}}
-function writeLocal(key,value){try{localStorage.setItem(key,JSON.stringify(value))}catch(_){/* 存储不可写时不影响其它功能 */}}
+function writeLocal(key,value){try{localStorage.setItem(key,JSON.stringify(value));return true}catch(_){return false}}
 const PREF_KEY='mobile-player:prefs',DM_KEY='handbook.danmaku.settings',THEME_KEY='mobile-app:theme';
 const APP_VERSION=(()=>{try{return String(native.version?native.version():'')||'1.0.28'}catch(_){return '1.0.28'}})();
 function playerPrefs(){const value=readLocal(PREF_KEY,{});return value&&typeof value==='object'?value:{}}
@@ -1105,10 +1105,10 @@ function pendingStatusList(){return readLocal(PENDING_KEY,[])||[];}
 function queueStatus(id,status){
  const list=pendingStatusList().filter(item=>Number(item.anime_id)!==Number(id));
  list.push({anime_id:Number(id),status:Number(status),at:nowIso()});
- writeLocal(PENDING_KEY,list);
+ return writeLocal(PENDING_KEY,list);
 }
-function dropQueuedStatus(id){
- writeLocal(PENDING_KEY,pendingStatusList().filter(item=>Number(item.anime_id)!==Number(id)));
+function sameQueuedStatus(left,right){
+ return Boolean(left&&Number(left.anime_id)===Number(right.anime_id)&&left.status===right.status&&left.at===right.at);
 }
 
 // 电脑回来了就把离线期间的改动补发；失败就留着下次再试。
@@ -1122,29 +1122,38 @@ function schedulePendingStatusFlush(){
  },1200);
 }
 async function flushPendingStatus(){
- if(flushingStatus)return;
- const list=pendingStatusList();
- if(!list.length)return;
+ if(flushingStatus||!pendingStatusList().length)return;
  flushingStatus=true;
  let sent=0;
+ const failed=[];
  try{
-  for(const item of list){
+  let item;
+  while((item=pendingStatusList().find(entry=>!failed.some(previous=>sameQueuedStatus(previous,entry))))){
    try{
-    await pcPost('api/collection-status',{anime_id:item.anime_id,status:item.status});
-    dropQueuedStatus(item.anime_id);
+    const response=JSON.parse(await pcPost('api/collection-status',{anime_id:item.anime_id,status:item.status}));
+    if(!response.ok)throw new Error(response.message||'电脑未保存');
+   }catch(_){
+    failed.push(item);
+    continue;
+   }
+   const remaining=pendingStatusList();
+   if(remaining.some(entry=>sameQueuedStatus(entry,item))){
+    if(!writeLocal(PENDING_KEY,remaining.filter(entry=>!sameQueuedStatus(entry,item))))break;
     sent+=1;
-   }catch(_){break;}
+   }
   }
  }finally{flushingStatus=false;}
- if(sent)toast(`已补同步 ${sent} 条收藏状态到电脑`);
+ if(pendingStatusList().length)toast('收藏状态已保存在手机，待下次连接电脑时同步');
+ else if(sent)toast(`已同步 ${sent} 条收藏状态到电脑`);
 }
 
 // 写状态：本地先落地（界面立刻变），再交给电脑；电脑不在就排队。
 function syncStatusToPc(id,status){
- const label=STATUS_NAMES[status]||'收藏';
- pcPost('api/collection-status',{anime_id:id,status})
-  .then(()=>{dropQueuedStatus(id);toast(`已同步到电脑：${label}`);flushPendingStatus();})
-  .catch(()=>{queueStatus(id,status);toast(`已保存在手机：${label}，连上电脑后自动同步`);});
+ if(!queueStatus(id,status)){
+  toast('收藏已保存在手机，但未能加入电脑同步队列');
+  return;
+ }
+ flushPendingStatus().catch(()=>{});
 }
 
 function bgmPost(path,body){
