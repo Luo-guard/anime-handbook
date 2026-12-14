@@ -111,6 +111,10 @@ const {chromium} = require('C:/Users/han/.cache/codex-runtimes/codex-primary-run
       assert.deepEqual(await page.evaluate(() => calls.at(-2).body), {id:5,resource_first:value ? 13 : null});
     }
     assert.deepEqual(errors, []);
+    await page.locator('#libFollowPreferences').click({timeout:2500});
+    await page.locator('.follow-picker-list button').click({timeout:2500});
+    assert.match(await page.locator('.follow-dialog[open] header').innerText(),/例子/);
+    await page.keyboard.press('Escape');
     await page.locator('[data-episodes]').click();
     await page.locator('.follow-dialog input').check();
     assert.equal(await page.locator('.follow-dialog .follow-chip').count(), 1);

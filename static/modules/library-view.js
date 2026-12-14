@@ -739,6 +739,49 @@ function followDialog(title, body) {
   return dialog;
 }
 
+async function openFollowPicker() {
+  const dialog = followDialog("追番偏好", `
+    <p role="status">正在读取订阅…</p>
+    <input type="search" aria-label="搜索订阅" placeholder="搜索番名、关键词或字幕组" hidden>
+    <div class="follow-picker-list"></div>`);
+  const status = dialog.querySelector('[role="status"]');
+  const search = dialog.querySelector("input");
+  const list = dialog.querySelector(".follow-picker-list");
+  try {
+    const {items = []} = await api("/api/offline/subscriptions");
+    if (!dialog.open) return;
+    if (!items.length) {
+      status.textContent = "还没有订阅。先在周表点击已收藏番剧的「追番」，或在「媒体库 → 找资源」里点击「订阅」，就能在这里设置偏好。";
+      return;
+    }
+    search.hidden = items.length < 5;
+    function render() {
+      const q = search.value.trim().toLowerCase();
+      list.replaceChildren();
+      for (const sub of items) {
+        if (![sub.anime_name, sub.keyword, sub.group_name].some(v => String(v || "").toLowerCase().includes(q))) continue;
+        const button = document.createElement("button");
+        button.type = "button";
+        const info = [sub.group_name || "不限字幕组", sub.policy?.engine === "builtin" ? "内置 BT" : "qBittorrent",
+          sub.policy?.quality ? sub.policy.quality + "p" : "", sub.enabled ? "" : "已暂停"].filter(Boolean);
+        if (sub.anime_name && sub.keyword !== sub.anime_name) info.unshift(sub.keyword);
+        button.innerHTML = `<span><strong>${escapeHtml(sub.anime_name || sub.keyword)}</strong>
+          <small>${escapeHtml(info.join(" · "))}</small></span><span aria-hidden="true">›</span>`;
+        button.onclick = () => {
+          dialog.close();
+          openFollowOptions(sub, false);
+        };
+        list.append(button);
+      }
+      status.textContent = list.childElementCount ? "选择一条订阅，单独设置这部番的下载方式。" : "没有匹配的订阅，试试其他关键词。";
+    }
+    search.oninput = render;
+    render();
+  } catch (error) {
+    status.textContent = "读取订阅失败，请稍后重试。" + (error.message || "");
+  }
+}
+
 function openFollowOptions(sub, episodes) {
   if (episodes) {
     const dialog = followDialog(sub.anime_name || sub.keyword, '<label><input type="checkbox"> 只看待处理</label><div class="follow-strip"></div>');
@@ -1634,6 +1677,8 @@ function initLibraryView() {
     if (remove) libRemoveJob(remove.dataset.libJob);
   });
   $("#libAutoFollow")?.addEventListener("change", saveSubscriptionAutoDownload);
+  $("#libFollowPreferences")?.addEventListener("click", openFollowPicker);
+  $("#settingsFollowPreferences")?.addEventListener("click", openFollowPicker);
   $("#libCheckSubs")?.addEventListener("click", libCheckSubs);
   $("#libSubList")?.addEventListener("submit", async event => {
     event.preventDefault();
