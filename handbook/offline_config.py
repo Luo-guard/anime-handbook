@@ -33,7 +33,7 @@ DEFAULTS: dict[str, Any] = {
     "qb_category": DEFAULT_CATEGORY,
     "seed_after_done": True,
     "auto_follow": False,
-    "follow_mode": "latest",
+    "follow_mode": "new",
     "follow_retries": 3,
     "playback_tls": "sites",
     "playback_hosts": "",

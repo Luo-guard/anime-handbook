@@ -19,6 +19,9 @@ class OfflineWorkerTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.db = database.HandbookDB(self.root / "handbook.db", asset_root=self.root)
+        with self.db.connect() as db:
+            db.execute("INSERT INTO anime(id,name_cn,collection_type,created_at,updated_at) VALUES(7,'测试番',1,'','')")
+        (self.root / "media").mkdir()
         self.service = offline_service.OfflineService(self.db)
         offline_config.save(self.root, {"auto_follow": True, "media_root": str(self.root / "media")})
         self.sub = self.service.store.add_subscription(anime_id=7, keyword="测试番", group_name="A")

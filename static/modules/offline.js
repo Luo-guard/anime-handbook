@@ -2141,7 +2141,7 @@ async function savePlaybackTlsSettings() {
 }
 
 const OFFLINE_EDIT_FIELDS = {
-  follow_mode: ["offlineFollowMode", "latest"],
+  follow_mode: ["offlineFollowMode", "new"],
   follow_retries: ["offlineFollowRetries", 3],
   // 网站资源下载的并发（设置 › 媒体库）：和目录一起走「保存媒体库设置」。
   parallel_episodes: ["offlineParallelEpisodes", 1],
@@ -2179,7 +2179,6 @@ function offlineScreenshotExample(template) {
 function renderOfflineSettingsDraft() {
   if (!offlineSavedSettings) return;
   const draft = readOfflineSettingsDraft();
-  $("#offlineFollowRetries").disabled = draft.follow_mode === "latest";
   const changes = Object.keys(draft).filter(key => draft[key] !== offlineSavedSettings[key]);
   $$("[data-offline-value]").forEach(row => {
     const key = row.dataset.offlineValue;

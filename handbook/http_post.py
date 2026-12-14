@@ -264,7 +264,9 @@ class PostRoutes:
                 self.send_json({"ok": True})
             elif path == "/api/offline/subscribe":
                 service = OfflineService(self.database)
-                if body.get("id") and not str(body.get("keyword") or "").strip():
+                if body.get("id") and "resource_first" in body:
+                    self.send_json(service.set_resource_first(int(body["id"]), body["resource_first"]))
+                elif body.get("id") and not str(body.get("keyword") or "").strip():
                     # 只带 id 表示改已有订阅的开关，不新增记录。
                     updated = service.store.set_subscription_enabled(
                         int(body.get("id") or 0), body.get("enabled") is not False

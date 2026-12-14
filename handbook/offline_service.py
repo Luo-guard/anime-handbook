@@ -21,6 +21,7 @@ from . import media as media_tools
 from . import mikan, offline_config, web_download
 from .torrent_meta import TorrentMetaError, torrent_infohash, torrent_name
 from .offline import ACTIVE_STATUSES, OfflineStore
+from .subscription_match import SubscriptionMatch
 from .common import now_iso
 from .qbittorrent import QBError, Client, normalise_base
 
@@ -160,11 +161,6 @@ def _release_episode(item: dict[str, Any]) -> int:
         return number if kind == 0 else 0
     except (TypeError, ValueError):
         return 0
-
-
-def _release_order(item: dict[str, Any]) -> tuple[int, str]:
-    """「更新」程度：先比集数，集数相同再比发布时间。"""
-    return (_release_episode(item), str(item.get("published_at") or ""))
 
 
 # 批量下载的进度必须跨 HTTP 请求共享：服务端每个请求都会新建一个
@@ -2351,9 +2347,9 @@ class OfflineService:
                     names[int(row["id"])] = str(row["name_cn"] or row["name"] or f"番剧 {row['id']}")
         config = self.config()
         for item in items:
-            if config["follow_mode"] != "latest":
-                progress = self.store.follow_state(item["id"])
-                item["follow_summary"] = progress.get("summary", "") if progress.get("mode") == config["follow_mode"] else ""
+            progress = self.store.follow_state(item["id"])
+            item["resource_first"] = progress.get("resource_first")
+            item["follow_summary"] = progress.get("summary", "") if progress.get("mode") == config["follow_mode"] else ""
             item["anime_name"] = names.get(int(item.get("anime_id") or 0), "")
         return {
             "ok": True,
@@ -2361,96 +2357,63 @@ class OfflineService:
             "auto_follow": bool(self.config().get("auto_follow")),
         }
 
-    def _known_episode_number(self, sub: dict[str, Any], items: list[dict[str, Any]]) -> int:
-        """从本地文件、下载任务和上次处理的种子取最大的正片集数。"""
-        numbers: list[int] = []
-        anime_id = int(sub.get("anime_id") or 0)
-        try:
-            for row in self.store.files_for_anime(anime_id):
-                unknown, kind, number, _ = media_tools.key_sort_value(row.get("episode_key"))
-                if not unknown and kind == 0:
-                    numbers.append(number)
-            for row in self.store.jobs_for_anime(anime_id):
-                unknown, kind, number, _ = media_tools.key_sort_value(row.get("episode_key"))
-                if unknown:
-                    title = row.get("source_title") or row.get("torrent_name")
-                    numbers.append(_release_episode({"title": title}))
-                elif kind == 0:
-                    numbers.append(number)
-        except Exception:  # noqa: BLE001 - 读库出错不该让整轮检查挂掉
-            pass
-        last_torrent = str(sub.get("last_torrent") or "")
-        if last_torrent:
-            known = next((item for item in items if str(item.get("id") or "") == last_torrent), None)
-            if known:
-                numbers.append(_release_episode(known))
-        return max(numbers or [0])
-
-    def _fresh_releases(
-        self,
-        sub: dict[str, Any],
-        all_items: list[dict[str, Any]],
-        candidates: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
-        """在这一批候选里挑出「还没下过的新集」。
-
-        主判据是**集数**：超过已有最大集才算新。发布时间不能当主判据——蜜柑有的
-        镜像干脆不给 pubDate（历史上订阅永远判不出新集就是这个原因）。集数认不出来
-        时才退回发布时间，且水位线取「上次处理的那条种子」的发布时间，而不是上次
-        检查时间：用检查时间会把检查之前刚发布的集永久吞掉。
-        """
-        known = self._known_episode_number(sub, all_items)
-        last_torrent = next(
-            (item for item in all_items if str(item.get("id") or "") == str(sub.get("last_torrent") or "")),
-            None,
-        )
-        watermark = str((last_torrent or {}).get("published_at") or "")
-        fresh: list[dict[str, Any]] = []
-        for item in candidates:
-            number = _release_episode(item)
-            if number and known:
-                if number > known:
-                    fresh.append(item)
-                continue
-            if number:
-                # 一份都还没下过：任何一集都算新，后面只挑最高的一集下。
-                fresh.append(item)
-                continue
-            published = str(item.get("published_at") or "")
-            if published and (not watermark or published > watermark):
-                fresh.append(item)
-        fresh.sort(key=_release_order)
-        return fresh
+    def set_resource_first(self, sub_id, first):
+        if first is not None and (type(first) is not int or not 1 <= first <= 9999):
+            raise ValueError("首集编号应在 1 到 9999 之间")
+        with _SUBMISSION_CHECK_LOCK:
+            if not any(row["id"] == sub_id for row in self.store.subscriptions()):
+                raise ValueError("订阅已不存在")
+            state = self.store.follow_state(sub_id)
+            if state.get("resource_first") != first:
+                state.update(resource_first=first, summary="已调整首集编号，下次检查生效")
+                state.pop("attempts", None)
+                self.store.save_follow_state(sub_id, state)
+        return {"ok": True}
 
     def _fill_subscription(self, sub, candidates, config, entry):
-        """按正片集号补齐。只使用本次订阅搜索结果，不逐集请求。"""
+        """按手账正片编号逐集判断，只有已入库、进行中或主动排除的集可以跳过。"""
         anime_id = int(sub["anime_id"])
+        anime = self.db.get_anime(anime_id)
+        if not anime:
+            raise OfflineError("找不到关联番剧，请重新选择订阅")
         mode = config["follow_mode"]
         progress = self.store.follow_state(sub["id"])
+        match = SubscriptionMatch(anime, progress.get("resource_first"))
         releases = {}
-        for item in candidates:
-            title = str(item.get("title") or "")
-            if re.search(r"合集|全集|合辑|\b(?:batch|NCOP|NCED|OP|ED|PV)\d*\b|\d+\s*[-~～至]\s*\d+", title, re.I):
+        previous = None
+        for item in sorted(candidates, key=lambda row: str(row.get("published_at") or "")):
+            number = match.number(item)
+            if not number:
                 continue
-            number = _release_episode(item)
-            if number:
-                releases[number] = item
+            releases[number] = item
+            if sub["last_torrent"] and item.get("id") == sub["last_torrent"]:
+                previous = number
         if "baseline" not in progress:
-            previous = next((_release_episode(item) for item in candidates
-                             if sub["last_torrent"] and item.get("id") == sub["last_torrent"]
-                             and _release_episode(item)), None)
-            # 没有可核实的旧基准时从本次开始，避免误补订阅之前的历史集。
-            progress["baseline"] = previous if previous is not None else max(releases, default=0)
+            progress["baseline"] = previous if previous else max(releases, default=0)
+        elif not progress.get("mapped"):
+            # 旧版的基准用资源站集号，存在偏移时转到手账编号。
+            old = progress["baseline"]
+            progress["baseline"] = match.local.get(old, old)
+        progress.update(mapped=True, mode=mode)
+        if not sub["last_checked"] and mode != "season":
+            newest = releases.get(max(releases, default=0), {})
+            progress["summary"] = "已记录追番起点" if newest else "等待匹配的正片"
+            self.store.save_follow_state(sub["id"], progress)
+            self.store.touch_subscription(sub["id"], last_checked=now_iso(), last_torrent=newest.get("id", ""))
+            entry.update(status="baseline", title=newest.get("title") or progress["summary"])
+            return 0
         floor = 0 if mode == "season" else progress["baseline"]
+        if mode == "latest" and releases:
+            newest = max(releases)
+            releases = {newest: releases[newest]}
         counts = progress.setdefault("attempts", {})
-        progress["mode"] = mode
         paths = offline_config.resolved(config)
         submitted = []
         failed = set()
         missing = []
         exhausted = []
         errors = []
-        if not all(Path(paths[k]).is_dir() for k in ("media_root", "download_root")):
+        if any(config.get(k) and not Path(paths[k]).is_dir() for k in ("media_root", "download_root")):
             errors.append("媒体库或下载目录未连接，已暂停补集")
         elif not offline_config.ensure_dirs(config)["ok"]:
             errors.append("目录不可写，已暂停补集")
@@ -2462,7 +2425,7 @@ class OfflineService:
             for job in self.store.jobs_for_anime(anime_id):
                 key = job.get("episode_key")
                 if not key:
-                    n = _release_episode({"title": job.get("source_title") or job.get("torrent_name")})
+                    n = match.number({"title": job.get("source_title") or job.get("torrent_name"), "group": job.get("group_name")})
                     key = media_tools.episode_key(n) if n else ""
                 if job["status"] in ACTIVE_STATUSES:
                     busy.add(key)
@@ -2473,7 +2436,7 @@ class OfflineService:
                 if key in excluded or key in present:
                     counts.pop(key, None)
                     continue
-                if number <= floor:
+                if number <= floor and key not in failed:
                     continue
                 if key in busy:
                     continue
@@ -2519,6 +2482,8 @@ class OfflineService:
             parts.append(f"待补第 {numbers(missing)} 集")
         if exhausted:
             parts.append(f"第 {numbers(exhausted)} 集已达重试上限，请手动处理")
+        if candidates and not releases:
+            parts.append("无匹配正片，请核对番名、季度和首集编号")
         progress["summary"] = " · ".join(parts + errors) or "本次没有可补的正片"
         self.store.save_follow_state(sub["id"], progress)
         self.store.touch_subscription(sub["id"], last_checked=now_iso(), last_torrent=sub["last_torrent"])
@@ -2564,70 +2529,11 @@ class OfflineService:
                 for item in found["items"]
                 if item.get("torrent_url")
                 and (not predicate_group or item.get("group") == predicate_group)
-                and (config["follow_mode"] != "latest" or str(item.get("id") or "") != str(sub.get("last_torrent") or ""))
             ]
-            candidates.sort(key=_release_order)
-            if config["follow_mode"] != "latest":
-                try:
-                    downloaded += self._fill_subscription(sub, candidates, config, entry)
-                except Exception as error:
-                    entry.update(status="error", title=str(error) or "检查补集失败")
-                results.append(entry)
-                continue
-            if not last:
-                self.store.save_follow_state(sub["id"], {"baseline": max(map(_release_episode, candidates), default=0)})
-                # 首次检查：把当前最新一条记成基准，不下载。
-                newest = candidates[-1] if candidates else None
-                self.store.touch_subscription(
-                    sub["id"],
-                    last_checked=now_iso(),
-                    last_torrent=str((newest or {}).get("id") or ""),
-                )
-                entry["status"] = "baseline"
-                entry["title"] = (newest or {}).get("title") or "还没有可记录的条目"
-                results.append(entry)
-                continue
-            fresh = self._fresh_releases(sub, found["items"], candidates)
-            if not fresh:
-                # 没新集：只推进检查时刻，水位线（last_torrent）原样保留。
-                self.store.touch_subscription(sub["id"], last_checked=now_iso())
-                entry["status"] = "nothing"
-                results.append(entry)
-                continue
-            target = fresh[-1]
-            number = _release_episode(target)
-            if number and media_tools.episode_key(number) in self.store.follow_excluded(int(sub["anime_id"])):
-                self.store.touch_subscription(sub["id"], last_checked=now_iso(), last_torrent=str(target.get("id") or ""))
-                entry.update(status="nothing", title="已跳过主动删除的集")
-                results.append(entry)
-                continue
             try:
-                self.download(
-                    anime_id=int(sub.get("anime_id") or 0),
-                    torrent_url=str(target["torrent_url"]),
-                    title=str(target.get("title") or ""),
-                    episode_key="",
-                    group_name=str(target.get("group") or predicate_group),
-                    resolution=str(target.get("resolution") or ""),
-                    codec=str(target.get("codec") or ""),
-                )
-                self.store.touch_subscription(
-                    sub["id"],
-                    last_checked=now_iso(),
-                    last_torrent=str(target.get("id") or ""),
-                )
-                entry["status"] = "downloaded"
-                entry["title"] = str(target.get("title") or "")
-                downloaded += 1
-            except Exception as error:  # noqa: BLE001
-                # 单条订阅失败（qB 没开、网络断）只算这一条出错，不能让整轮检查 500：
-                # 之前只捕 OfflineError，QBError 会一路冒到 HTTP 层，用户在订阅页
-                # 点「立即检查」只会看到「后台暂时无法处理请求」。
-                entry["status"] = "error"
-                entry["title"] = str(error) or error.__class__.__name__
-                # 失败也推进检查时间，否则前端轮询会反复重试同一条种子；
-                # last_torrent 不动，下一轮仍会把这一集当成新集重试。
-                self.store.touch_subscription(sub["id"], last_checked=now_iso())
+                downloaded += self._fill_subscription(sub, candidates, config, entry)
+            except Exception as error:
+                entry.update(status="error", title=str(error) or "检查订阅失败")
             results.append(entry)
         return {
             "ok": True,

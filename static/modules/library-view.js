@@ -727,6 +727,16 @@ function renderLibrarySubs() {
       <div class="lib-sub-info">
         <b>${escapeHtml(sub.anime_name || `番剧 ${sub.anime_id}`)}</b>
         <small>${escapeHtml(bits.join(" · "))}</small>
+        <details>
+          <summary>资源首集编号 · ${sub.resource_first || "自动"}</summary>
+          <form class="lib-sub-number" data-id="${sub.id}">
+            <label>资源站把本季第 1 集标为
+              <input name="first" type="number" min="1" max="9999" step="1" placeholder="自动" value="${sub.resource_first || ""}" />
+            </label>
+            <button class="pc-btn pc-text" type="submit">保存</button>
+            <small>例如续季从 13 开始就填 13，留空自动匹配。只影响后续检查。</small>
+          </form>
+        </details>
       </div>
       <label class="switch-row compact" title="启用 / 停用这条订阅">
         <input type="checkbox" class="lib-sub-toggle" data-id="${sub.id}" ${sub.enabled ? "checked" : ""} /><span class="switch"></span>
@@ -1537,6 +1547,22 @@ function initLibraryView() {
   });
   $("#libAutoFollow")?.addEventListener("change", saveSubscriptionAutoDownload);
   $("#libCheckSubs")?.addEventListener("click", libCheckSubs);
+  $("#libSubList")?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.target;
+    if (!form.matches(".lib-sub-number")) return;
+    const first = form.elements.first.value;
+    const button = form.querySelector("button");
+    button.disabled = true;
+    try {
+      await api("/api/offline/subscribe", {
+        method:"POST", body:JSON.stringify({id:Number(form.dataset.id), resource_first:first ? Number(first) : null}),
+      });
+      await loadLibrarySubs();
+      toast("已保存首集编号");
+    } catch (error) { toast(error.message, "error"); }
+    finally { button.disabled = false; }
+  });
   $("#libSubList")?.addEventListener("click", (event) => {
     const remove = event.target.closest(".lib-sub-delete");
     if (remove) { libDeleteSub(remove.dataset.id); return; }

@@ -42,6 +42,13 @@ class OfflineStoreTest(unittest.TestCase):
         self.assertEqual(second["group_name"], "新组")
         self.assertEqual(len(self.store.jobs_for_anime(1)), 1)
 
+    def test_same_hash_cannot_overwrite_another_season(self):
+        self.store.create_job(anime_id=1, torrent_hash="abc", episode_key="0:13", status="failed")
+        with self.assertRaisesRegex(ValueError, "其他番剧"):
+            self.store.create_job(anime_id=2, torrent_hash="abc", episode_key="0:1")
+        original = self.store.job_by_hash("abc")
+        self.assertEqual((original["episode_key"], original["status"]), ("0:13", "failed"))
+
     def test_hash_lookup_is_case_insensitive(self):
         self.store.create_job(anime_id=1, torrent_hash="AbCdEf")
         self.assertIsNotNone(self.store.job_by_hash("abcdef"))

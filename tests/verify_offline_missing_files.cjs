@@ -40,8 +40,8 @@ window.api=async(url, options={})=>url === '/api/offline/settings'
     await page.addScriptTag({ content: setup + fs.readFileSync('static/modules/offline.js', 'utf8') });
     await page.evaluate(() => document.dispatchEvent(new Event('DOMContentLoaded')));
 
-    assert.equal(await page.locator('#offlineFollowMode').inputValue(), 'latest');
-    assert.equal(await page.locator('#offlineFollowRetries').isDisabled(), true);
+    assert.equal(await page.locator('#offlineFollowMode').inputValue(), 'new');
+    assert.equal(await page.locator('#offlineFollowRetries').isDisabled(), false);
     await page.selectOption('#offlineFollowMode', 'new', {timeout:3000});
     await page.selectOption('#offlineFollowRetries', '0', {timeout:3000});
     await page.evaluate(() => saveOfflineSettings());

@@ -93,6 +93,8 @@ class OfflineStore:
         _check_status(status)
         existing = self.job_by_hash(torrent_hash) if torrent_hash else None
         if existing:
+            if int(existing["anime_id"]) != int(anime_id):
+                raise ValueError("该种子已关联其他番剧，请核对订阅的番名和季度")
             merged = self.update_job(
                 existing["id"],
                 torrent_name=torrent_name or existing["torrent_name"],
@@ -107,7 +109,7 @@ class OfflineStore:
             # 某集的本地文件被删过）或 failed 时把它排回队列，下载完成后
             # 归档会按已入库的集跳过、只补缺的；ready 任务不进任务列表，
             # 不重置的话这一步永远静默无效果。
-            if existing["status"] in ("ready", "failed"):
+            if existing["status"] in ("ready", "failed", "missing"):
                 merged = self.update_job(existing["id"], status="queued", error="")
             return merged or existing
         stamp = now_iso()

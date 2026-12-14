@@ -94,6 +94,9 @@ class CheckLogicTest(unittest.TestCase):
         self.db = database.HandbookDB(self.root / "handbook.db", asset_root=self.root)
         self.store = OfflineStore(self.db)
         offline_config.save(self.root, {"media_root": str(self.root / "media"), "auto_follow": True})
+        with self.db.connect() as db:
+            db.execute("INSERT INTO anime(id,name_cn,collection_type,created_at,updated_at) VALUES(7,'测试番',1,'','')")
+        self.enable_fill("latest")
         self.service = OfflineService(self.db)
         self.downloaded: list[dict] = []
 
@@ -122,6 +125,65 @@ class CheckLogicTest(unittest.TestCase):
     def enable_fill(self, mode, retries=3):
         config = offline_config.save_settings(self.root, {"follow_mode": mode, "follow_retries": retries})
         self.assertTrue(offline_config.ensure_dirs(config)["ok"])
+
+    def test_default_catches_gaps_in_batches(self):
+        self.assertEqual(offline_config.normalize({})["follow_mode"], "new")
+        self.enable_fill("new")
+        self.run_check([item("06", "A", "")])
+        releases = [item(n, "A", "") for n in ("06", "07", "08", "09")]
+        self.run_check(releases)
+        self.assertEqual([d["episode_key"] for d in self.downloaded], ["0:7", "0:8"])
+        self.store.create_job(anime_id=7, episode_key="0:7", status="failed")
+        self.store.create_job(anime_id=7, episode_key="0:8", status="queued")
+        self.downloaded.clear()
+        self.run_check(releases)
+        self.assertEqual([d["episode_key"] for d in self.downloaded], ["0:7", "0:9"])
+
+    def test_latest_retries_failed_even_when_last_torrent_matches(self):
+        self.run_check([item("06","A","")])
+        self.run_check([item("07","A","")])
+        self.store.create_job(anime_id=7, episode_key="0:7", status="failed")
+        self.downloaded.clear()
+        self.run_check([item("07","A","")])
+        self.assertEqual([d["episode_key"] for d in self.downloaded], ["0:7"])
+
+    def test_season_validation_and_numbering(self):
+        import json
+        episodes = [{"sort":n+176,"ep":n,"type":0} for n in range(1,53)]
+        with self.db.connect() as db:
+            db.execute("UPDATE anime SET name_cn='测试番 第五季',episodes=? WHERE id=7",(json.dumps(episodes),))
+        self.enable_fill("season")
+        titles = ["其他番 第五季 [01]", "测试番 第四季 [01]", "测试番 剧场版 [02]", "测试番 [03]",
+                  "测试番 第五季 [25]", "测试番 [201]", "测试番 S05E26", "测试番 第五季 [01-12]"]
+        self.run_check([dict(item(str(i),"A",""),title=t) for i,t in enumerate(titles)])
+        self.assertEqual([d["episode_key"] for d in self.downloaded], ["0:201","0:202"])
+
+    def test_spaced_season_and_implicit_local_numbers(self):
+        from handbook.subscription_match import SubscriptionMatch
+        match = SubscriptionMatch({"name_cn": "测试番 第二季", "episodes": [
+            {"type": 0, "sort": 13}, {"type": 0, "sort": 14}]})
+        self.assertEqual(match.number({"title": "测试番 S02 - 01 [1080p]"}), 13)
+        self.assertEqual(match.number({"title": "测试番 S02 - 01-02"}), 0)
+        self.assertEqual(match.number({"title": "测试番 S02 [14]"}), 14)
+
+    def test_setting_first_preserves_baseline(self):
+        self.enable_fill("new")
+        sub, _ = self.run_check([item("06", "A", "")])
+        self.service.set_resource_first(sub["id"], 13)
+        self.run_check([item("18", "A", ""), item("19", "A", "")])
+        self.assertEqual([d["episode_key"] for d in self.downloaded], ["0:7"])
+
+    def test_manual_first_maps_to_season_and_can_clear(self):
+        self.enable_fill("season")
+        with self.db.connect() as db:
+            db.execute("UPDATE anime SET name_cn='测试番 第二季',episode_count=12 WHERE id=7")
+        sub, _ = self.run_check([item("13","A","")])
+        self.assertFalse(self.downloaded)
+        self.service.set_resource_first(sub["id"],13)
+        self.run_check([item("13","A",""),item("12","A","")])
+        self.assertEqual([d["episode_key"] for d in self.downloaded],["0:1"])
+        self.service.set_resource_first(sub["id"],None)
+        self.assertIsNone(self.service.subscriptions()["items"][0]["resource_first"])
 
     def test_new_episodes_keep_baseline_and_ignore_busy_special_and_removed(self):
         self.enable_fill("new")
@@ -222,7 +284,7 @@ class CheckLogicTest(unittest.TestCase):
     def test_specials_do_not_block_the_next_main_episode(self):
         old_special = dict(item("old-sp", "A", ""), title="[A] 测试番 [SP 12]")
         self.run_check([old_special])
-        self.assertEqual(self.store.subscriptions()[0]["last_torrent"], old_special["id"])
+        self.assertEqual(self.store.subscriptions()[0]["last_torrent"], "")
         self.store.replace_file(anime_id=7, episode_key="0:6", file_path=str(self.root / "episode06.mp4"))
         self.store.replace_file(anime_id=7, episode_key="1:12", file_path=str(self.root / "special12.mp4"))
         self.store.create_job(anime_id=7, episode_key="2:13", source_title="[A] 测试番 - 13")

@@ -22,13 +22,19 @@ const {chromium} = require('C:/Users/han/.cache/codex-runtimes/codex-primary-run
       const toast = () => {};
       ${fs.readFileSync('static/modules/offline.js','utf8')}
       const calls = [];
-      let releaseOld;
+      let releaseOld, resourceFirst = null;
       const rows = title => ({items:[{title,torrent_url:'magnet:?xt=test',group:'测试组'}]});
       async function api(path, options) {
         if (path === '/api/offline/torrent/preview') {
           return {hash:'fixture', preview_tag:'owner', files:[{name:'01.mkv',index:0,size:500}]};
         }
         calls.push({path,body:options?.body && JSON.parse(options.body)});
+        if (path === '/api/offline/subscriptions') {
+          return {items:[{id:5, anime_id:11, keyword:'例子', enabled:true, resource_first:resourceFirst}]};
+        }
+        if (path === '/api/offline/subscribe' && calls.at(-1).body.id === 5) {
+          resourceFirst = calls.at(-1).body.resource_first;
+        }
         if (path.startsWith('/api/offline/search?')) {
           const query = new URL(path,'https://example.com').searchParams.get('q');
           if (query === '慢请求') return new Promise(resolve => { releaseOld = () => resolve(rows('已过期结果')); });
@@ -95,6 +101,16 @@ const {chromium} = require('C:/Users/han/.cache/codex-runtimes/codex-primary-run
     const retry = page.locator('#offlineList .offline-download');
     assert.equal(await retry.isEnabled(), true, '取消选文件后应该可以重新下载');
     assert.equal(await retry.textContent(), '下载');
+    await page.evaluate(() => switchLibraryTab('subs'));
+    for (const value of ['13', '']) {
+      await page.locator('#libSubList summary').click();
+      await page.locator('.lib-sub-number input').fill(value);
+      await page.locator('.lib-sub-number button').click();
+      await page.locator('#libSubList details:not([open])').waitFor();
+      assert.equal(await page.locator('#libSubList summary').textContent(), '资源首集编号 · ' + (value || '自动'));
+      assert.deepEqual(await page.evaluate(() => calls.at(-2).body), {id:5,resource_first:value ? 13 : null});
+    }
+    assert.deepEqual(errors, []);
     console.log('Resource search: ambiguous and manual targets, confirmed download/subscription IDs, one-hit default and stale results passed.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
