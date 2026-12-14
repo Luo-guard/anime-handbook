@@ -18,6 +18,8 @@ import re
 from typing import Any
 
 from . import media as media_tools
+from . import follow_policy as fp
+from .builtin_bt import Builtin
 from . import mikan, offline_config, web_download
 from .torrent_meta import TorrentMetaError, torrent_infohash, torrent_name
 from .offline import ACTIVE_STATUSES, OfflineStore
@@ -903,13 +905,14 @@ class OfflineService:
         group_name: str = "",
         resolution: str = "",
         codec: str = "",
+        follow=None,
     ) -> dict[str, Any]:
         config = self.config()
         paths = offline_config.ensure_dirs(config)
         if not paths["ok"]:
             raise OfflineError(str(paths.get("error") or "媒体库目录不可用"))
         try:
-            payload = mikan.fetch_torrent(torrent_url)
+            payload = (follow or {}).get("payload") or mikan.fetch_torrent(torrent_url)
         except mikan.MikanError as error:
             raise OfflineError(str(error)) from error
         # infohash 是种子自身的身份，先算出来；提交后用它认回任务最可靠。
@@ -919,6 +922,26 @@ class OfflineService:
         except TorrentMetaError:
             infohash = ""
         display_name = torrent_name(payload) or str(title or "")
+        if follow:
+            if not infohash:
+                raise OfflineError("无法验证种子编号")
+            old = self.store.job_by_hash(infohash)
+            builtin = follow["engine"] == "builtin"
+            if old and (old["anime_id"] != anime_id or (old.get("source_kind") == "builtin") != builtin
+                        or old.get("episode_key") not in ("", None, episode_key)):
+                raise OfflineError("种子已关联其他任务，请核对或移除旧任务")
+            if old and follow["ref"].split(":")[1] == str(old["id"]):
+                raise OfflineError("该版本已在库中")
+            if builtin:
+                client = Builtin(paths["download_root"])
+                client.add(infohash, payload)
+                if old and old["status"] == "failed":
+                    client.resume([infohash])
+                return self._register_job(
+                    follow=follow, anime_id=anime_id, task=client.torrent(infohash),
+                    title=title, display_name=display_name, episode_key=episode_key,
+                    group_name=group_name, resolution=resolution, codec=codec,
+                    download_root=paths["download_root"], reused=bool(old))
         tag = "hb" + uuid.uuid4().hex[:10]
         client = self.client(config)
         client.ensure_running()
@@ -927,7 +950,7 @@ class OfflineService:
         # 之前把它当成失败，用户就会反复点、反复报错。
         existing = client.torrent(infohash) if infohash else None
         if existing:
-            return self._register_job(
+            return self._register_job(follow=follow,
                 anime_id=anime_id,
                 task=existing,
                 title=title,
@@ -954,7 +977,7 @@ class OfflineService:
             if infohash:
                 existing = client.torrent(infohash)
                 if existing:
-                    return self._register_job(
+                    return self._register_job(follow=follow,
                         anime_id=anime_id,
                         task=existing,
                         title=title,
@@ -986,7 +1009,7 @@ class OfflineService:
                 "种子已经提交给 qBittorrent，但没能确认任务编号。"
                 "请到 qB 里看一下是不是被合并进已有任务了，或稍后点一下刷新。"
             )
-        return self._register_job(
+        return self._register_job(follow=follow,
             anime_id=anime_id,
             task=task,
             title=title,
@@ -1161,8 +1184,11 @@ class OfflineService:
         codec: str,
         download_root: str,
         reused: bool,
+        follow=None,
     ) -> dict[str, Any]:
         job = self.store.create_job(
+            source_kind="builtin" if follow and follow["engine"] == "builtin" else "",
+            source_ref=follow["ref"] if follow else "",
             anime_id=int(anime_id),
             torrent_hash=str(task.get("hash") or ""),
             torrent_name=str(task.get("name") or display_name),
@@ -1173,7 +1199,9 @@ class OfflineService:
             codec=str(codec or ""),
             save_path=str(download_root),
         )
-        if group_name:
+        if follow and job.get("source_ref") != follow["ref"]:
+            job = self.store.update_job(job["id"], source_ref=follow["ref"])
+        if group_name and not follow:
             offline_config.remember_group(self.asset_root, anime_id, group_name)
         return {
             "ok": True,
@@ -1184,6 +1212,11 @@ class OfflineService:
         }
 
     # ---- 进度同步 -----------------------------------------------------
+
+    def _task_client(self, job):
+        if job.get("source_kind") == "builtin":
+            return Builtin(job["save_path"])
+        return self.client()
 
     def _sync(self, jobs: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
         """刷新任务状态，并顺手把「速度、剩余时间、qB 原始状态」带回去给界面。"""
@@ -1326,14 +1359,17 @@ class OfflineService:
                     self._schedule_archive(int(job["id"]))
         if not active:
             return live
-        client = self.client()
         for job in active:
+            client = self._task_client(job)
             torrent_hash = str(job.get("torrent_hash") or "")
             if not torrent_hash:
                 continue
             try:
                 task = client.torrent(torrent_hash)
-            except QBError:
+            except QBError as error:
+                if isinstance(client, Builtin):
+                    self.store.set_status(job["id"], "failed", error=str(error),
+                                          allow_from=("queued", "downloading", "processing"))
                 # 下载器暂时不可用时不改状态，避免把「qB 关着」误判成「任务失败」。
                 continue
             if task is None:
@@ -1483,6 +1519,12 @@ class OfflineService:
             with _ARCHIVE_LOCK:
                 _ARCHIVING.discard((self._web_owner(), int(media_id)))
             self._clear_archive_abort(media_id)
+        job = self.store.job(media_id)
+        if job and job["status"] == "ready" and str(job["source_ref"]).startswith("follow:"):
+            for sub in self.store.subscriptions(job["anime_id"]):
+                if sub["enabled"] and self.store.follow_state(sub["id"]).get("policy", {}).get("notify"):
+                    fp.notify(f"{sub['keyword']} · 第 {job['episode_key'][2:]} 集已入库")
+                    break
 
     def _mark_archive_failed(self, media_id: int, error: Exception) -> None:
         """记失败，并把「还剩几次自动重试 / 已经停止」写进错误信息。
@@ -1519,10 +1561,11 @@ class OfflineService:
         另一部番的成品，然后被 remux 进当前番的目录、按当前番的集数命名 ——
         宁可报错让人处理，也不能把内容写到错误的位置。
         """
-        exact = Path(str((task or {}).get("content_path") or ""))
+        content = str((task or {}).get("content_path") or "")
+        exact = Path(content)
         if exact.is_file():
             return [exact] if exact.suffix.lower() in media_tools.VIDEO_SUFFIXES else []
-        if exact.is_dir():
+        if content and exact.is_dir():
             return media_tools.video_files(exact)
         folder = Path(
             str((task or {}).get("save_path") or job.get("save_path") or download_root)
@@ -1571,9 +1614,11 @@ class OfflineService:
         except FileExistsError as error:
             raise OfflineError(f"归档冲突，已保留原文件：{destination}") from error
 
-    def _check_archive_targets(self, anime_id: int, key: str, video: Path, subtitle: Path) -> None:
+    def _check_archive_targets(self, anime_id: int, key: str, video: Path, subtitle: Path, upgrade=0) -> None:
         existing = self.store.file_for(anime_id, key)
-        if existing and Path(existing["file_path"]).is_file():
+        if upgrade and (not existing or existing["media_id"] != upgrade or not Path(existing["file_path"]).is_file()):
+            raise OfflineError("原版本已经变化，已停止升级")
+        if not upgrade and existing and Path(existing["file_path"]).is_file():
             raise ArchiveAlreadyInLibrary(
                 f"这一集已入库，已保留原文件：{existing['file_path']}",
                 file_id=int(existing.get("id") or 0),
@@ -1588,9 +1633,19 @@ class OfflineService:
         self, source: Path, target_dir: Path, label: str, anime_id: int,
         key: str, media_id: int, *, extract_fonts: bool,
     ) -> None:
+        job = self.store.job(media_id) or {}
+        ref = str(job.get("source_ref") or "")
+        upgrade = 0
+        if ref.startswith("follow:") and key == job.get("episode_key"):
+            _, previous, season, number = ref.split(":")
+            upgrade = int(previous)
+            if int(season):
+                label = f"S{int(season):02d}E{int(number):02d}"
+            if upgrade:
+                label += f" - v{media_id}"
         video = target_dir / f"{label}.mp4"
         subtitle = target_dir / f"{label}.ass"
-        self._check_archive_targets(anime_id, key, video, subtitle)
+        self._check_archive_targets(anime_id, key, video, subtitle, upgrade)
         with tempfile.TemporaryDirectory(prefix=".archive-", dir=target_dir) as temporary:
             staging = Path(temporary)
             info = media_tools.probe(source)
@@ -1610,7 +1665,7 @@ class OfflineService:
                         # 用户可能刚点了「移除」：写入媒体库前最后确认一次。
                         if self._archive_cancelled(media_id):
                             raise _ArchiveCancelled()
-                        self._check_archive_targets(anime_id, key, video, subtitle)
+                        self._check_archive_targets(anime_id, key, video, subtitle, upgrade)
                         if extracted:
                             self._publish_archive_file(Path(extracted), subtitle)
                             published.append(subtitle)
@@ -1695,14 +1750,19 @@ class OfflineService:
             web_download.clear_folder(self._web_folder(media_id))
             return
         torrent_hash = str(job.get("torrent_hash") or "")
-        client = self.client(config)
+        client = self._task_client(job)
         files: list[Any] = []
         # qB 报 100% 到文件真正落盘/重命名之间有一小段窗口，content_path 可能还没指向成品。
         # 后台线程里短轮询等它就绪，并确认大小稳定，避免读到半成品或误判成永久失败。
         for _attempt in range(10):
             try:
                 task = client.torrent(torrent_hash) if torrent_hash else None
+                if isinstance(client, Builtin) and task["progress"] < 1:
+                    time.sleep(1)
+                    continue
             except QBError:
+                if isinstance(client, Builtin):
+                    raise
                 task = None
             candidates = self._resolve_files(task, job, paths["download_root"])
             if candidates:
@@ -1745,6 +1805,8 @@ class OfflineService:
         # 会把整季都写到同一集上）。
         explicit_key = str(job.get("episode_key") or "").strip()
         title_key = ""
+        if str(job.get("source_ref") or "").startswith("follow:") and len(files) != 1:
+            raise OfflineError("订阅命中多视频合集，请核对后手动选择单集")
         if not explicit_key:
             from_title = media_tools.episode_number(
                 str(job.get("source_title") or job.get("torrent_name") or "")
@@ -2051,7 +2113,7 @@ class OfflineService:
     def maybe_auto_check(self) -> None:
         """在后台跑一次订阅检查；不阻塞当前请求。
 
-        自动追番关着的时候什么都不做；同一条订阅 6 小时内只查一次，所以即使
+        关闭自动追番时不检查，默认每 6 小时一次，单条订阅可动态调整。即使
         前端每隔几秒轮询一次状态，也不会真的反复联网。
         """
         if os.environ.get("ANIME_HANDBOOK_SANDBOX") == "1" or not self.config().get("auto_follow"):
@@ -2059,7 +2121,7 @@ class OfflineService:
         subscriptions = self.store.subscriptions()
         if not any(
             int(sub.get("enabled") or 0)
-            and (not sub.get("last_checked") or _seconds_stale(sub["last_checked"]) >= CHECK_INTERVAL_SECONDS)
+            and (not sub.get("last_checked") or _seconds_stale(sub["last_checked"]) >= fp.interval(self.store.follow_state(sub["id"])))
             for sub in subscriptions
         ):
             return
@@ -2240,7 +2302,7 @@ class OfflineService:
         torrent_hash = str(job.get("torrent_hash") or "")
         if not torrent_hash:
             raise OfflineError("这个任务没有对应的种子，无法操作")
-        client = self.client()
+        client = self._task_client(job)
         # 「已暂停」不进 error 字段：error 只放真正的错误，态由 live.paused 表达，
         # 否则下一次 _sync 就把它清掉，DB 里留下一个语义半真半假的字符串。
         if action == "pause":
@@ -2298,11 +2360,11 @@ class OfflineService:
             return {"ok": True, "kept_files": False}
         torrent_hash = str(job.get("torrent_hash") or "")
         if torrent_hash:
-            client = self.client()
+            client = self._task_client(job)
             try:
                 if client.torrent(torrent_hash) is not None:
                     client.delete([torrent_hash], delete_files=delete_files)
-                    if client.torrent(torrent_hash) is not None:
+                    if not isinstance(client, Builtin) and client.torrent(torrent_hash) is not None:
                         raise QBError("任务仍在下载器中，请稍后重试")
             except QBError as error:
                 if unfinished:
@@ -2349,13 +2411,54 @@ class OfflineService:
         for item in items:
             progress = self.store.follow_state(item["id"])
             item["resource_first"] = progress.get("resource_first")
-            item["follow_summary"] = progress.get("summary", "") if progress.get("mode") == config["follow_mode"] else ""
+            policy = progress.get("policy", {})
+            item["policy"] = policy
+            item["interval"] = fp.interval(progress) // 60
+            item["follow_summary"] = progress.get("summary", "")
+            item["episodes"] = self.episode_states(item, progress)
             item["anime_name"] = names.get(int(item.get("anime_id") or 0), "")
         return {
             "ok": True,
             "items": items,
             "auto_follow": bool(self.config().get("auto_follow")),
         }
+
+    def episode_states(self, sub, state):
+        anime_id = sub["anime_id"]
+        statuses = {}
+        for job in self.store.jobs_for_anime(anime_id):
+            key = job.get("episode_key") or ""
+            if key.startswith("0:"):
+                statuses.setdefault(key[2:], {"queued":"排队", "downloading":"下载中", "processing":"整理中",
+                                              "failed":"失败"}.get(job["status"], "缺文件"))
+        for number in state.get("waiting", {}):
+            statuses[str(number)] = "等版本"
+        for key in self.store.follow_excluded(anime_id):
+            if key.startswith("0:"):
+                statuses[key[2:]] = "已忽略"
+        for row in self.store.files_for_anime(anime_id):
+            if row["episode_key"].startswith("0:") and Path(row["file_path"]).is_file():
+                statuses[row["episode_key"][2:]] = "已入库"
+        low, high = state.get("range", [1, 0])
+        for n in range(max(low, high-999), high+1):
+            statuses.setdefault(str(n), "待补" if n in state.get("available", []) else "缺资源")
+        return statuses
+
+    def set_policy(self, sub_id, raw):
+        if not isinstance(raw, dict):
+            raise ValueError("订阅设置无效")
+        policy = fp.normalize(raw)
+        with _SUBMISSION_CHECK_LOCK:
+            if not any(row["id"] == sub_id for row in self.store.subscriptions()):
+                raise ValueError("订阅已不存在")
+            state = self.store.follow_state(sub_id)
+            old = state.get("policy", {})
+            if any(old.get(k) != policy[k] for k in ("feeds", "engine", "cross", "groups")):
+                state.pop("attempts", None)
+                state.pop("skipped", None)
+            state.update(policy=policy, summary="偏好已保存，下次检查生效")
+            self.store.save_follow_state(sub_id, state)
+        return {"ok": True}
 
     def set_resource_first(self, sub_id, first):
         if first is not None and (type(first) is not int or not 1 <= first <= 9999):
@@ -2376,8 +2479,9 @@ class OfflineService:
         anime = self.db.get_anime(anime_id)
         if not anime:
             raise OfflineError("找不到关联番剧，请重新选择订阅")
-        mode = config["follow_mode"]
         progress = self.store.follow_state(sub["id"])
+        policy = fp.normalize(progress.get("policy", {}))
+        mode = policy["mode"] or config["follow_mode"]
         match = SubscriptionMatch(anime, progress.get("resource_first"))
         releases = {}
         previous = None
@@ -2385,7 +2489,7 @@ class OfflineService:
             number = match.number(item)
             if not number:
                 continue
-            releases[number] = item
+            releases.setdefault(number, []).append(item)
             if sub["last_torrent"] and item.get("id") == sub["last_torrent"]:
                 previous = number
         if "baseline" not in progress:
@@ -2394,9 +2498,13 @@ class OfflineService:
             # 旧版的基准用资源站集号，存在偏移时转到手账编号。
             old = progress["baseline"]
             progress["baseline"] = match.local.get(old, old)
-        progress.update(mapped=True, mode=mode)
+        high = max(max(releases, default=0), progress.get("range", [0, 0])[1])
+        low = match.start if mode == "season" else max(match.start, progress["baseline"] + 1)
+        progress.update(mapped=True, mode=mode, available=sorted(releases), range=[low, high])
+        waiting = progress.setdefault("waiting", {})
+        skipped = progress.setdefault("skipped", {})
         if not sub["last_checked"] and mode != "season":
-            newest = releases.get(max(releases, default=0), {})
+            newest = releases[max(releases)][-1] if releases else {}
             progress["summary"] = "已记录追番起点" if newest else "等待匹配的正片"
             self.store.save_follow_state(sub["id"], progress)
             self.store.touch_subscription(sub["id"], last_checked=now_iso(), last_torrent=newest.get("id", ""))
@@ -2405,6 +2513,7 @@ class OfflineService:
         floor = 0 if mode == "season" else progress["baseline"]
         if mode == "latest" and releases:
             newest = max(releases)
+            progress["range"] = [newest, newest] if newest > floor else [1, 0]
             releases = {newest: releases[newest]}
         counts = progress.setdefault("attempts", {})
         paths = offline_config.resolved(config)
@@ -2413,34 +2522,79 @@ class OfflineService:
         missing = []
         exhausted = []
         errors = []
+        decisions = []
         if any(config.get(k) and not Path(paths[k]).is_dir() for k in ("media_root", "download_root")):
             errors.append("媒体库或下载目录未连接，已暂停补集")
         elif not offline_config.ensure_dirs(config)["ok"]:
             errors.append("目录不可写，已暂停补集")
         else:
             excluded = self.store.follow_excluded(anime_id)
-            present = {row["episode_key"] for row in self.store.files_for_anime(anime_id)
+            present = {row["episode_key"]: row for row in self.store.files_for_anime(anime_id)
                        if Path(row["file_path"]).is_file()}
             busy = set()
+            stalls = progress.setdefault("stalls", {})
             for job in self.store.jobs_for_anime(anime_id):
                 key = job.get("episode_key")
                 if not key:
                     n = match.number({"title": job.get("source_title") or job.get("torrent_name"), "group": job.get("group_name")})
                     key = media_tools.episode_key(n) if n else ""
                 if job["status"] in ACTIVE_STATUSES:
+                    # Switch only our own stalled download and keep its partial files.
+                    if (policy["fallback"] and job["status"] == "downloading" and key.startswith("0:")
+                            and key[2:].isdigit() and str(job.get("source_ref")).startswith("follow:")
+                            and len(releases.get(int(key[2:]), [])) > 1 and skipped.get(key)
+                            and counts.get(key, 1) <= config["follow_retries"]):
+                        client = self._task_client(job)
+                        task = client.torrent(job["torrent_hash"])
+                        if task and task.get("state") in ("stalledDL", "downloading") and not task.get("dlspeed"):
+                            marker = [job["id"], task.get("progress", 0)]
+                            last = stalls.get(key, [])
+                            if last[:2] != marker:
+                                stalls[key] = marker + [time.time()]
+                            elif time.time() - last[2] >= 3600 and any(
+                                    fp.identity(r) not in skipped[key] for r in releases[int(key[2:])]):
+                                client.pause([job["torrent_hash"]])
+                                self.store.set_status(job["id"], "failed", error="无进度已暂停，尝试其他资源",
+                                                      allow_from=("downloading",))
+                                stalls.pop(key, None)
+                                failed.add(key)
+                                continue
+                        else:
+                            stalls.pop(key, None)
                     busy.add(key)
                 elif job["status"] in ("failed", "missing"):
                     failed.add(key)
             for number in sorted(releases):
                 key = media_tools.episode_key(number)
-                if key in excluded or key in present:
+                if key in excluded or (key in present and not policy["upgrade"]):
+                    waiting.pop(str(number), None)
                     counts.pop(key, None)
                     continue
-                if number <= floor and key not in failed:
+                if number <= floor and key not in failed and key not in present:
                     continue
                 if key in busy:
                     continue
-                item = releases[number]
+                options = releases[number]
+                avoid = skipped.get(key, []) if policy["fallback"] else []
+                item = fp.choose(options, policy, sub["group_name"], avoid)
+                previous_id = 0
+                if key in present:
+                    previous_id = int(present[key].get("media_id") or 0)
+                    old = self.store.job(previous_id) if previous_id else None
+                    if not old or old.get("source_kind") == "web" or not old.get("source_title") or old.get("episode_key") != key:
+                        continue
+                    old_score = fp.score(old, policy, sub["group_name"])[0]
+                    options = [o for o in options if fp.score(o, policy, sub["group_name"])[0] > old_score]
+                    if not options:
+                        counts.pop(key, None)
+                        continue
+                    item = fp.choose(options, policy, sub["group_name"], avoid)
+                if policy["wait"] and not avoid and not fp.score(item, policy, sub["group_name"])[1]:
+                    since = waiting.setdefault(str(number), time.time())
+                    if time.time() - since < policy["wait"] * 3600:
+                        decisions.append(f"第 {number} 集等优选版本")
+                        continue
+                waiting.pop(str(number), None)
                 attempts = counts.get(key, 1 if key in failed else 0)
                 if attempts > config["follow_retries"]:
                     exhausted.append(number)
@@ -2453,7 +2607,16 @@ class OfflineService:
                 if key in self.store.follow_excluded(anime_id):
                     continue
                 try:
+                    if policy["probe"]:
+                        item = fp.choose(options, policy, sub["group_name"], avoid, probe=True)
+                    payload = item.get("payload")
+                    if item.get("rss") and not payload:
+                        payload = fp.fetch(item["torrent_url"], mikan.MAX_TORRENT_BYTES)
+                    season = min(match.seasons or {1}) if policy["server"] else 0
+                    follow = dict(engine=policy["engine"], payload=payload,
+                                  ref=f"follow:{previous_id}:{season}:{number-match.start+1}")
                     result = self.download(
+                        follow=follow,
                         anime_id=anime_id, torrent_url=item["torrent_url"], title=item.get("title") or "",
                         episode_key=key, group_name=item.get("group") or sub["group_name"],
                         resolution=item.get("resolution") or "", codec=item.get("codec") or "",
@@ -2465,12 +2628,19 @@ class OfflineService:
                                                   allow_from=("queued",))
                         raise OfflineError("请检查 qB 任务或下载目录")
                     submitted.append(number)
+                    detail = " ".join(filter(None, [item.get("group"), item.get("resolution"), item.get("subtitles")]))
+                    if "latency" in item:
+                        detail += f" · {item['latency']} ms"
+                    if detail:
+                        decisions.append(f"第 {number} 集 {detail}")
                     sub["last_torrent"] = item.get("id") or sub["last_torrent"]
                 except Exception as error:
                     errors.append(f"第 {number} 集提交失败：{error}")
                     missing.append(number)
                     if attempts >= config["follow_retries"]:
                         exhausted.append(number)
+                if policy["fallback"]:
+                    skipped[key] = (avoid + [fp.identity(item)])[-10:]
                 counts[key] = attempts + 1
 
         def numbers(values):
@@ -2484,7 +2654,9 @@ class OfflineService:
             parts.append(f"第 {numbers(exhausted)} 集已达重试上限，请手动处理")
         if candidates and not releases:
             parts.append("无匹配正片，请核对番名、季度和首集编号")
-        progress["summary"] = " · ".join(parts + errors) or "本次没有可补的正片"
+        progress["waiting"] = {k:v for k,v in waiting.items() if int(k) in releases}
+        progress.update(recent=bool(submitted), pending=bool(missing or errors or (policy["fallback"] and busy)))
+        progress["summary"] = " · ".join(parts + errors + decisions[:4]) or "本次没有可补的正片"
         self.store.save_follow_state(sub["id"], progress)
         self.store.touch_subscription(sub["id"], last_checked=now_iso(), last_torrent=sub["last_torrent"])
         entry.update(status="error" if errors else "downloaded" if submitted else "nothing", title=progress["summary"])
@@ -2509,29 +2681,36 @@ class OfflineService:
             if not int(sub.get("enabled") or 0):
                 continue
             last = str(sub.get("last_checked") or "")
-            if not force and last and _seconds_stale(last) < CHECK_INTERVAL_SECONDS:
+            if not force and last and _seconds_stale(last) < fp.interval(self.store.follow_state(sub["id"])):
                 continue
             entry = {"id": sub["id"], "keyword": sub["keyword"], "group": sub.get("group_name") or "", "status": "", "title": ""}
             try:
-                found = mikan.search(
-                    str(sub["keyword"]),
-                    prefer=str(config.get("mikan_host") or ""),
-                    limit=100,
-                )
+                policy = fp.normalize(self.store.follow_state(sub["id"]).get("policy", {}))
+                rows, warnings = fp.sources(str(sub["keyword"]), config, policy)
             except mikan.MikanError as error:
                 entry["status"] = "error"
                 entry["title"] = str(error)
+                state = self.store.follow_state(sub["id"])
+                state.update(summary="搜索失败，将在下次检查重试", pending=True)
+                self.store.save_follow_state(sub["id"], state)
                 results.append(entry)
                 continue
-            predicate_group = str(sub.get("group_name") or "")
+            predicate_group = "" if policy["cross"] else str(sub.get("group_name") or "")
             candidates = [
                 item
-                for item in found["items"]
+                for item in rows
                 if item.get("torrent_url")
                 and (not predicate_group or item.get("group") == predicate_group)
             ]
             try:
                 downloaded += self._fill_subscription(sub, candidates, config, entry)
+                if warnings:
+                    entry["title"] += " · " + " · ".join(warnings)
+                    state = self.store.follow_state(sub["id"])
+                    state.update(summary=entry["title"], pending=True)
+                    self.store.save_follow_state(sub["id"], state)
+                if policy["notify"] and entry["status"] in ("downloaded", "error"):
+                    fp.notify(sub["keyword"] + " · " + entry["title"])
             except Exception as error:
                 entry.update(status="error", title=str(error) or "检查订阅失败")
             results.append(entry)

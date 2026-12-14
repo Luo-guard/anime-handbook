@@ -450,14 +450,16 @@ function scheduleCard(item) {
   // 固定三层：标题 / 出处与首播 / 评分人数与播出进度。每层各占一行，位置不随内容跳动。
   const metaRow = metaHtml || releaseHtml ? `<div class="schedule-meta-row">${metaHtml}${releaseHtml}</div>` : "";
   const statsRow = progressHtml || votesHtml ? `<div class="schedule-card-footer">${votesHtml}${progressHtml}</div>` : "";
-  return `<button type="button" class="anime-card schedule-card" data-schedule-key="${escapeHtml(item.key)}" aria-label="查看${escapeHtml(item.title)}的放送信息">
+  const local = item.local_id && state.animes?.find(row => row.id === item.local_id);
+  const follow = local && !scheduleState.pickHidden && typeof loadLibrarySubs === "function";
+  return `${follow ? '<div class="schedule-follow-wrap">' : ""}<button type="button" class="anime-card schedule-card" data-schedule-key="${escapeHtml(item.key)}" aria-label="查看${escapeHtml(item.title)}的放送信息">
     <div class="poster-wrap${hasCornerInfo ? " schedule-poster-shaded" : ""}">${item.image_url ? `<img src="${image}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" onerror="this.style.display='none'" />` : ""}
       ${show.score && Number(item.score) > 0 ? `<span class="poster-score">${Number(item.score).toFixed(1)}</span>` : ""}
       ${show.collection && category ? `<span class="schedule-collection-badge">${category.name}</span>` : ""}
       ${show.airtime ? `<span class="schedule-airtime ${item.bj_time || item.time || item.kind === "network" ? "" : "unknown"}">${escapeHtml(scheduleTimeLabel(item))}</span>` : ""}
     </div><div class="card-body"><div class="card-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
     ${metaRow}${statsRow}</div>
-  </button>`;
+  </button>${follow ? `<button type="button" class="schedule-follow" data-follow-id="${Number(local.id)}" aria-label="追番 ${escapeHtml(item.title)}">＋ 追番</button></div>` : ""}`;
 }
 
 function renderSchedule() {
@@ -502,6 +504,25 @@ function renderSchedule() {
   $$("[data-schedule-key]", $("#scheduleGrid")).forEach((button) => button.onclick = () => {
     if (scheduleState.pickHidden) { hideScheduleCard(button, button.dataset.scheduleKey); return; }
     showScheduleDetail(button.dataset.scheduleKey);
+  });
+  $$("[data-follow-id]", $("#scheduleGrid")).forEach(button => button.onclick = async () => {
+    const anime = state.animes.find(row => row.id === Number(button.dataset.followId));
+    if (!anime) return;
+    button.disabled = true;
+    try {
+      const current = await api("/api/offline/subscriptions?anime_id=" + anime.id);
+      if (current.items?.length) {
+        openFollowOptions(current.items[0], false);
+        button.textContent = "已订阅";
+        return;
+      }
+      const data = await api("/api/offline/subscribe", {method:"POST", body:JSON.stringify({
+        anime_id:anime.id, keyword:anime.name_cn || anime.name || anime.display_name
+      })});
+      button.textContent = "已订阅";
+      toast(data.auto_follow ? "订阅成功，可再次点击设置偏好" : "已订阅，请在媒体库开启自动下载");
+    } catch (error) { toast(error.message, "error"); }
+    finally { button.disabled = false; }
   });
   if (scheduleState.pickHidden) updateSchedulePickBar();
   $("#scheduleSource").innerHTML = `<span>播出日按北京时间 04:00—次日 03:59 划分；放送时间已换算为北京时间，不代表字幕上线时间。收藏进度按 Bangumi 逐集日程，未收藏的按首播日推算。</span><span>时间：<a href="https://yuc.wiki/${scheduleState.season}/" target="_blank" rel="noopener noreferrer">長門番堂</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>　评分：Bangumi / Kazumi${data?.fetched_at ? `　缓存更新 ${new Date(data.fetched_at * 1000).toLocaleString("zh-CN")}` : ""}</span>`;

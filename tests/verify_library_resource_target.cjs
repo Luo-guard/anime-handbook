@@ -30,7 +30,7 @@ const {chromium} = require('C:/Users/han/.cache/codex-runtimes/codex-primary-run
         }
         calls.push({path,body:options?.body && JSON.parse(options.body)});
         if (path === '/api/offline/subscriptions') {
-          return {items:[{id:5, anime_id:11, keyword:'例子', enabled:true, resource_first:resourceFirst}]};
+          return {items:[{id:5, anime_id:11, keyword:'例子', enabled:true, episodes:{1:"已入库",2:"缺资源"}, resource_first:resourceFirst}]};
         }
         if (path === '/api/offline/subscribe' && calls.at(-1).body.id === 5) {
           resourceFirst = calls.at(-1).body.resource_first;
@@ -110,6 +110,21 @@ const {chromium} = require('C:/Users/han/.cache/codex-runtimes/codex-primary-run
       assert.equal(await page.locator('#libSubList summary').textContent(), '资源首集编号 · ' + (value || '自动'));
       assert.deepEqual(await page.evaluate(() => calls.at(-2).body), {id:5,resource_first:value ? 13 : null});
     }
+    assert.deepEqual(errors, []);
+    await page.locator('[data-episodes]').click();
+    await page.locator('.follow-dialog input').check();
+    assert.equal(await page.locator('.follow-dialog .follow-chip').count(), 1);
+    await page.keyboard.press('Escape');
+    await page.locator('[data-policy]').click();
+    await page.locator('.follow-dialog select[name=quality]').selectOption('1080');
+    await page.locator('.follow-dialog input[name=cross]').check();
+    assert(await page.locator('.follow-dialog').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.locator('.follow-dialog footer button').click();
+    await page.locator('.follow-dialog').waitFor({state:'detached'});
+    const prefs = await page.evaluate(() => calls.at(-2).body.policy);
+    assert.equal(prefs.cross, true);
+    assert.equal(prefs.quality, '1080');
+    assert.equal(prefs.upgrade, false);
     assert.deepEqual(errors, []);
     console.log('Resource search: ambiguous and manual targets, confirmed download/subscription IDs, one-hit default and stale results passed.');
   } finally { await browser.close(); }

@@ -178,6 +178,22 @@ class ArchiveTest(unittest.TestCase):
         # 做种开着时不该去删原始文件。
         self.assertIsNone(fake.deleted)
 
+    def test_follow_upgrade_keeps_old_video_and_switches_index(self):
+        old = self.make_job(str(self.source_dir))
+        source = sorted(self.source_dir.glob("*.mkv"))[0]
+        service = OfflineService(self.db)
+        paths = offline_config.ensure_dirs(service.config())
+        service._archive_into_library(old, [source], paths)
+        original = self.store.file_for(99, "0:1")
+        new = self.store.create_job(anime_id=99, episode_key="0:1", torrent_hash="another",
+                                    source_ref=f"follow:{old['id']}:2:1")
+        service._archive_into_library(new, [source], paths)
+        current = self.store.file_for(99, "0:1")
+        self.assertTrue(Path(original["file_path"]).is_file())
+        self.assertTrue(Path(current["file_path"]).is_file())
+        self.assertIn("S02E01", current["file_path"])
+        self.assertEqual(current["media_id"], new["id"])
+
     def test_second_run_does_not_duplicate(self):
         job = self.make_job(str(self.source_dir))
         service = OfflineService(self.db)

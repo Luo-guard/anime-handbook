@@ -47,6 +47,25 @@ const server=http.createServer((req,res)=>{
   assert.equal(await page.locator('[data-schedule-day]').count(),7);
   assert((await page.locator('#scheduleGrid').innerText()).includes('AS 专属'));
   assert((await page.locator('#scheduleGrid').innerText()).includes('已播 6 / 12'));
+  let subscription;
+  await page.route('**/api/offline/subscriptions?anime_id=714', route => route.fulfill({json:{items:[]}}));
+  await page.route('**/api/offline/subscribe', route => {
+    subscription=route.request().postDataJSON();
+    return route.fulfill({json:{ok:true,auto_follow:false}});
+  });
+  await page.evaluate(()=>{
+    state.animes.push({id:714,name_cn:"追番测试"});
+    scheduleState.data.items[0].local_id=714;
+    renderSchedule();
+  });
+  await page.locator('[data-follow-id="714"]').click({timeout:4000});
+  await page.waitForSelector('button.schedule-follow:has-text("已订阅")',{timeout:4000});
+  assert.deepEqual(subscription,{anime_id:714,keyword:'追番测试'});
+  await page.evaluate(()=>{
+    state.animes.pop();
+    delete scheduleState.data.items[0].local_id;
+    renderSchedule();
+  });
   const first=await page.evaluate(()=>scheduleState.week);
   await page.click('#schedulePreviousWeek');
   await page.waitForFunction(old=>scheduleState.week!==old&&scheduleState.data?.week===scheduleState.week,first);

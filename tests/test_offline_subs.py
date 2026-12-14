@@ -126,6 +126,75 @@ class CheckLogicTest(unittest.TestCase):
         config = offline_config.save_settings(self.root, {"follow_mode": mode, "follow_retries": retries})
         self.assertTrue(offline_config.ensure_dirs(config)["ok"])
 
+    def test_smart_choice_wait_and_fallback(self):
+        sub, _ = self.run_check([item("01","A","")])
+        self.service.set_policy(sub["id"], {"quality":"1080", "language":"简", "cross":True,
+                                            "fallback":True, "wait":6, "adaptive":True, "notify":True})
+        low = dict(item("02","A",""), resolution="720p", subtitles="繁体")
+        good = dict(item("02","B",""), subtitles="简体", torrent_url="https://example.org/b.torrent")
+        self.run_check([low])
+        self.assertFalse(self.downloaded)
+        view = self.service.subscriptions()["items"][0]
+        self.assertEqual(view["interval"], 30)
+        self.assertEqual(view["episodes"]["2"], "等版本")
+        with patch("handbook.follow_policy.notify") as notice:
+            self.run_check([low, good])
+            notice.assert_called_once()
+        self.assertEqual(self.downloaded[-1]["group_name"], "B")
+        self.store.create_job(anime_id=7, episode_key="0:2", status="failed")
+        self.service.set_policy(sub["id"], {"cross":True,"fallback":True,"language":"简"})
+        self.run_check([low, good])
+        self.assertEqual(self.downloaded[-1]["group_name"], "A")
+
+    def test_stall_recovery_respects_user_pause(self):
+        from unittest.mock import Mock
+        from handbook import follow_policy
+        sub, _ = self.run_check([item("01","A","")])
+        self.service.set_policy(sub["id"], {"cross":True,"fallback":True})
+        rows = [item("02","A",""), dict(item("02","B",""),torrent_url="https://example.org/b.torrent")]
+        self.run_check(rows)
+        self.store.create_job(anime_id=7, episode_key="0:2", status="downloading",
+                              source_ref="follow:0:0:2", torrent_hash="aaa")
+        client = Mock()
+        with patch.object(OfflineService, "_task_client", return_value=client):
+            client.torrent.return_value = {"state":"pausedDL","progress":.25}
+            self.run_check(rows)
+            client.pause.assert_not_called()
+            client.torrent.return_value = {"state":"stalledDL","progress":.25}
+            self.run_check(rows)
+            saved = self.store.follow_state(sub["id"])
+            saved["stalls"]["0:2"][2] -= 3700
+            self.store.save_follow_state(sub["id"], saved)
+            self.run_check(rows)
+        client.pause.assert_called_once_with(["aaa"])
+        self.assertEqual(self.downloaded[-1]["group_name"],"B")
+        self.assertEqual(follow_policy.interval({"policy":{"adaptive":True}}),43200)
+
+    def test_upgrade_only_when_score_improves(self):
+        self.enable_fill("season")
+        job = self.store.create_job(anime_id=7, episode_key="0:1", status="ready",
+                                    source_title="测试番 - 01 [720p]", resolution="720p", group_name="A")
+        path = self.root / "old.mp4"
+        path.write_bytes(b"old")
+        self.store.replace_file(anime_id=7, episode_key="0:1", file_path=str(path), file_size=3,
+                                duration_ms=1000, media_id=job["id"])
+        sub, _ = self.run_check([item("01", "A", "")])
+        self.assertFalse(self.downloaded)
+        self.service.set_policy(sub["id"], {"upgrade":True,"quality":"1080","server":True})
+        self.run_check([dict(item("01","A",""), resolution="720p")])
+        self.assertFalse(self.downloaded)
+        self.run_check([item("01","A","")])
+        self.assertEqual(self.downloaded[-1]["follow"]["ref"], f"follow:{job['id']}:1:1")
+
+    def test_rss_survives_primary_error(self):
+        sub, _ = self.run_check([item("01","A","")])
+        self.service.set_policy(sub["id"], {"feeds":"https://example.org/rss"})
+        feed = '<rss><channel><item><title>[A] 测试番 - 02</title><enclosure url="/a.torrent"/></item></channel></rss>'
+        with patch.object(mikan, "search", side_effect=mikan.MikanError("offline")), patch(
+                "handbook.follow_policy.fetch", side_effect=[feed.encode(), b"d4:info..."]):
+            self.service.check_subscriptions(force=True)
+        self.assertEqual(self.downloaded[-1]["torrent_url"], "https://example.org/a.torrent")
+
     def test_default_catches_gaps_in_batches(self):
         self.assertEqual(offline_config.normalize({})["follow_mode"], "new")
         self.enable_fill("new")

@@ -446,6 +446,7 @@ function libDownloadRow(job) {
         <div class="library-bar"><i style="width:${percent}%"></i></div>
       </div>
       <div class="lib-download-actions">
+        ${job.source_kind === "builtin" && canPause && !paused && /\.(mp4|webm|m4v)$/i.test(job.torrent_name) ? `<button class="pc-btn pc-text" data-stream-job="${job.id}">试播</button>` : ""}
         ${canPause ? `<button type="button" class="pc-btn pc-text" data-lib-task="${job.id}" data-action="${paused ? "resume" : "pause"}">${paused ? "继续" : "暂停"}</button>` : ""}
         <button type="button" class="pc-btn pc-text danger" data-lib-job="${job.id}">移除</button>
       </div>
@@ -713,6 +714,82 @@ async function loadLibrarySubs() {
   }
 }
 
+function libEpisodeStrip(sub) {
+  const entries = Object.entries(sub.episodes || {}).reverse();
+  const missing = entries.filter(([,s]) => ["缺资源","缺文件","失败","待补"].includes(s));
+  const chip = ([n,s]) => `<span class="follow-chip" data-state="${escapeHtml(s)}">${escapeHtml(n)} · ${escapeHtml(s)}</span>`;
+  return `<div class="follow-overview">
+    <span>${sub.policy?.engine === "builtin" ? "内置 BT" : "qB"} · ${escapeHtml([sub.policy?.quality ? sub.policy.quality+"p" : "", sub.policy?.language ? sub.policy.language+"体" : "", sub.policy?.cross ? "跨组优选" : ""].filter(Boolean).join(" · ") || "自动选种")}</span>
+    <span>${sub.enabled && $("#libAutoFollow")?.checked ? "检查间隔 "+Number(sub.interval || 360)+" 分钟" : "自动检查已暂停"}</span>
+    ${missing.length ? `<strong>待处理 ${missing.length} 集</strong>` : ""}
+    <button class="pc-btn pc-text" type="button" data-policy="${sub.id}">追番偏好</button>
+  </div>
+  ${entries.length ? `<div class="follow-strip">${entries.slice(0,5).map(chip).join("")}
+    <button class="pc-btn pc-text" type="button" data-episodes="${sub.id}">全部 ${entries.length} 集</button></div>` : ""}`;
+}
+
+function followDialog(title, body) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "follow-dialog";
+  dialog.innerHTML = `<header><strong>${escapeHtml(title)}</strong><button type="button" aria-label="关闭" class="pc-btn pc-text">×</button></header>${body}`;
+  document.body.append(dialog);
+  dialog.querySelector("header button").onclick = () => dialog.close();
+  dialog.onclose = () => dialog.remove();
+  dialog.showModal();
+  return dialog;
+}
+
+function openFollowOptions(sub, episodes) {
+  if (episodes) {
+    const dialog = followDialog(sub.anime_name || sub.keyword, '<label><input type="checkbox"> 只看待处理</label><div class="follow-strip"></div>');
+    const check = dialog.querySelector("input");
+    const draw = () => {
+      dialog.querySelector(".follow-strip").innerHTML = Object.entries(sub.episodes)
+        .filter(([,s]) => !check.checked || ["缺资源","缺文件","失败","待补"].includes(s))
+        .map(([n,s]) => `<span class="follow-chip" data-state="${escapeHtml(s)}">${escapeHtml(n)} · ${escapeHtml(s)}</span>`).join("") || "没有待处理的集数";
+    };
+    check.onchange = draw;
+    draw();
+    return;
+  }
+  const p = sub.policy || {};
+  const select = (name, text, entries) => `<label>${text}<select name="${name}">${entries.map(([v,t]) => `<option value="${v}" ${v === p[name] ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
+  const flags = {cross:"跨字幕组选种", fallback:"失败或持续停滞时换源", adaptive:"动态检查频率", notify:"Windows 系统通知", probe:"测速（种子文件响应）", server:"媒体服务器命名 S01E01", upgrade:"自动升级已入库版本（保留旧文件）"};
+  const dialog = followDialog("追番偏好 · " + (sub.anime_name || sub.keyword), `<form>
+    <div class="follow-fields">
+      ${select("mode","下载范围",[["","跟随全局"],["latest","仅最新一集"],["new","订阅后新集"],["season","整季补齐"]])}
+      ${select("engine","下载器",[["qb","qBittorrent"],["builtin","内置 BT · 单文件"]])}
+      ${select("quality","画质优先",[["","不限"],["720","720p"],["1080","1080p"],["2160","2160p"]])}
+      ${select("language","字幕优先",[["","不限"],["简","简体中文"],["繁","繁体中文"]])}
+      <label>等待优选版本（小时）<input type="number" name="wait" min="0" max="72" required value="${Number(p.wait || 0)}"></label>
+      <label>字幕组优先顺序<input name="groups" maxlength="300" value="${escapeHtml(p.groups || "")}" placeholder="组名用逗号分开"></label>
+    </div>
+    <p>等待从首次发现该集开始，填 0 立即选种。指定过字幕组时，打开跨组选种才能换到其他组。</p>
+    <div class="follow-flags">${Object.entries(flags).map(([k,v]) => `<label><input type="checkbox" name="${k}" ${p[k]?"checked":""}>${v}</label>`).join("")}</div>
+    <p>动态检查间隔为 30 分钟、2 小时或 12 小时。升级只处理能对比来源的单集，旧版仍占磁盘空间。内置 BT 需安装 libtorrent，MP4 / WebM 可试播。</p>
+    <label>附加 RSS 源 · 每行一个，最多 5 个<textarea name="feeds" rows="3" placeholder="https://example.org/rss?q={keyword}">${escapeHtml(p.feeds || "")}</textarea></label>
+    <p>使用带 .torrent 附件的公开 HTTPS 订阅源。请勿填写带账号密钥的链接。</p>
+    <footer><span role="status"></span><button class="primary-button">保存偏好</button></footer></form>`);
+  const form = dialog.querySelector("form");
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const policy = Object.fromEntries(new FormData(form));
+    for (const key of Object.keys(flags)) policy[key] = form.elements[key].checked;
+    policy.wait = Number(policy.wait);
+    const button = form.querySelector("button");
+    button.disabled = true;
+    try {
+      await api("/api/offline/subscribe",{method:"POST",body:JSON.stringify({id:sub.id,policy})});
+      dialog.close();
+      await loadLibrarySubs();
+      toast("追番偏好已保存");
+    } catch (error) {
+      form.querySelector('[role="status"]').textContent = error.message;
+      button.disabled = false;
+    }
+  };
+}
+
 function renderLibrarySubs() {
   const host = $("#libSubList");
   if (!host) return;
@@ -727,6 +804,7 @@ function renderLibrarySubs() {
       <div class="lib-sub-info">
         <b>${escapeHtml(sub.anime_name || `番剧 ${sub.anime_id}`)}</b>
         <small>${escapeHtml(bits.join(" · "))}</small>
+        ${libEpisodeStrip(sub)}
         <details>
           <summary>资源首集编号 · ${sub.resource_first || "自动"}</summary>
           <form class="lib-sub-number" data-id="${sub.id}">
@@ -1538,6 +1616,16 @@ function initLibraryView() {
     if (remove) libDelete(Number(remove.dataset.id));
   });
   $("#libDownloads")?.addEventListener("click", (event) => {
+    const stream = event.target.closest("[data-stream-job]");
+    if (stream) {
+      const dialog = followDialog("边下边播", '<video controls autoplay></video><p>缓冲中，请等待下载。若无法播放，请在入库后重试。</p>');
+      const video = dialog.querySelector("video");
+      video.src = "/api/offline/preview-stream?id=" + Number(stream.dataset.streamJob);
+      video.onplaying = () => { dialog.querySelector("p").hidden = true; };
+      video.onerror = () => { dialog.querySelector("p").hidden = false; };
+      dialog.addEventListener("close", () => { video.removeAttribute("src"); video.load(); });
+      return;
+    }
     const task = event.target.closest("[data-lib-task]");
     if (task) { libTaskAction(task.dataset.libTask, task.dataset.action); return; }
     const retry = event.target.closest("[data-lib-retry]");
@@ -1564,6 +1652,12 @@ function initLibraryView() {
     finally { button.disabled = false; }
   });
   $("#libSubList")?.addEventListener("click", (event) => {
+    const option = event.target.closest("[data-policy],[data-episodes]");
+    if (option) {
+      const sub = librarySidebar.subs.find(row => row.id === Number(option.dataset.policy || option.dataset.episodes));
+      if (sub) openFollowOptions(sub, Boolean(option.dataset.episodes));
+      return;
+    }
     const remove = event.target.closest(".lib-sub-delete");
     if (remove) { libDeleteSub(remove.dataset.id); return; }
   });

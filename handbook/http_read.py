@@ -248,6 +248,12 @@ class ReadRoutes:
                 if anime_id <= 0:
                     raise ValueError("番剧 ID 无效")
                 self.send_json(OfflineService(self.database).state(anime_id))
+            elif path == "/api/offline/preview-stream":
+                from .builtin_bt import Builtin
+                job = OfflineService(self.database).store.job(int(query.get("id", ["0"])[0]))
+                if not job or job["source_kind"] != "builtin" or job["status"] not in ("queued", "downloading"):
+                    raise ValueError("请在内置下载任务进行时预览")
+                Builtin(job["save_path"]).stream(self, job["torrent_hash"])
             elif path == "/api/offline/subscriptions":
                 raw = query.get("anime_id", [""])[0]
                 anime_id = int(raw) if str(raw).isdigit() and int(raw) > 0 else None

@@ -4209,7 +4209,7 @@ dialog::backdrop {
   background: linear-gradient(rgb(8 14 24 / .65), rgb(8 14 24 / .2) 55%, transparent);
 }
 .schedule-card .poster-score {
-  top: 11px;
+  top: 10px;
   bottom: auto;
   right: 12px;
   display: inline-flex;
@@ -4301,7 +4301,7 @@ dialog::backdrop {
 }.schedule-dialog .modal-frame{padding:32px}.schedule-years{max-height:58vh;overflow:auto;padding:0 5px 10px}.schedule-years section h3{margin:22px 0 12px;color:var(--green-700);font-size:15px}.schedule-years section>div{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}.schedule-years button{padding:13px;border:1px solid var(--line);background:var(--green-50);border-radius:12px;cursor:pointer;font:inherit;color:var(--green-950)}.schedule-years button.active{background:var(--green-700);color:white;border-color:transparent}.schedule-field-title{font-size:13px;font-weight:700;color:var(--green-700);margin:27px 0 13px}.schedule-sort-options,.schedule-status-options{display:flex;flex-wrap:wrap;gap:9px}.schedule-sort-options label,.schedule-status-options label{position:relative;cursor:pointer}.schedule-sort-options input,.schedule-status-options input{position:absolute;opacity:0;width:1px;height:1px}.schedule-sort-options span,.schedule-status-options span{display:block;padding:10px 15px;border:1px solid var(--line);border-radius:11px;color:var(--muted);background:var(--green-50);font-size:13px}.schedule-sort-options input:checked+span,.schedule-status-options input:checked+span{background:var(--green-700);color:white;border-color:transparent}.schedule-status-options input:focus-visible+span,.schedule-sort-options input:focus-visible+span{outline:2px solid var(--green-700);outline-offset:3px}.schedule-uncollected{display:flex;gap:10px;align-items:center;margin-top:22px;font-size:13px}.schedule-filter-note,.schedule-settings-note{font-size:12px;line-height:1.8;color:var(--muted);margin-top:18px}.schedule-settings-note{padding:15px;border-radius:12px;background:var(--green-50)}
 .schedule-detail-time{display:inline-block;margin:5px 0 12px;padding:9px 14px;background:var(--green-50);border-radius:9px;color:var(--green-700);font-weight:700}.schedule-detail-facts{display:flex;gap:15px;flex-wrap:wrap;color:var(--muted);font-size:12px}.schedule-detail-links{display:flex;gap:12px;flex-wrap:wrap;margin:24px 0;font-size:13px}.schedule-detail-links a{color:var(--green-700)}#scheduleDetail>p:not(.eyebrow){max-height:35vh;overflow:auto;white-space:pre-wrap;font-size:14px;line-height:1.9;color:var(--muted)}
 @media(max-width:1050px){.schedule-week{grid-template-columns:repeat(4,minmax(0,1fr))}.schedule-grid{--card-gap:14px;grid-template-columns:repeat(auto-fill,minmax(172px,1fr))}}
-@media(max-width:650px){.schedule-toolbar{align-items:start;flex-direction:column}.schedule-toolbar-right{width:100%;gap:8px}.schedule-toolbar-right input{min-width:0;width:100%}.schedule-toolbar-right button{white-space:nowrap;font-size:12px}.schedule-season strong{font-size:23px}.schedule-week{padding:5px;gap:3px}.schedule-week button{min-height:68px}.schedule-week button span{font-size:10px}.schedule-grid{grid-template-columns:repeat(2,minmax(0,1fr));--card-gap:12px}.schedule-card .card-body{padding:11px 11px 12px}.schedule-card .card-title{font-size:13px;min-height:2.9em}.schedule-airtime{font-size:12px;padding:24px 11px 10px}.schedule-card-footer{font-size:10px;padding-top:8px;min-height:20px}.schedule-meta-row{gap:6px}.schedule-card-meta{font-size:10.5px}.schedule-card-release{font-size:10px}.schedule-card-votes{font-size:10px}.schedule-collection-badge{font-size:11.5px;left:10px;top:8px}.schedule-card .poster-score{font-size:15px;top:9px;right:10px}.schedule-dialog .modal-frame{padding:24px}}
+@media(max-width:650px){.schedule-toolbar{align-items:start;flex-direction:column}.schedule-toolbar-right{width:100%;gap:8px}.schedule-toolbar-right input{min-width:0;width:100%}.schedule-toolbar-right button{white-space:nowrap;font-size:12px}.schedule-season strong{font-size:23px}.schedule-week{padding:5px;gap:3px}.schedule-week button{min-height:68px}.schedule-week button span{font-size:10px}.schedule-grid{grid-template-columns:repeat(2,minmax(0,1fr));--card-gap:12px}.schedule-card .card-body{padding:11px 11px 12px}.schedule-card .card-title{font-size:13px;min-height:2.9em}.schedule-airtime{font-size:12px;padding:24px 11px 10px}.schedule-card-footer{font-size:10px;padding-top:8px;min-height:20px}.schedule-meta-row{gap:6px}.schedule-card-meta{font-size:10.5px}.schedule-card-release{font-size:10px}.schedule-card-votes{font-size:10px}.schedule-collection-badge{font-size:11.5px;left:10px;top:8px}.schedule-card .poster-score{font-size:15px;top:8px;right:10px}.schedule-dialog .modal-frame{padding:24px}}
 
 /* Keep a small gap between the weekday selector and its cards/notice. */
 #scheduleWeek{margin-bottom:18px}
@@ -8275,4 +8275,50 @@ body.quick-window .quick-record-dialog textarea {
   :root[data-collection-layout="compact"] #collectionView .category-tabs { margin-top: 3px; }
   :root[data-collection-layout="compact"] #categoryTabs .category-tab { padding-block: 6px 7px; }
   :root[data-collection-layout="compact"] #collectionView .collection-toolbar { margin: 6px 0 9px; }
+}
+
+/* 订阅面板 */
+.lib-sub-list .lib-sub-item { padding: 16px; align-items: flex-start; gap: 14px; }
+.lib-sub-list .lib-sub-cover { width: 68px; border-radius: 10px; }
+.lib-sub-list .lib-sub-info { gap: 7px; overflow-wrap: anywhere; }
+.lib-sub-list .lib-sub-info b { font-size: 16px; }
+.lib-sub-list .lib-sub-info small, .lib-sub-info summary { font-size: 13px; }
+.lib-sub-info summary { cursor: pointer; color: var(--muted); }
+.follow-overview, .follow-strip, .follow-dialog header, .follow-dialog footer {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+}
+.follow-overview { font-size: 13px; color: var(--muted); }
+.follow-overview strong { color: #b35c31; }
+.follow-strip { gap: 6px; margin: 6px 0; }
+.follow-chip { font-size: 13px; border-radius: 7px; padding: 5px 9px; background: rgb(var(--theme-rgb) / .09); }
+.follow-chip[data-state="已入库"] { background: #e0f3e8; color: #246044; }
+.follow-chip:is([data-state="失败"],[data-state="缺资源"],[data-state="缺文件"],[data-state="待补"]) { background: #fff0df; color: #984817; }
+dialog.follow-dialog {
+  width: min(620px, 94vw); max-height: 88dvh; overflow: auto; border: none;
+  border-radius: 20px; padding: clamp(16px, 3vw, 30px); color: var(--ink); background: var(--surface);
+}
+.follow-dialog::backdrop { background: rgb(10 20 30 / .55); }
+.follow-dialog header, .follow-dialog footer { justify-content: space-between; font-size: 19px; }
+.follow-dialog header { margin-bottom: 18px; }
+.follow-dialog footer { border-top: 1px solid rgb(var(--theme-rgb) / .16); padding-top: 14px; font-size: 14px; }
+.follow-dialog header button { font-size: 22px; }
+.follow-fields, .follow-flags { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(220px,100%),1fr)); gap: 12px 16px; }
+.follow-dialog :is(label,p) { font-size: 14px; line-height: 1.65; }
+.follow-dialog p { color: var(--muted); margin: 12px 0 18px; }
+.follow-dialog :is(input:not([type="checkbox"]),select,textarea), .lib-sub-number input {
+  display: block; width: 100%; margin-top: 4px; font: inherit; border-radius: 9px; padding: 8px;
+  border: 1px solid rgb(var(--theme-rgb) / .25); color: inherit; background: rgb(var(--theme-rgb) / .04);
+}
+.lib-sub-number input { width: 90px; display: inline-block; }
+.follow-flags label { display: flex; gap: 6px; align-items: center; }
+.follow-flags label:last-child { grid-column: 1/-1; }
+.follow-dialog video { width: 100%; background: #111; }
+.schedule-follow-wrap { position: relative; min-width: 0; }
+.schedule-follow-wrap .schedule-card { width: 100%; height: 100%; padding-bottom: 42px; }
+.schedule-follow { position: absolute; left: 12px; bottom: 10px; border-radius: 8px; padding: 5px 12px;
+  background: rgb(var(--theme-rgb) / .12); color: inherit; font-size: 13px; font-weight: bold; }
+@media(max-width: 660px) {
+  .lib-sub-list .lib-sub-item { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; padding: 12px; }
+  .lib-sub-list .lib-sub-info { grid-column: 1/-1; grid-row: 2; }
+  .lib-sub-list .lib-sub-cover { width: 42px; }
 }
