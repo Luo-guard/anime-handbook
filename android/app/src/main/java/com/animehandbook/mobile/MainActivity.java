@@ -24,7 +24,10 @@ public class MainActivity extends Activity {
   private WebView web;
   private MobilePlayerHost player;
   private File stateFile;
-  private final Object stateLock = new Object();
+  private static final Object stateLock = new Object();
+  private static long localRevision;
+  private static String generation;
+  private static android.database.sqlite.SQLiteDatabase watchJournal;
   private android.content.SharedPreferences prefs;
   private static final long AUTO_SYNC_INTERVAL_MS = 30L * 60L * 1000L;
   private static final int MAX_ACCOUNT_BYTES = 64 * 1024 * 1024;
@@ -43,6 +46,10 @@ public class MainActivity extends Activity {
     super.onCreate(savedInstanceState);
     prefs = getSharedPreferences("webdav", MODE_PRIVATE);
     stateFile = new File(getFilesDir(), "account-state.json");
+    synchronized(stateLock){
+      if(watchJournal==null)watchJournal = openOrCreateDatabase("watch-changes.db", MODE_PRIVATE, null);
+      watchJournal.execSQL("CREATE TABLE IF NOT EXISTS changes (seq INTEGER PRIMARY KEY, generation TEXT NOT NULL, patch TEXT NOT NULL)");
+    }
     web = new WebView(this);
     web.getSettings().setJavaScriptEnabled(true);
     web.getSettings().setDomStorageEnabled(true);
@@ -133,14 +140,54 @@ public class MainActivity extends Activity {
 
   private String readState() { synchronized (stateLock) { return readStateLocked(); } }
   private String readStateLocked() {
-    if (!stateFile.isFile() && !new File(stateFile.getPath()+".bak").isFile()) return "{\"format\":1,\"exported_at\":\"\",\"tables\":{\"anime\":[],\"events\":[],\"settings\":[],\"custom_collections\":[],\"custom_collection_items\":[],\"ranking_boards\":[],\"ranking_templates\":[],\"ranking_tiers\":[],\"ranking_items\":[]}}";
-    try { return StreamIO.readText(new android.util.AtomicFile(stateFile).openRead(), MAX_ACCOUNT_BYTES); }
-    catch (IOException error) { return "{}"; }
+    try {
+      boolean exists=stateFile.isFile() || new File(stateFile.getPath()+".bak").isFile();
+      String raw=exists ? StreamIO.readText(new android.util.AtomicFile(stateFile).openRead(), MAX_ACCOUNT_BYTES) : "{\"format\":1,\"exported_at\":\"\",\"tables\":{\"anime\":[],\"events\":[],\"settings\":[],\"custom_collections\":[],\"custom_collection_items\":[],\"ranking_boards\":[],\"ranking_templates\":[],\"ranking_tiers\":[],\"ranking_items\":[]}}";
+      JSONObject snapshot=new JSONObject(raw);
+      snapshot.getJSONObject("tables");
+      String base=snapshot.optString("_local_generation","legacy");
+      snapshot.remove("_local_generation");
+      int count=0;
+      try(android.database.Cursor cursor=watchJournal.rawQuery(
+          "SELECT patch FROM changes WHERE generation=? ORDER BY seq",new String[]{base})){
+        while(cursor.moveToNext()){
+          WatchChange.apply(snapshot,new JSONObject(cursor.getString(0)));
+          count++;
+        }
+      }
+      String value=snapshot.toString();
+      generation=base;
+      if(count>=64){
+        long revision=localRevision;
+        try{writeStateLocked(value);localRevision=revision;}
+        catch(IOException ignored){/* The committed changes can be read again. */}
+      }
+      return value;
+    }catch(Exception error){throw new IllegalStateException("无法读取本机记录",error);}
   }
-  private void writeState(String value) throws IOException { synchronized (stateLock) { writeStateLocked(value); } }
+
   private void writeStateLocked(String value) throws IOException {
-    android.util.AtomicFile file=new android.util.AtomicFile(stateFile);FileOutputStream out=null;
-    try{out=file.startWrite();out.write(value.getBytes(StandardCharsets.UTF_8));file.finishWrite(out);}catch(IOException error){if(out!=null)file.failWrite(out);throw error;}
+    String next=java.util.UUID.randomUUID().toString();
+    byte[] bytes;
+    try{
+      JSONObject snapshot=new JSONObject(value);
+      snapshot.getJSONObject("tables");
+      snapshot.put("_local_generation",next);
+      bytes=snapshot.toString().getBytes(StandardCharsets.UTF_8);
+    }catch(org.json.JSONException error){throw new IOException(error);}
+    if(bytes.length>MAX_ACCOUNT_BYTES)throw new IOException("本机数据超过大小限制");
+    android.util.AtomicFile file=new android.util.AtomicFile(stateFile);
+    FileOutputStream out=null;
+    try{
+      out=file.startWrite();
+      out.write(bytes);
+      file.finishWrite(out);
+    }catch(IOException error){if(out!=null)file.failWrite(out);throw error;}
+    generation=next;
+    localRevision++;
+    // A crash between checkpoint and cleanup leaves old rows safely ignored.
+    try{watchJournal.delete("changes","generation<>?",new String[]{next});}
+    catch(android.database.SQLException ignored){}
   }
   // A network response may only replace the snapshot it started from.
   private boolean acceptRemote(String base, String incoming) throws Exception {
@@ -232,7 +279,35 @@ public class MainActivity extends Activity {
   class Bridge {
     @JavascriptInterface public String config() { try { JSONObject data = new JSONObject(); data.put("url", prefs.getString("url", "https://dav.jianguoyun.com/dav/")); data.put("username", prefs.getString("username", "")); data.put("account", prefs.getString("account", "")); data.put("passwordSet", !prefs.getString("password", "").isEmpty()); data.put("autoSync", prefs.getBoolean("auto_sync", true)); return data.toString(); } catch(Exception e) { return "{}"; } }
     @JavascriptInterface public String version() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception missing) { return ""; } }
-    @JavascriptInterface public String state() { return readState(); }
+    private long displayedRevision=-1;
+    @JavascriptInterface public String state() {
+      synchronized(stateLock){
+        String result=readStateLocked();
+        displayedRevision=localRevision;
+        return result;
+      }
+    }
+    @JavascriptInterface public boolean saveWatch(String raw) {
+      synchronized(stateLock){
+        if(displayedRevision!=localRevision || generation==null || raw==null || raw.length()>=128000)return false;
+        try{
+          WatchChange.validate(new JSONObject(raw));
+          watchJournal.execSQL("INSERT INTO changes(generation,patch) VALUES(?,?)",new Object[]{generation,raw});
+          displayedRevision=++localRevision;
+          return true;
+        }catch(Exception error){return false;}
+      }
+    }
+    @JavascriptInterface public boolean saveSnapshot(String value) {
+      synchronized(stateLock){
+        if(displayedRevision!=localRevision)return false;
+        try{
+          writeStateLocked(value);
+          displayedRevision=localRevision;
+          return true;
+        }catch(Exception error){return false;}
+      }
+    }
     @JavascriptInterface public boolean saveState(String value, String expected) {
       synchronized(stateLock){try{new JSONObject(value).getJSONObject("tables");if(expected==null||!digest(expected).equals(digest(readStateLocked())))return false;writeStateLocked(value);return true;}catch(Exception error){return false;}}
     }

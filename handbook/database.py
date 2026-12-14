@@ -2905,7 +2905,30 @@ class HandbookDB:
                     cursor = date(cursor.year + 1, 1, 1)
         return [groups[key] for key in sorted(groups)]
 
-    def stats(self) -> dict[str, Any]:
+    def remember_airing_inputs(self, revision: int, animes: list[dict[str, Any]]) -> None:
+        # 仅保留计算播出所需的数据，不保留整份收藏、集名或带时间的计算结果。
+        rows = [
+            ({key: item.get(key) for key in ("id", "name", "name_cn", "display_name", "air_date", "episode_count")},
+             [(ep["sort"], ep["airdate"]) for ep in item["episodes"] if ep["type"] == 0])
+            for item in animes
+        ]
+        with self._revision_lock:
+            if self._state.revision == revision:
+                self._airing_inputs = (revision, rows)
+
+    def airing_inputs(self, revision: int) -> list[dict[str, Any]]:
+        # 每个请求使用新的字典，AS 和周表附加的字段不能污染下一次刷新。
+        cached = getattr(self, "_airing_inputs", None)
+        if cached is None or cached[0] != revision:
+            items = self.list_anime()
+            self.remember_airing_inputs(revision, items)
+            return items
+        return [
+            {**item, "episodes": [{"sort": number, "airdate": day} for number, day in episodes]}
+            for item, episodes in cached[1]
+        ]
+
+    def stats(self, *, collection: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         settings = self.get_settings()
         hide_customized = bool(
             settings.get("hide_custom_collection_items_from_builtin", True)
@@ -2941,31 +2964,34 @@ class HandbookDB:
                     """
                 )
             }
-            total_watched = 0
-            # 只把“确有观看记录”的番剧取回来；观看为空的番剧旧逻辑也计 0，
-            # 但旧实现要为它们展开整份剧集 JSON，是这里最大的开销。
-            for row in db.execute(
-                """
-                SELECT watched_episodes, episodes, episode_count
-                FROM anime
-                WHERE active = 1
-                  AND COALESCE(json_valid(watched_episodes), 0) = 1
-                  AND json_array_length(watched_episodes) > 0
-                """
-            ):
-                watched = json_list(row["watched_episodes"])
-                if not watched:
-                    continue
-                episodes = normalize_episodes(json_list(row["episodes"]))
-                if not episodes and row["episode_count"]:
-                    episodes = generated_episodes(int(row["episode_count"] or 0))
-                total_watched += len(
-                    normalize_watched_keys(
-                        watched,
-                        episodes,
-                        int(row["episode_count"] or 0),
+            if collection is not None:
+                total_watched = sum(item["watched_count"] for item in collection)
+            else:
+                total_watched = 0
+                # 只把“确有观看记录”的番剧取回来；观看为空的番剧旧逻辑也计 0，
+                # 但旧实现要为它们展开整份剧集 JSON，是这里最大的开销。
+                for row in db.execute(
+                    """
+                    SELECT watched_episodes, episodes, episode_count
+                    FROM anime
+                    WHERE active = 1
+                      AND COALESCE(json_valid(watched_episodes), 0) = 1
+                      AND json_array_length(watched_episodes) > 0
+                    """
+                ):
+                    watched = json_list(row["watched_episodes"])
+                    if not watched:
+                        continue
+                    episodes = normalize_episodes(json_list(row["episodes"]))
+                    if not episodes and row["episode_count"]:
+                        episodes = generated_episodes(int(row["episode_count"] or 0))
+                    total_watched += len(
+                        normalize_watched_keys(
+                            watched,
+                            episodes,
+                            int(row["episode_count"] or 0),
+                        )
                     )
-                )
             today_episodes = 0
             # “今天”的判定下推到 SQL：先给一个能走 created_at 索引的宽区间，
             # 再用 julianday 精确比较，兼容云端 Z 结尾与其他时区偏移的记录。

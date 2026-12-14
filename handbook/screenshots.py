@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
+import tempfile
+import threading
 import re
 from datetime import datetime
 from pathlib import Path
@@ -175,11 +178,56 @@ def image_path(asset_root: Path, relative: str) -> Path | None:
     return _resolve(asset_root, relative)
 
 
+# 共享桌面和手机的缩略图。限制同时解码的原图数量，避免一屏 4K 截图同时展开。
+_THUMB_WIDTH = 520
+_thumbnail_slots = threading.BoundedSemaphore(2)
+
+
+def _thumbnail_path(asset_root: Path, source: Path) -> Path:
+    stamp = source.stat().st_mtime_ns
+    key = hashlib.sha1(f"{source}|{stamp}|{_THUMB_WIDTH}".encode()).hexdigest()[:20]
+    return Path(asset_root) / "cache" / "thumbs" / f"{key}.jpg"
+
+
+def thumbnail(asset_root: Path, source: Path) -> Path:
+    target = _thumbnail_path(asset_root, source)
+    if target.is_file():
+        return target
+    from PIL import Image, ImageOps
+
+    with _thumbnail_slots:
+        if target.is_file():
+            return target
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with Image.open(source) as image:
+            image.thumbnail((_THUMB_WIDTH, _THUMB_WIDTH * 2), Image.Resampling.LANCZOS)
+            preview = ImageOps.exif_transpose(image).convert("RGB")
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+            tmp = Path(temp.name)
+        try:
+            preview.save(tmp, "JPEG", quality=78, optimize=True)
+            if target != _thumbnail_path(asset_root, source):
+                raise OSError("截图已更新")
+            tmp.replace(target)
+        finally:
+            tmp.unlink(missing_ok=True)
+    return target
+
+
+def _remove_image(asset_root: Path, target: Path) -> None:
+    cached = _thumbnail_path(asset_root, target)
+    target.unlink()
+    try:
+        cached.unlink(missing_ok=True)
+    except OSError:
+        pass  # 缓存清理失败不应把成功删除的原图报为失败。
+
+
 def delete_image(asset_root: Path, relative: str) -> dict[str, Any]:
     target = _resolve(asset_root, relative)
     if not target:
         raise ValueError("找不到这张截图")
-    target.unlink()
+    _remove_image(asset_root, target)
     # 这组的最后一张删完就把空文件夹一起收掉，截图库里不留空壳。
     try:
         if not any(target.parent.iterdir()):
@@ -211,7 +259,7 @@ def delete_images(asset_root: Path, relatives: list[Any]) -> dict[str, Any]:
             continue
         parents.add(target.parent)
         try:
-            target.unlink()
+            _remove_image(asset_root, target)
             deleted.append(relative)
         except OSError as error:
             failed.append({"relative": relative, "error": str(error)})

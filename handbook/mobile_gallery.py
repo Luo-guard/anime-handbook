@@ -33,8 +33,6 @@ DEFAULT_PORT = 43128
 # 回环专用端口（给本机调试和 Tailscale Funnel 转发用）。不用 43128：
 # 那个端口有可能被别的程序先占（实测 Edge 就监听在上面），Funnel 会转到错的服务。
 LOCAL_PORT = 43129
-THUMB_WIDTH = 520
-THUMB_QUALITY = 78
 _SERVERS: list[ThreadingHTTPServer] = []
 _LOCK = threading.Lock()
 
@@ -175,27 +173,6 @@ def _cache_dir(asset_root: Path, name: str) -> Path:
     path = Path(asset_root) / "cache" / name
     path.mkdir(parents=True, exist_ok=True)
     return path
-
-
-def _thumb(asset_root: Path, source: Path) -> Path:
-    """按「路径 + 修改时间 + 宽度」缓存缩略图；手机加载 10MB 的原图会卡。"""
-    try:
-        stamp = source.stat().st_mtime_ns
-    except OSError:
-        stamp = 0
-    key = hashlib.sha1(f"{source}|{stamp}|{THUMB_WIDTH}".encode("utf-8")).hexdigest()[:20]
-    target = _cache_dir(asset_root, "thumbs") / f"{key}.jpg"
-    if target.is_file():
-        return target
-    from PIL import Image
-
-    with Image.open(source) as image:
-        image = image.convert("RGB")
-        ratio = THUMB_WIDTH / float(image.width or 1)
-        if ratio < 1:
-            image = image.resize((THUMB_WIDTH, max(1, int(image.height * ratio))), Image.LANCZOS)
-        image.save(target, "JPEG", quality=THUMB_QUALITY, optimize=True)
-    return target
 
 
 def _zip_group(asset_root: Path, folder: str) -> Path:
@@ -571,7 +548,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if not target:
                     self._json({"ok": False, "message": "找不到这张截图"}, 404)
                     return
-                self._file(_thumb(root, target))
+                self._file(screenshot_tools.thumbnail(root, target))
                 return
             if route == "img":
                 target = screenshot_tools.image_path(root, unquote(query.get("p", [""])[0]))

@@ -1,10 +1,13 @@
 function collectionCardProgress(anime) {
-  const total = episodeTotal(anime);
+  const rows = anime.episode_rows;
+  const total = rows ? rows.length : episodeTotal(anime);
   const watched = Number(anime.watched_count || 0);
-  if (state.settings.collection_exclude_oped_enabled === false || !Array.isArray(anime.episodes)) {
+  if (state.settings.collection_exclude_oped_enabled === false || (!rows && !Array.isArray(anime.episodes))) {
     return {total, watched, known: total > 0};
   }
-  const oped = anime.episodes.filter(episode => [2, 3].includes(Number(episode.type)));
+  const oped = rows
+    ? rows.filter(row => row[1] === 2 || row[1] === 3).map(row => ({key:row[0]}))
+    : anime.episodes.filter(episode => [2, 3].includes(Number(episode.type)));
   if (!oped.length) return {total, watched, known: total > 0};
   const watchedKeys = new Set((anime.watched_episode_keys || anime.watched_episodes || []).map(String));
   const watchedOped = oped.filter(episode => watchedKeys.has(String(episode.key))
@@ -108,33 +111,49 @@ const HandbookCollectionGrid = (() => {
       } catch (error) { toast(error.message,"error"); renderCollection(); }
     });
   }
+  const pending = new WeakMap();
   function update(grid, items) {
+    if (pending.has(grid)) {
+      cancelAnimationFrame(pending.get(grid));
+      pending.delete(grid);
+    }
     bind(grid);
     const wanted = new Set(items.map(item => String(item.id)));
     const old = new Map([...grid.children].map(node => [node.dataset.animeId, node]));
     for (const [id, node] of old) if (!wanted.has(id)) node.remove();
     let cursor = grid.firstElementChild;
     const template = document.createElement("template");
-    for (const item of items) {
-      const html = animeCard(item), id = String(item.id);
-      let node = old.get(id);
-      if (!node || markup.get(node) !== html) {
-        template.innerHTML = html.trim();
-        const fresh = template.content.firstElementChild;
-        markup.set(fresh, html);
-        if (node) { if (cursor === node) cursor = fresh; node.replaceWith(fresh); }
-        node = fresh;
+    // The drag handler persists every ID from the DOM. Always finish custom
+    // order synchronously. Also reconcile previously visible cards immediately.
+    const batch = items.length > 96 && collectionSortMode() !== "custom";
+    let index = 0;
+    function renderBatch() {
+      pending.delete(grid);
+      const limit = index + 48;
+      while (index < items.length && (!batch || cursor || index < limit)) {
+        const item = items[index++];
+        const html = animeCard(item), id = String(item.id);
+        let node = old.get(id);
+        if (!node || markup.get(node) !== html) {
+          template.innerHTML = html.trim();
+          const fresh = template.content.firstElementChild;
+          markup.set(fresh, html);
+          if (node) { if (cursor === node) cursor = fresh; node.replaceWith(fresh); }
+          node = fresh;
+        }
+        // Reusing a card must not permanently hide a cover that failed while
+        // offline. Retry failed images as the old full rebuild did; retain good ones.
+        const image = node.querySelector("img");
+        if (image?.style.display === "none" && image.complete && navigator.onLine !== false) {
+          image.style.display = "";
+          image.src = image.getAttribute("src");
+        }
+        if (node === cursor) cursor = cursor.nextElementSibling;
+        else grid.insertBefore(node, cursor);
       }
-      // Reusing a card must not permanently hide a cover that failed while
-      // offline. Retry failed images as the old full rebuild did; retain good ones.
-      const image = node.querySelector("img");
-      if (image?.style.display === "none" && image.complete && navigator.onLine !== false) {
-        image.style.display = "";
-        image.src = image.getAttribute("src");
-      }
-      if (node === cursor) cursor = cursor.nextElementSibling;
-      else grid.insertBefore(node, cursor);
+      if (index < items.length) pending.set(grid, requestAnimationFrame(renderBatch));
     }
+    renderBatch();
   }
   return {update};
 })();

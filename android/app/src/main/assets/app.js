@@ -1,5 +1,12 @@
 const native = window.AndroidHandbook; let pcAutoTried=false; const app=document.querySelector('#app'); let page='home', category=1, selected=null;
-let persistedState=native.state(),state=JSON.parse(persistedState); const tables=()=>state.tables||(state.tables={anime:[],events:[],settings:[],custom_collections:[],custom_collection_items:[],ranking_boards:[],ranking_templates:[],ranking_tiers:[],ranking_items:[]});
+let persistedState,state;
+function reloadState(){
+ const snapshot=native.state();
+ state=JSON.parse(snapshot);
+ persistedState=typeof native.saveWatch==="function"?null:snapshot;
+}
+reloadState();
+const tables=()=>state.tables||(state.tables={anime:[],events:[],settings:[],custom_collections:[],custom_collection_items:[],ranking_boards:[],ranking_templates:[],ranking_tiers:[],ranking_items:[]});
 const ICON={
  play:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.2v13.6c0 .8.9 1.3 1.6.9l10.4-6.8c.6-.4.6-1.4 0-1.8L9.6 4.3C8.9 3.9 8 4.4 8 5.2z"/></svg>',
  rule:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M14.9 9.1l-1.7 4.1-4.1 1.7 1.7-4.1 4.1-1.7z"/></svg>',
@@ -16,12 +23,20 @@ const ICON={
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); const name=a=>a.name_cn||a.name||(a.id?`Bangumi #${a.id}`:'未关联番剧');
 function recordIdentity(){const bytes=crypto.getRandomValues(new Uint8Array(16));return {record_uid:Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join(''),updated_at:nowIso()}}
 function nowIso(){const d=new Date(),p=n=>String(n).padStart(2,'0'),minutes=-d.getTimezoneOffset(),sign=minutes>=0?'+':'-',offset=Math.abs(minutes);return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${sign}${p(Math.floor(offset/60))}:${p(offset%60)}`}
-function formatTime(value){const d=new Date(value);return Number.isNaN(d.getTime())?String(value||''):new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(d).replace(/\//g,'-')}
-function save(){
+const recordTimeFormat=new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+function formatTime(value, timestamp){const d=new Date(timestamp ?? value);return Number.isNaN(d.getTime())?String(value||''):recordTimeFormat.format(d).replace(/\//g,'-')}
+function save(watchPatch){
  state.exported_at=nowIso();
- const snapshot=JSON.stringify(state);
- if(native.saveState(snapshot,persistedState)===true){persistedState=snapshot;return true}
- persistedState=native.state();state=JSON.parse(persistedState);
+ if(typeof native.saveWatch==="function"){
+   const change=watchPatch && JSON.stringify({...watchPatch,exported_at:state.exported_at});
+   // Keep individual SQLite rows small enough to fit in a CursorWindow.
+   const ok=change && change.length<128000 ? native.saveWatch(change) : native.saveSnapshot(JSON.stringify(state));
+   if(ok)return true;
+ }else{
+   const snapshot=JSON.stringify(state);
+   if(native.saveState(snapshot,persistedState)===true){persistedState=snapshot;return true}
+ }
+ reloadState();
  alert('修改尚未保存：本地数据可能刚被同步更新，或手机存储不可写。请检查后重试，记录草稿仍会保留。');
  return false;
 }
@@ -69,7 +84,7 @@ function animeCard(a){
  const total=episodeList(a).length, seen=arrayValue(a.watched_episodes).length;
  const percent=total?Math.min(100,Math.round(seen/total*100)):0;
  return `<button class="anime" data-name="${esc(name(a))}" onclick="openAnime(${a.id})">
-  <div class="cover" ${cover(a)}>${cardLayout==='small'&&total?`<span class="cover-badge">${seen}/${total}</span>`:''}</div>
+  <div class="cover" ${a.image_url?'data-cover="https://covers.animehandbook.local/?url='+esc(encodeURIComponent(a.image_url))+'"':''}>${cardLayout==='small'&&total?`<span class="cover-badge">${seen}/${total}</span>`:''}</div>
   <div class="info"><b>${esc(name(a))}</b><small>${total?`已看 ${seen} / ${total} 集`:`已看 ${seen} 集`}</small>${total?`<span class="progress"><i style="width:${percent}%"></i></span>`:''}</div>
  </button>`;
 }
@@ -185,9 +200,10 @@ function filterCollectionCards(value,list){
  const keyword=collectionQuery.trim().toLowerCase();
  const grid=app.querySelector('.grid');
  if(grid){
-  window.__homeMore?.disconnect();
+  releaseHome();
   const matches=keyword?list.filter(item=>[name(item),item.name].some(text=>String(text||'').toLowerCase().includes(keyword))):list;
   grid.innerHTML=matches.slice(0,90).map(animeCard).join('');
+  observeCovers(grid);
   if(matches.length>90){
    grid.insertAdjacentHTML('afterend','<div id="homeMore" class="home-more"></div>');
    mountHomeMore(matches,90);
@@ -245,7 +261,32 @@ function sortSheetMarkup(){
  </div>`;
 }
 
+let coverObserver;
+function releaseHome(){
+ window.__homeMore?.disconnect();
+ coverObserver?.disconnect();
+ coverObserver=null;
+}
+function observeCovers(grid){
+ if(!grid)return;
+ function loadCover(node){
+   node.style.backgroundImage='url("'+node.dataset.cover+'")';
+   node.removeAttribute('data-cover');
+ }
+ if(!coverObserver && typeof IntersectionObserver==='function'){
+   coverObserver=new IntersectionObserver(entries=>{
+     for(const entry of entries)if(entry.isIntersecting && entry.target.isConnected && entry.target.dataset.cover){
+       loadCover(entry.target);
+       coverObserver?.unobserve(entry.target);
+     }
+   },{rootMargin:'200px'});
+ }
+ for(const node of grid.querySelectorAll('[data-cover]')){
+   if(coverObserver)coverObserver.observe(node);else loadCover(node);
+ }
+}
 function home(){
+ const debt=balanceText();
  const cats=[[1,'在看'],[2,'想看'],[3,'搁置'],[4,'看过'],[5,'抛弃']];
  const all=collectionItems(), label=cats.find(x=>x[0]===category)?.[1]||'收藏';
  const filters=collectionFilters();
@@ -257,7 +298,7 @@ function home(){
  const limit=collectionRenderedCounts.get(category)||BATCH;
  const paged=list.length>limit;
  const shown=paged?list.slice(0,limit):list;
- if(window.__homeMore){try{window.__homeMore.disconnect()}catch(_){}window.__homeMore=null}
+ releaseHome();
  app.innerHTML=`
  <div class="quick-row">
   <button class="quick" type="button" onclick="openOfflinePage()"><span class="quick-icon">${ICON.play}</span><span class="quick-text">本机视频</span></button>
@@ -273,7 +314,7 @@ function home(){
   </div>
  </div>
  ${collectionSearchOpen?`<label class="search-input"><input id="collectionSearch" type="search" value="${esc(collectionQuery)}" aria-label="搜索收藏" placeholder="搜索${esc(label)}里的番剧…" autocomplete="off" /><span>${ICON.search}</span></label>`:''}
- ${balanceText()?`<div class="balance">${balanceText()}</div>`:''}
+ ${debt?`<div class="balance">${debt}</div>`:''}
  <div class="chips" role="group" aria-label="收藏分类">${cats.map(x=>`<button class="chip ${x[0]===category?'active':''}" aria-pressed="${x[0]===category}" onclick="setCat(${x[0]})">${x[1]}<small>${counts[x[0]]||0}</small></button>`).join('')}</div>
  ${list.length?`<div class="grid layout-${cardLayout}">${shown.map(animeCard).join('')}</div>${paged?'<div id="homeMore" class="home-more"></div>':''}<p class="empty" id="collectionEmpty" hidden>没有匹配的番剧</p>`
   :all.length?`<div class="empty">没有符合筛选的番剧。<br><button type="button" class="link-btn" onclick="clearFilters()">清除筛选</button></div>`
@@ -281,6 +322,7 @@ function home(){
  ${sortSheetMarkup()}
  ${filterSheetMarkup()}`;
  app.querySelectorAll('[data-layout]').forEach(button=>button.onclick=()=>setCardLayout(button.dataset.layout));
+ observeCovers(app.querySelector(".grid"));
  const renderedCategory=category;
  mountHomeMore(list,shown.length,count=>collectionRenderedCounts.set(renderedCategory,count));
  const search=document.querySelector('#collectionSearch');
@@ -297,9 +339,11 @@ function mountHomeMore(list,from,onAppend){
  let cursor=from;
  let observer=null;
  const push=()=>{
+  if(!host.isConnected)return;
   const next=list.slice(cursor,cursor+90);
   if(!next.length){cleanup();return;}
   grid.insertAdjacentHTML('beforeend',next.map(animeCard).join(''));
+  observeCovers(grid);
   cursor+=next.length;
   onAppend?.(cursor);
   if(cursor>=list.length)cleanup();
@@ -307,6 +351,7 @@ function mountHomeMore(list,from,onAppend){
  const cleanup=()=>{
   if(observer){observer.disconnect();observer=null;}
   host.remove();
+  if(window.__homeMore?.disconnect===cleanup)window.__homeMore=null;
  };
  if(typeof IntersectionObserver==='function'){
   observer=new IntersectionObserver(entries=>{
@@ -422,11 +467,11 @@ function eventEpisodeText(e,animeHint){
 }
 let recordsLimit=60;
 
-function recordCard(e,byId){
+function recordCard(e,byId,timestamp){
  const episode=eventEpisodeText(e,byId.get(Number(e.anime_id)));
  const title=e.event_type==='watch'?'观看记录':e.event_type==='anime_comment'?'番剧评论':e.event_type==='note'?'随手记录':'其他记录';
  return `<article class="card record">
-   <div class="record-head"><span class="record-type">${title}</span><span class="record-date">${esc(formatTime(e.created_at))}</span>${e.content?`<button class="record-edit" type="button" onclick="editNote(${e.id})">编辑</button>`:''}</div>
+   <div class="record-head"><span class="record-type">${title}</span><span class="record-date">${esc(formatTime(e.created_at,timestamp))}</span>${e.content?`<button class="record-edit" type="button" onclick="editNote(${e.id})">编辑</button>`:''}</div>
    ${episode?`<h3>${esc(episode)}</h3>`:''}
    <b>${esc(name(byId.get(Number(e.anime_id))||{})||'未关联番剧')}</b>
    ${e.content?`<p>${esc(e.content)}</p>`:''}
@@ -434,11 +479,13 @@ function recordCard(e,byId){
 }
 
 function records(){
+ const debt=balanceText();
  const byId=new Map(animes().map(a=>[Number(a.id),a]));
- const list=[...tables().events].sort((a,b)=>new Date(b.created_at).getTime()-new Date(a.created_at).getTime());
+ const list=tables().events.map(event=>({event,time:Date.parse(event.created_at)}));
+ list.sort((a,b)=>(Number.isFinite(b.time)?b.time:-Infinity)-(Number.isFinite(a.time)?a.time:-Infinity));
  // 记录可能上千条：先渲染一屏，剩下的点「显示更多」再补，避免一次插入几千个节点
- const first=list.slice(0,recordsLimit).map(e=>recordCard(e,byId)).join('');
- app.innerHTML=`<div class="section-title"><h2>看番记录</h2><button onclick="noteForm()">写记录</button></div>${balanceText()?`<div class="balance">${balanceText()}</div>`:''}${list.length?first+`<div id="recordsMore"></div>`:'<div class="empty">还没有记录。<br>点右上角「写记录」记下今天看的番。</div>'}`;
+ const first=list.slice(0,recordsLimit).map(row=>recordCard(row.event,byId,row.time)).join('');
+ app.innerHTML=`<div class="section-title"><h2>看番记录</h2><button onclick="noteForm()">写记录</button></div>${debt?`<div class="balance">${debt}</div>`:''}${list.length?first+`<div id="recordsMore"></div>`:'<div class="empty">还没有记录。<br>点右上角「写记录」记下今天看的番。</div>'}`;
  updateRecordsMore(list,byId);
 }
 
@@ -456,7 +503,7 @@ function moreRecords(){
  if(!cache||!host)return;
  const from=recordsLimit;
  recordsLimit+=60;
- const html=cache.list.slice(from,recordsLimit).map(e=>recordCard(e,cache.byId)).join('');
+ const html=cache.list.slice(from,recordsLimit).map(row=>recordCard(row.event,cache.byId,row.time)).join('');
  host.insertAdjacentHTML('beforebegin',html);
  updateRecordsMore(cache.list,cache.byId);
 }
@@ -856,6 +903,7 @@ function stats(){
 
 function noteForm(){
  const opening=!composerOpen;if(opening)captureUi();composerOpen=true;
+ releaseRecords();
  app.innerHTML=`<div class="detail-top"><button class="back" onclick="showPage('records')">${ICON.back}<span>记录</span></button></div><div class="form"><h2>写记录</h2><label for="content">内容</label><textarea id="content" placeholder="今天看了什么？"></textarea><button class="primary" onclick="addNote()">保存到手机</button></div>`;
  document.querySelector('#content').value=ui.noteDraft||'';if(opening){restorePosition();persistUi()}
 }
@@ -871,6 +919,7 @@ function editNote(id){
 function renderNoteEdit(id){
  const event=(tables().events||[]).find(e=>Number(e.id)===Number(id));
  if(!event){toast('这条记录已经不在了','error');return false;}
+ releaseRecords();
  editingNoteId=Number(id);
  composerOpen=true;
  app.innerHTML=`<div class="detail-top"><button class="back" onclick="cancelNoteEdit()">${ICON.back}<span>记录</span></button></div>
@@ -1666,7 +1715,15 @@ function showPage(p){if(!mayLeave())return;if(p==='rules'){window.HandbookRules?
  if(page==='schedule')resetScheduleToToday();
  render();syncNav();restorePosition();schedulePendingStatusFlush();persistUi()
 }
-function render(){rendering=true;try{if(selected!==null)return detail();if(composerOpen&&editingNoteId!==null){if(renderNoteEdit(editingNoteId))return;editingNoteId=null;composerOpen=false;}if(composerOpen)return noteForm();if(page==='records')return records();if(page==='stats')return stats();if(page==='schedule')return schedule();if(page==='settings')return settings();home()}finally{rendering=false}}
+function releaseRecords(){
+ window.__recordsCache=null;
+ if(recordsLimit>60)ui.positions.records=0;
+ recordsLimit=60;
+}
+function render(){
+ if(page!=='home'||selected!==null||composerOpen) releaseHome();
+ if(page!=='records'||selected!==null||composerOpen) releaseRecords();
+ rendering=true;try{if(selected!==null)return detail();if(composerOpen&&editingNoteId!==null){if(renderNoteEdit(editingNoteId))return;editingNoteId=null;composerOpen=false;}if(composerOpen)return noteForm();if(page==='records')return records();if(page==='stats')return stats();if(page==='schedule')return schedule();if(page==='settings')return settings();home()}finally{rendering=false}}
 function setCat(c){captureUi();category=c;render();restorePosition();persistUi()}
 function openAnime(id){captureUi();selected=id;composerOpen=false;render();restorePosition();persistUi()}
 function backHome(){captureUi();selected=null;if(page!=='schedule')page='home';render();syncNav();restorePosition();persistUi()}
@@ -1693,7 +1750,9 @@ function toggleEpisode(id,key){
  const isWatched=item=>String(item)===String(key);
  const events=tables().events;
  const adding=!watched.some(isWatched);
+ let eventIndex=-1, operation="none";
  if(adding){
+  eventIndex=events.length;operation="add";
   events.push({...recordIdentity(),id:Date.now(),event_type:'watch',anime_id:Number(id),
    episodes:JSON.stringify([String(key)]),content:'',theme:'watch',themes:'["watch"]',rating:null,
    raw_directives:'',created_at:nowIso()});
@@ -1703,7 +1762,9 @@ function toggleEpisode(id,key){
    if(event.event_type!=='watch'||Number(event.anime_id)!==Number(id))continue;
    const episodeKeys=arrayValue(event.episodes);
    if(!episodeKeys.some(isWatched))continue;
+   eventIndex=index;
    const remaining=episodeKeys.filter(item=>!isWatched(item));
+   operation=remaining.length?"update":"delete";
    if(remaining.length)event.episodes=JSON.stringify(remaining);
    else events.splice(index,1);
    break;
@@ -1711,7 +1772,8 @@ function toggleEpisode(id,key){
  }
  anime.watched_episodes=JSON.stringify(adding?[...watched,String(key)]:watched.filter(item=>!isWatched(item)));
  anime.updated_at=nowIso();
- const saved=save();
+ const saved=save({animeId:Number(id), watched:anime.watched_episodes, updated:anime.updated_at, index:eventIndex,
+  operation,event:operation==="add"||operation==="update"?events[eventIndex]:null});
  updateEpisodeButtons();
  persistUi();
  return saved;
@@ -1729,7 +1791,7 @@ window.HandbookMobile={completeSync(raw,silent=false){const r=JSON.parse(raw);if
  return;
 }if(r.state){
  // Read the latest persisted snapshot, including edits made after the network finished.
- persistedState=native.state();state=JSON.parse(persistedState);
+ reloadState();
  const editing=!!document.querySelector('#content')||!!document.querySelector('#url');
  if(!editing){const y=window.scrollY;if(selected!==null)updateEpisodeButtons();else render();window.scrollTo(0,y)}
  }if(!silent)alert(r.pendingLocal?'同步已完成；期间的新修改已保留在手机，等待下次同步。':r.message||'同步完成')}};

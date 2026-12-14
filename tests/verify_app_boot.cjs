@@ -514,6 +514,26 @@ function scriptUrls() {
       excluded:{total:13,watched:2,known:true}, included:{total:17,watched:4,known:true},
       legacy:{total:13,watched:0,known:true}, showsProgress:true,
     });
+    const cold = await browser.newPage();
+    let negotiated = false;
+    await cold.route('**/api/bootstrap', route => {
+      negotiated=route.request().headers()['x-handbook-collection']==='cards-v1';
+      return route.fulfill({json:{...BOOTSTRAP,animes:[{id:1,collection_type:1,display_name:'test',
+        watched_count:0,episode_rows:[['0:1',0,1,1,'01','2026-01-01','译名','原名','本篇',null,'24:00']]}]}});
+    });
+    await cold.goto(base);
+    await cold.waitForFunction(()=>state.animes.length===1);
+    assert(negotiated);
+    assert.deepEqual(await cold.evaluate(()=>[state.animes[0].episodes[0].name_cn,state.animes[0].episodes[0].duration]),['译名','24:00']);
+    assert.equal(await cold.locator('script[src*="collection-import.js"], script[src*="torrent-picker.js"]').count(),0);
+    await cold.evaluate(()=>{document.querySelector('#collectionSearchModal').showModal();document.querySelector('#collectionImportButton').click()});
+    await cold.waitForSelector('#collectionImportModal[open]');
+    await cold.evaluate(()=>document.querySelector('#collectionImportModal').close());
+    await cold.route('**/api/offline/torrent/preview',route=>route.fulfill({json:{files:[{index:0,name:'test.mp4',size:1}]}}));
+    await cold.evaluate(()=>{window.pickerDone=pickTorrentFiles('test')});
+    await cold.locator('.torrent-picker[open] [data-close]').first().click();
+    assert.equal(await cold.evaluate(()=>window.pickerDone),false);
+    await cold.close();
     console.log('App boot smoke: episode labels, statistics drilldown, note drafts, and collection search scope passed.');
   } finally {
     await browser.close();

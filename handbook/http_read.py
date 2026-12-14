@@ -17,6 +17,18 @@ from .offline import OfflineStore
 from .offline_service import OfflineError, OfflineService
 
 
+def collection_cards(animes):
+    """首屏传递紧凑的章节索引，简介等详情保留在单番接口。"""
+    for item in animes:
+        item.pop("summary", None)
+        item["episode_rows"] = [
+            (ep["key"], ep["type"], ep["sort"], ep["ep"], ep["label"], ep["airdate"],
+             ep["name_cn"], ep["name"], ep["type_label"], ep["id"], ep["duration"])
+            for ep in item.pop("episodes")
+        ]
+    return animes
+
+
 class ReadRoutes:
     def _serve_local_file(self, target: Path, content_type: str) -> None:
         """带 Range 的本地文件流。
@@ -153,20 +165,28 @@ class ReadRoutes:
             elif path == "/api/health":
                 self.send_json({"ok": True, "features": {"schedule_sorting": 2, "keyboard_shortcuts": 1, "deferred_theme_background": 1}})
             elif path == "/api/bootstrap":
+                revision = self.database.revision
+                animes = self.database.list_anime()
+                if not hasattr(self, "services"):
+                    self.database.remember_airing_inputs(revision, animes)
+                stats = self.database.stats(collection=animes)
+                self._with_progress(animes)
+                if self.headers.get("X-Handbook-Collection") == "cards-v1":
+                    collection_cards(animes)
                 self.send_json(
                     {
                         "profiles": self.profiles.list_profiles(),
                         "active_profile": self.profiles.profile(),
                         "sharing": self.sharing.status(),
                         "webdav": self.webdav.status(),
-                        "animes": self._with_progress(self.database.list_anime()),
+                        "animes": animes,
                         "custom_collections": self.database.list_custom_collections(),
                         "ranking_boards": self.database.list_ranking_boards(),
                         "ranking_templates": self.database.list_ranking_templates(),
                         "settings": self.database.get_settings(),
-                        "stats": self.database.stats(),
+                        "stats": stats,
                         "sync": self.sync.status,
-                        "revision": self.database.revision,
+                        "revision": revision,
                     }
                 )
             elif path == "/api/schedule":
@@ -264,11 +284,19 @@ class ReadRoutes:
                     "message": message,
                 })
             elif path == "/api/offline/screenshot-file":
-                relative = unquote(query.get("path", [""])[0] or "")
+                relative = query.get("path", [""])[0]
                 target = screenshot_tools.image_path(self.database.asset_root, relative)
                 if not target:
                     self.send_error_json(404, "找不到这张截图")
                     return
+                if query.get("thumb") == ["1"]:
+                    try:
+                        body = screenshot_tools.thumbnail(self.database.asset_root, target).read_bytes()
+                    except (ImportError, OSError, ValueError):
+                        pass  # 不支持的图片格式沿用原图
+                    else:
+                        send_asset(self, body, "image/jpeg")
+                        return
                 body = target.read_bytes()
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", mimetypes.guess_type(target.name)[0] or "image/png")
@@ -521,10 +549,17 @@ class ReadRoutes:
                 revision = self.database.revision
                 if desktop:
                     self.sync.start_due_episode_checks()
-                animes = self._with_progress(self.database.list_anime())
+                changed = desktop and "revision" in query and query["revision"][0] != str(revision)
+                if desktop and not changed:
+                    animes = self.database.airing_inputs(revision)
+                else:
+                    animes = self.database.list_anime()
+                    if desktop:
+                        self.database.remember_airing_inputs(revision, animes)
+                self._with_progress(animes)
                 payload = {"animes": [{"id": anime["id"], "airing": anime.get("airing"),
                     **({"as_airing": anime["as_airing"]} if "as_airing" in anime else {})} for anime in animes]}
-                if desktop and "revision" in query and query["revision"][0] != str(revision):
+                if changed:
                     payload.update(revision=revision, collection={
                         "animes": animes, "custom_collections": self.database.list_custom_collections(),
                     })

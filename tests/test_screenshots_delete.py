@@ -38,6 +38,21 @@ class DeleteImagesTest(unittest.TestCase):
         self.assertFalse((self.shots / "番剧A").exists(), "整组删空后文件夹要收掉")
         self.assertFalse((self.shots / "番剧B").exists())
 
+    def test_thumbnail_is_reused_and_removed_with_original(self):
+        from PIL import Image
+        relative = self._image("test", "image.png")
+        source = self.shots / relative
+        Image.new("RGB", (1920, 1080), "orange").save(source)
+        original = source.read_bytes()
+        cached = screenshots.thumbnail(self.root, source)
+        with Image.open(cached) as image:
+            self.assertEqual((image.format, image.width), ("JPEG", 520))
+        stamp = cached.stat().st_mtime_ns
+        self.assertEqual(screenshots.thumbnail(self.root, source).stat().st_mtime_ns, stamp)
+        self.assertEqual(source.read_bytes(), original)
+        screenshots.delete_image(self.root, relative)
+        self.assertFalse(cached.exists())
+
     def test_one_missing_file_does_not_block_the_rest(self):
         a = self._image("番剧A", "第01集_00-10.png")
         missing = "番剧A/不存在.png"

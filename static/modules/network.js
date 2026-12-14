@@ -35,9 +35,30 @@ async function withRequestDeadline(path, options, operation) {
   }
 }
 
+// Only desktop bootstrap negotiates cards-v1. Preserve the ordinary episode
+// interface for detail, playback and editing, including full replacement.
+function prepareCollectionCard(item) {
+  if (!Array.isArray(item.episode_rows)) return;
+  Object.defineProperty(item, "episode_rows", {enumerable:false});
+  const expand = value => {
+    delete item.episode_rows;
+    Object.defineProperty(item, "episodes", {value, writable:true, enumerable:true, configurable:true});
+  };
+  Object.defineProperty(item, "episodes", {
+    configurable:true, enumerable:true, set:expand,
+    get() {
+      expand(item.episode_rows.map(([key,type,sort,ep,label,airdate,name_cn,name,type_label,id,duration]) =>
+        ({key,type,sort,ep,label,airdate,name_cn,name,type_label,id,duration,display_label:type_label + " " + label})));
+      return item.episodes;
+    },
+  });
+}
+
 async function api(path, options = {}) {
   if (window.handbookOnline) return window.handbookOnline.request(path, options);
   if (typeof desktopShutdownPending !== "undefined" && desktopShutdownPending) throw new Error("手账后台已关闭，请重新启动后刷新页面");
+  const cards = path === "/api/bootstrap";
+  if (cards) options = {...options, headers:{...options.headers, "X-Handbook-Collection":"cards-v1"}};
   const write = options.method && !["GET", "HEAD"].includes(options.method.toUpperCase());
   if (write) pendingDesktopWrites += 1;
   try {
@@ -63,6 +84,7 @@ async function api(path, options = {}) {
         error.status = response.status;
         throw error;
       }
+      if (cards) payload.animes?.forEach(prepareCollectionCard);
       return payload;
     });
   } finally { if (write) pendingDesktopWrites -= 1; }

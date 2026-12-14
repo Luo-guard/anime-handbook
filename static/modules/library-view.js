@@ -1081,8 +1081,7 @@ function renderLibraryImages() {
         || group.folder.toLocaleLowerCase().includes(query)
         || image.name.toLocaleLowerCase().includes(query)),
     })).filter((group) => group.images.length);
-  const flat = [];
-  groups.forEach((group) => group.images.forEach((image) => flat.push({ ...image, folder: group.folder })));
+  const flat = groups.flatMap(group => group.images.map(image => ({ ...image, folder: group.folder })));
   librarySidebar.imageFlat = flat;
   const countHint = $("#libImageCountHint");
   if (countHint) countHint.textContent = flat.length ? `${flat.length} 张` : "";
@@ -1103,15 +1102,16 @@ function renderLibraryImages() {
          </div>`;
     return;
   }
+  let nextIndex = 0;
   host.innerHTML = groups.map((group) => {
     const thumbs = group.images.map((image) => {
-      const index = flat.findIndex((row) => row.relative === image.relative);
+      const index = nextIndex++;
       const time = libImageTime(image.name, group.filenames);
       const selected = librarySidebar.imageSelected.has(image.relative);
       // 勾选泡用 <i>：<span> 被下面的时间码样式占着，会被一起改位置。
       return `<button type="button" class="lib-image-thumb${selected ? " is-selected" : ""}" data-image-index="${index}"
         aria-pressed="${selected}" title="${escapeHtml(image.name)}">
-        <img src="${libImageUrl(image.relative)}" alt="${escapeHtml(image.name)}" loading="lazy" decoding="async" />
+        <img src="${libImageUrl(image.relative)}&amp;thumb=1" alt="${escapeHtml(image.name)}" loading="lazy" decoding="async" />
         <i class="lib-image-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4.4 4.4L19.4 7.2"/></svg></i>
         <span>${escapeHtml(time || image.name)}</span>
       </button>`;

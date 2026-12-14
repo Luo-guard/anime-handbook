@@ -17,6 +17,7 @@ const {chromium}=require('C:/Users/han/.cache/codex-runtimes/codex-primary-runti
  const timings=await page.evaluate(()=>{
   window.items=Array.from({length:5000},(_,i)=>({id:i+1,display_name:'anime '+i,cover_url:'',watched_count:0,bgm_score:8}));
   const grid=document.querySelector('#animeGrid');let start=performance.now();HandbookCollectionGrid.update(grid,items);const initial=performance.now()-start;
+  if(grid.children.length>=items.length)throw Error("expected a partial first batch");
   const first=grid.firstElementChild,second=first.nextElementSibling;first.focus();
   start=performance.now();HandbookCollectionGrid.update(grid,items);const unchanged=performance.now()-start;
   if(grid.firstElementChild!==first||document.activeElement!==first)throw Error('unchanged card/focus replaced');
@@ -26,6 +27,9 @@ const {chromium}=require('C:/Users/han/.cache/codex-runtimes/codex-primary-runti
   return {initial,unchanged};
  });
  assert(timings.initial<10000,JSON.stringify(timings));assert(timings.unchanged<2500,JSON.stringify(timings));
+ await page.waitForTimeout(100);assert.equal(await page.locator('.anime-card').count(),10);
+ await page.evaluate(()=>HandbookCollectionGrid.update(document.querySelector('#animeGrid'),items.slice(0,300)));
+ await page.waitForFunction(()=>document.querySelectorAll('.anime-card').length===300);
  await page.locator('.anime-card').first().click();await page.locator('.anime-card').first().press('Enter');
  assert.deepEqual(await page.evaluate(()=>opened),[1,1]);
  await page.locator('.card-move-button').first().click();assert.deepEqual(await page.evaluate(()=>moved),[1]);assert.equal(await page.evaluate(()=>opened.length),2);
