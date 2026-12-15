@@ -8266,7 +8266,6 @@ body.quick-window .quick-record-dialog textarea {
 }
 :root[data-wallpaper-ink] #categoryTabs .tab-count { text-shadow: none; }
 :root[data-wallpaper-ink] #categoryTabs .category-tab.active::after { background: var(--wall-ink); }
-:root[data-wallpaper-ink] #categoryTabs .category-tab.active { background: rgb(var(--wall-shade) / .15); border-radius: 10px 10px 0 0; }
 :root[data-wallpaper-ink] .statistics-balance { text-shadow: none; }
 
 @media (min-width: 821px) and (max-height: 660px) {
