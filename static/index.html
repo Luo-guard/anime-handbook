@@ -12,7 +12,7 @@
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261218-order" />
+    <link rel="stylesheet" href="/styles.css?v=20261218-source-order" />
   </head>
   <body>
     <div class="app-shell">
@@ -1402,7 +1402,24 @@
           <label class="setting-row"><span><strong>自动连播</strong><small>当前视频播完后自动播放播放列表里的下一集；到最后一集就停下。</small></span><span class="switch-row compact"><input type="checkbox" id="playbackAutoNextInput" /><span class="switch"></span></span></label>
           <label class="setting-row"><span><strong>快进时长</strong><small>用于播放器顶栏的快进按钮。</small></span><span class="inline-input"><input type="number" id="playbackSkipInput" min="1" max="600" step="1" /><span class="input-unit">秒</span></span></label>
           <h3 class="settings-subsection-title" id="playbackRulesHeading" tabindex="-1">在线片源</h3>
-          <label class="setting-row"><span><strong>在线播放优先使用的规则</strong><small>进入在线播放后，决定优先搜索哪个站点，也可以选择每次手动选站点。选择后立即保存。</small></span><select id="onlineDefaultRule" disabled></select></label>
+          <label class="setting-row"><span><strong>打开播放来源时检索</strong><small>按下方顺序检索，最多同时查 3 个站点。偏好按本机浏览器和档案立即保存。</small></span>
+            <select id="sourceScope" disabled>
+              <option value="preferred">优先规则</option><option value="first">列表第一条</option><option value="three">列表前三条</option>
+              <option value="selected">只查勾选的规则</option><option value="all">全部已安装规则</option><option value="none">手动展开检索</option>
+            </select>
+          </label>
+          <label class="setting-row" id="sourcePreferred"><span><strong>优先规则</strong><small>仅决定先查哪一站，不改变列表顺序。沿用原来的规则设置，选择后立即保存。</small></span><select id="onlineDefaultRule" disabled></select></label>
+          <label class="setting-row"><span><strong>检索后</strong><small>自动播放只尝试检索范围内的第一站。番名唯一匹配且能找到目标集时才播放，其他结果由你选择。</small></span>
+            <select id="sourceAction" disabled><option value="auto">匹配后自动播放</option><option value="pick">只检索，我来选</option></select>
+          </label>
+          <details id="sourceOrderPanel" class="setting-row stacked">
+            <summary>规则顺序与自选范围 <span id="sourceCount"></span></summary>
+            <div class="online-rule-tools"><small>拖动右侧三横线排序。勾选仅用于「只查勾选的规则」。</small><button type="button" class="text-button" id="sourceReset">恢复默认顺序</button></div>
+            <div id="sourceOrder"></div>
+          </details>
+          <p id="sourceWarning" hidden>还没有勾选来源，打开时将等待手动检索。</p>
+          <label class="setting-row"><span><strong>多站检索时展开有结果的来源</strong><small>关闭后只显示结果数量，点击来源行查看。</small></span><span class="switch-row compact"><input type="checkbox" id="sourceExpand" disabled /><span class="switch"></span></span></label>
+          <label class="setting-row"><span><strong>换源和网站下载也按此范围检索</strong><small>仅检索，等待你选择。退出播放器时仍回到刚才使用的来源。</small></span><span class="switch-row compact"><input type="checkbox" id="sourceExtra" disabled /><span class="switch"></span></span></label>
           <div class="setting-row stacked online-rule-manager">
             <div class="online-rule-tools">
               <div class="online-rule-filters" role="group" aria-label="规则列表">
@@ -2065,6 +2082,7 @@
         <div class="online-rule-tools online-source-toolbar">
           <p id="onlineRuleStatus" role="status"></p>
           <div class="online-source-toolbar-actions">
+            <button type="button" class="text-button" id="sourceSearchAll" disabled title="只检索尚未查询的来源，不自动播放">检索剩余</button>
             <button type="button" class="text-button" id="pickerRuleToggle" aria-expanded="false" aria-controls="pickerRuleManager">管理规则 <span class="picker-rule-caret" aria-hidden="true">▾</span></button>
             <button type="button" class="text-button" id="openPlaybackRuleSettings" title="跳到设置页完整管理规则">更多设置 ↗</button>
           </div>
@@ -2289,7 +2307,7 @@
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
     <script src="/modules/danmaku.js?v=20261113-danmaku-auto-match" defer></script>
     <script src="/modules/offline.js?v=20261214-follow" defer></script>
-    <script src="/modules/online-playback.js?v=20261212-download-lines" defer></script>
+    <script src="/modules/online-playback.js?v=20261218-source-order" defer></script>
     <script src="/modules/library-view.js?v=20261214-follow-picker" defer></script>
     <script src="/app.js?v=20261212-perf1" defer></script>
   </body>

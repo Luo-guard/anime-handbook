@@ -8098,7 +8098,18 @@ dialog.offline-player:focus, dialog.offline-player:focus-visible { outline: none
 .online-source-site:hover .online-source-arrow { color: var(--green-700); }
 
 /* 播放来源面板里的内联规则管理：入口按钮 + 可展开/收起的操作区 */
-.online-source-toolbar-actions { display: flex; align-items: center; gap: 14px; }
+#sourcePreferred[hidden] { display: none; }
+#sourceOrderPanel { display: block; }
+#sourceOrderPanel > summary { cursor: pointer; font-weight: 600; }
+#sourceCount { margin-left: 8px; font-size: 12px; color: var(--muted); }
+#sourceOrderPanel .online-rule-tools { margin: 10px 0; }
+#sourceOrder { display: grid; gap: 5px; max-height: 320px; overflow: auto; }
+#sourceOrder .sidebar-setting-item { padding: 4px 8px; font-size: 14px; }
+#sourceOrder label { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; cursor: pointer; }
+#sourceOrder input { accent-color: var(--green-700); }
+#sourceOrder .order-grip { flex: none; }
+#sourceWarning { padding: 0 16px; font-size: 13px; color: var(--green-800); }
+.online-source-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
 .online-source-toolbar-actions button { flex: none; }
 .picker-rule-caret { display: inline-block; font-size: 11px; color: var(--muted); transition: transform .18s ease; }
 #pickerRuleToggle[aria-expanded="true"] .picker-rule-caret { transform: rotate(180deg); }

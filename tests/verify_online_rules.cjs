@@ -211,6 +211,73 @@ async function verify() {
       return [fromStart, video.currentTime];
     });
     assert.deepEqual(position, [0, 12], "the shared player honors the resume preference");
+    // 多站返回速度不应决定列表位置或抢占播放。
+    const rules = ["a","b","c","d","e"].map(id => ({...metadata, id, name: id, installed: true}));
+    const calls = [], openings = [];
+    let concurrent = 0, peak = 0;
+    await page.route("**/api/playback/rules*", route => route.fulfill({json:{ items:rules, default_rule:"d" }}));
+    await page.route("**/api/playback/search*", async route => {
+      const id = new URL(route.request().url()).searchParams.get("rule");
+      calls.push(id);
+      peak = Math.max(peak, ++concurrent);
+      await new Promise(resolve => setTimeout(resolve, id === "c" ? 140 : 30));
+      concurrent--;
+      await route.fulfill({json:{items:[{id:"series", title:"Example anime"}]}});
+    });
+    await page.route("**/api/playback/catalogue*", route => {
+      openings.push(new URL(route.request().url()).searchParams.get("rule"));
+      return route.fulfill({json:{sources:[]}});
+    });
+    await page.evaluate(() => window.onlinePlayback.loadRuleCatalogue());
+    await page.waitForFunction(() => document.querySelectorAll("#sourceOrder .order-grip").length === 5);
+    const change = (id,value) => page.evaluate(([id,value]) => {
+      const input = document.getElementById(id);
+      if (typeof value === "boolean") input.checked = value;
+      else input.value = value;
+      input.dispatchEvent(new Event("change",{bubbles:true}));
+    },[id,value]);
+    await change("sourceScope","selected");
+    await change("sourceAction","pick");
+    await change("sourceExpand",false);
+    await page.evaluate(() => {
+      for (const id of ["c","e"]) document.querySelector('#sourceOrder input[value="'+id+'"]').click();
+      const grip = document.querySelector('#sourceOrder [data-rule="c"] .order-grip');
+      for (let i=0;i<2;i++) grip.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowUp"}));
+    });
+    await page.reload();
+    const waitResults = count => page.waitForFunction(n => document.querySelectorAll(".online-source-results button").length === n,count);
+    const order = () => page.locator(".online-source input").evaluateAll(nodes => nodes.map(node => node.ariaLabel.split("的")[0]));
+    await open();
+    await waitResults(2);
+    assert.deepEqual(calls.sort(),["c","e"]);
+    assert.deepEqual(await order(),["c","a","b","d","e"]);
+    assert.equal(await page.locator(".online-source[open]").count(),0);
+    await page.click("#sourceSearchAll");
+    await waitResults(5);
+    assert.deepEqual(calls.sort(),["a","b","c","d","e"]);
+    assert.deepEqual(openings,[]);
+    await page.evaluate(() => window.onlinePlayback.loadRuleCatalogue());
+    for (const [scope, expected] of [["none",[]],["first",["c"]],["preferred",["d"]],["three",["c","a","b"]],["all",["c","a","b","d","e"]]]) {
+      calls.length = 0;
+      await change("sourceScope",scope);
+      await open();
+      await waitResults(expected.length);
+      assert.deepEqual(calls.sort(),expected.sort());
+      assert.deepEqual(await order(),["c","a","b","d","e"]);
+      assert.deepEqual(openings,[]);
+    }
+    assert(peak <= 3);
+    await change("sourceAction","auto");
+    await open();
+    await waitResults(5);
+    await page.waitForFunction(() => document.querySelector("#sourceSearchAll").disabled === true &&
+      !document.querySelector(".online-source-status").textContent.includes("正在读取"));
+    assert.deepEqual(openings,["c"]);
+    await change("sourceExtra",true);
+    await change("sourceScope","first");
+    await page.evaluate(() => window.onlinePlayback.openAnime(state.progressAnime,"0:6",null,{choose:true,mode:"download"}));
+    await waitResults(1);
+    assert.deepEqual(openings,["c"]);
     assert.deepEqual(pageErrors, []);
     console.log("Online rules: explicit download, line fallback, rule switching and removal.");
   } finally {

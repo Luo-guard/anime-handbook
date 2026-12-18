@@ -783,6 +783,8 @@ window.onlinePlayback = (() => {
   let sourceOpening;
 
   function clearSourceSearches() {
+    stopBatch?.();
+    stopBatch = null;
     sourceOpening?.abort();
     sourceOpening = null;
     for (const controller of sourceSearches.values()) controller.abort();
@@ -816,7 +818,93 @@ window.onlinePlayback = (() => {
     feedback.append(button);
   }
 
-  function renderInstalled({ autoPlay = false, focusRule = "" } = {}) {
+  // 与手账的档案隔离。规则管理和来源面板共用一份顺序。
+  function sourceKey() {
+    return "handbook:source-picker:" + (typeof state !== "undefined" && state.active_profile?.id || "default");
+  }
+
+  function sourcePrefs() {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(sourceKey())); } catch {}
+    const ids = value => Array.isArray(value) ? value.filter(id => typeof id === "string") : [];
+    return {
+      order: ids(saved?.order), selected: ids(saved?.selected),
+      scope: ["preferred", "first", "three", "selected", "all", "none"].includes(saved?.scope)
+        ? saved.scope : defaultRule === "manual" ? "none" : "preferred",
+      action: saved?.action === "pick" ? "pick" : "auto",
+      expand: saved?.expand === true,
+      extra: saved?.extra === true,
+    };
+  }
+
+  function orderedSources(items, prefs = sourcePrefs()) {
+    const rank = new Map(prefs.order.map((id, i) => [id, i]));
+    return [...items].sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size));
+  }
+
+  function renderSourceSettings() {
+    const list = $("#sourceOrder");
+    if (!list) return;
+    const prefs = sourcePrefs();
+    const sources = orderedSources(installed, prefs);
+    const scope = $("#sourceScope");
+    const details = $("#sourceOrderPanel");
+    const checks = () => [...list.querySelectorAll("input:checked")].map(input => input.value);
+    function update() {
+      $("#sourcePreferred").hidden = scope.value !== "preferred";
+      $("#sourceAction").disabled = scope.value === "none";
+      $("#sourceCount").textContent = sources.length ? `已选 ${checks().length} / ${sources.length}` : "暂无已安装规则";
+      $("#sourceWarning").hidden = scope.value !== "selected" || checks().length > 0;
+    }
+    function save() {
+      const next = {
+        scope: scope.value, action: $("#sourceAction").value,
+        expand: $("#sourceExpand").checked, extra: $("#sourceExtra").checked,
+        selected: checks(), order: [...list.children].map(row => row.dataset.rule),
+      };
+      try { localStorage.setItem(sourceKey(), JSON.stringify(next)); }
+      catch { toast("浏览器无法保存片源偏好，请检查本地存储", "error"); renderSourceSettings(); return; }
+      update();
+      if ($("#onlinePlaybackPicker").open) renderInstalled();
+      renderRuleCatalogue();
+    }
+    scope.value = prefs.scope;
+    $("#sourceAction").value = prefs.action;
+    $("#sourceExpand").checked = prefs.expand;
+    $("#sourceExtra").checked = prefs.extra;
+    for (const control of [scope, $("#sourceAction"), $("#sourceExpand"), $("#sourceExtra")]) {
+      control.disabled = false;
+      control.onchange = () => {
+        if (control === scope && scope.value === "selected") details.open = true;
+        save();
+      };
+    }
+    list.replaceChildren(...sources.map(rule => {
+      const row = document.createElement("div");
+      row.className = "sidebar-setting-item";
+      row.dataset.rule = rule.id;
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = rule.id;
+      input.checked = prefs.selected.includes(rule.id);
+      input.onchange = save;
+      label.append(input, rule.name);
+      row.append(label);
+      return row;
+    }));
+    bindRowOrder(list, row => row.textContent, save);
+    $("#sourceReset").onclick = () => {
+      const byId = new Map([...list.children].map(row => [row.dataset.rule, row]));
+      for (const rule of installed) list.append(byId.get(rule.id));
+      save();
+    };
+    update();
+  }
+
+  let stopBatch;
+
+  function renderInstalled({ autoPlay = false, focusRule = "", useScope = false } = {}) {
     clearSourceSearches();
     const list = $("#onlinePlaybackResults");
     const status = $("#onlineRuleStatus");
@@ -825,7 +913,11 @@ window.onlinePlayback = (() => {
     const preferred = installed.find(rule => rule.id === defaultRule)
       || installed.find(rule => rule.id === lastRule)
       || installed.find(rule => rule.id === "xfdmnext") || installed[0];
-    const sources = preferred ? [preferred, ...installed.filter(rule => rule !== preferred)] : [];
+    const prefs = sourcePrefs();
+    const sources = orderedSources(installed, prefs);
+    const entries = [];
+    let stopped = false, allowAuto = false;
+    stopBatch = () => { stopped = true; allowAuto = false; };
     for (const rule of sources) {
       const group = document.createElement("details");
       group.className = "online-source";
@@ -880,32 +972,94 @@ window.onlinePlayback = (() => {
 
       const searchSource = (queries, auto) => searchRule(rule.id, queries, { hint, feedback, results, auto });
       let searched = false;
-      group.addEventListener("toggle", () => {
-        if (group.open && !searched) {
+      const entry = {
+        rule, group,
+        get searched() { return searched; },
+        run(automatic = false) {
+          if (searched || !group.isConnected || stopped) return;
           searched = true;
-          searchSource(titles, false);
-        }
+          return searchSource(titles, automatic);
+        },
+      };
+      entries.push(entry);
+      group.addEventListener("toggle", () => {
+        if (group.open && !searched) entry.run();
       });
       form.addEventListener("submit", event => {
         event.preventDefault();
         const query = input.value.trim();
-        if (query) searchSource(query === titles[0] ? titles : [query], false);
+        if (query) {
+          searched = true;
+          searchSource(query === titles[0] ? titles : [query], false);
+        }
       });
-      if (autoPlay && defaultRule !== "manual" && rule === preferred) {
-        searched = true;
-        group.open = true;
-        searchSource(titles, true);
-      }
-      // 刚点了「更新规则」：重新展开这一条并再检索一次，不用用户自己再点两下。
-      if (pendingRuleSearch === rule.id) {
-        pendingRuleSearch = "";
-        group.open = true;
-      }
-      // 从播放器退回来：直接展开刚播过的那条规则（展开即自动检索）。
-      if (focusRule && rule.id === focusRule && !group.open) {
-        group.open = true;
-      }
     }
+
+    // 只对未检索的来源排队。后返回的请求不能抢走用户已经选择的结果。
+    function takeControl() {
+      if (!allowAuto) return;
+      allowAuto = false;
+      sourceOpening?.abort();
+    }
+    const picker = $("#onlinePlaybackPicker");
+    picker.onpointerdown = picker.onkeydown = takeControl;
+    const all = $("#sourceSearchAll");
+    function start(batch, autoplay) {
+      allowAuto = autoplay;
+      const queue = batch.filter(entry => !entry.searched);
+      if (!queue.length) return;
+      if (all) all.disabled = true;
+      const total = queue.length;
+      let completed = 0;
+      const progress = () => {
+        status.textContent = completed === total
+          ? `${entries.length} 个已安装来源`
+          : `正在检索 · ${completed} / ${total}`;
+      };
+      if (total > 1) progress();
+      // 自动播放只由第一条规则决定，其他站点只提供候选。
+      const first = queue[0];
+      if (batch.length === 1) first.group.open = true;
+      async function worker() {
+        while (queue.length && !stopped && picker.open) {
+          const entry = queue.shift();
+          const manual = entry.searched;
+          if (!manual) await entry.run(entry === first && allowAuto ? () => allowAuto : false);
+          if (stopped) return;
+          completed++;
+          if (total > 1) progress();
+          if (!manual && total > 1 && prefs.expand && entry.group.querySelector(".online-source-results button:enabled")) {
+            entry.group.open = true;
+          }
+        }
+      }
+      Promise.all(Array.from({length: Math.min(3, queue.length)}, worker)).finally(() => {
+        if (!stopped && all) all.disabled = entries.every(entry => entry.searched);
+      });
+    }
+    if (all) {
+      all.disabled = !entries.length;
+      all.onclick = () => {
+        takeControl();
+        start(entries.filter(entry => !entry.searched), false);
+      };
+    }
+    const focus = entries.find(entry => entry.rule.id === (pendingRuleSearch || focusRule));
+    if (focus) {
+      pendingRuleSearch = "";
+      focus.group.open = true;
+      focus.group.scrollIntoView({block: "nearest"});
+      return;
+    }
+    if (!autoPlay && !(useScope && prefs.extra)) return;
+    const batch = {
+      none: [], first: entries.slice(0, 1), three: entries.slice(0, 3),
+      selected: entries.filter(entry => prefs.selected.includes(entry.rule.id)),
+      all: entries, preferred: entries.filter(entry => entry.rule === preferred),
+    }[prefs.scope];
+    if (prefs.scope === "selected" && !batch.length && entries.length) status.textContent = "未勾选来源，请手动展开检索";
+    start(batch, autoPlay && prefs.action === "auto");
+    if (batch.length === 1) batch[0].group.scrollIntoView({block: "nearest"});
   }
 
   let ruleCatalogue = [];
@@ -929,12 +1083,12 @@ window.onlinePlayback = (() => {
     }
     const select = $("#onlineDefaultRule");
     select.replaceChildren(
-      new Option("自动（上次使用的片源优先）", ""),
-      new Option("每次手动选择", "manual"),
-      ...installed.map(rule => new Option(rule.name, rule.id)),
+      new Option("自动（上次播放的片源优先）", ""),
+      ...orderedSources(installed).map(rule => new Option(rule.name, rule.id)),
     );
-    select.value = defaultRule;
+    select.value = defaultRule === "manual" ? "" : defaultRule;
     select.disabled = false;
+    renderSourceSettings();
     renderRuleCatalogue();
   }
 
@@ -1020,8 +1174,9 @@ window.onlinePlayback = (() => {
       ? "还没有安装规则。可新增自定义规则，或从规则仓库下载。" : "暂无可下载规则。";
     const settingsList = $("#onlineRuleCatalogue");
     const pickerList = $("#pickerRuleList");
-    const settingsRules = ruleCatalogue.filter(matching);
-    const pickerRules = ruleCatalogue.filter(rule =>
+    const catalogue = ruleFilter === "installed" ? orderedSources(ruleCatalogue) : ruleCatalogue;
+    const settingsRules = catalogue.filter(matching);
+    const pickerRules = catalogue.filter(rule =>
       Boolean(rule.installed) === (ruleFilter === "installed"));
     if (!settingsRules.length) settingsList.textContent = query ? "没有匹配的规则。" : empty;
     else settingsList.replaceChildren(...settingsRules.map(buildRuleRow));
@@ -1130,9 +1285,6 @@ window.onlinePlayback = (() => {
         if (!isCurrent() || openingSignal.aborted || $("#settingsModal").open) return;
         catalogue.title ||= anime.display_name || item.title;
         if (!openDownloadSheet({ animeId: Number(anime.id) || 0, catalogue, context })) return;
-        lastRule = rule;
-        try { localStorage.setItem("handbook:online-rule", rule); }
-        catch { /* 存不下也能下载 */ }
         dialog.close();
       } catch (error) {
         if (isCurrent() && !openingSignal.aborted) {
@@ -1145,7 +1297,7 @@ window.onlinePlayback = (() => {
     }
 
     async function playResult(item) {
-      if (!isCurrent() || (auto && sourceOpening)) return;
+      if (!isCurrent()) return;
       if (context.mode === "download") return downloadResult(item);
       sourceOpening?.abort();
       const opening = new AbortController();
@@ -1215,7 +1367,7 @@ window.onlinePlayback = (() => {
         results.append(button);
       }
       const exact = playableRows.filter(isExact);
-      if (auto && exact.length === 1 && !$("#settingsModal").open) await playResult(exact[0]);
+      if (auto && auto() && !sourceOpening && exact.length === 1 && !$("#settingsModal").open) await playResult(exact[0]);
     } catch (error) {
       if (isCurrent()) {
         hint.textContent = PLAYBACK_ERRORS[error?.code]?.short || "检索失败";
@@ -1249,6 +1401,8 @@ window.onlinePlayback = (() => {
     $("#onlinePlaybackPickerTitle").textContent = mode === "download" ? "从网站下载" : "播放来源";
     $("#onlineSourceAnime").textContent = `${anime.display_name || anime.name_cn || anime.name} · ${mode === "download" ? "选集下载" : `第 ${target.number} 集`}`;
     $("#onlinePlaybackResults").replaceChildren();
+    const all = $("#sourceSearchAll");
+    if (all) all.disabled = true;
     status.textContent = "正在读取已安装来源…";
     if (!dialog.open) {
       dialog.showModal();
@@ -1263,7 +1417,7 @@ window.onlinePlayback = (() => {
       if (!dialog.open || selection !== context) return;
       installed = result.items;
       defaultRule = result.default_rule || "";
-      renderInstalled({ autoPlay: !choose && mode !== "download", focusRule });
+      renderInstalled({ autoPlay: !choose && mode !== "download", focusRule, useScope: !focusRule });
     } catch (error) {
       if (dialog.open && selection === context) status.textContent = error.message;
     }
@@ -1345,7 +1499,7 @@ window.onlinePlayback = (() => {
     });
     $("#onlineDefaultRule").addEventListener("change", async event => {
       const select = event.target;
-      if (!await manageRule({ id: select.value, action: "default" }, select)) select.value = defaultRule;
+      if (!await manageRule({ id: select.value, action: "default" }, select)) select.value = defaultRule === "manual" ? "" : defaultRule;
     });
     $("#onlineRuleFilter").addEventListener("input", renderRuleCatalogue);
     for (const button of $$("[data-rule-filter]")) {
