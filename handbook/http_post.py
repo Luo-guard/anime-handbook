@@ -323,6 +323,10 @@ class PostRoutes:
                 else:
                     raise ValueError("删除方式无效")
             elif path == "/api/danmaku/proxy":
+                if "video_url" in body:
+                    result = danmaku_tools.fetch_video_danmaku(body["video_url"])
+                    self.send_json({"ok": True, **result})
+                    return
                 # 弹弹play 兼容 API 转发。凭证由浏览器本机带过来，不写进数据库，
                 # 也就不会进整库快照或云同步；后端只负责签名与系统代理回退。
                 text = danmaku_tools.fetch_upstream(

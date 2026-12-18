@@ -1143,7 +1143,7 @@ function updateDanmakuSourceFields() {
   $("#dmBase").closest(".setting-row").classList.toggle("hidden", mode === "public");
   $("#dmRememberSeries").closest(".setting-row").classList.toggle("hidden",
     mode !== "dandanplay" || $("#dmMatchMode").value !== "smart");
-  for (const id of ["#dmAppId", "#dmAppSecret", "#dmMatchMode"]) {
+  for (const id of ["#dmAppId", "#dmAppSecret", "#dmMatchMode", "#dmRelated"]) {
     $(id).closest(".setting-row").classList.toggle("hidden", mode !== "dandanplay");
   }
 }
@@ -1190,7 +1190,7 @@ function readPlaybackSettings() {
 function applyPlaybackSettings({ player, danmaku }) {
   pcSavePrefs(player);
   pcApplySkipUI();
-  const retry = ["enabled", "sourceMode", "matchMode", "rememberSeries", "onlineBase", "appId", "appSecret"]
+  const retry = ["enabled", "sourceMode", "matchMode", "rememberSeries", "withRelated", "onlineBase", "appId", "appSecret"]
     .some(key => danmaku[key] !== danmakuView.settings[key]);
   Object.assign(danmakuView.settings, danmaku);
   dmSavePrefs();

@@ -5,6 +5,7 @@ import base64
 import hashlib
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from handbook import danmaku
@@ -120,6 +121,33 @@ class UpstreamSafetyTest(unittest.TestCase):
     def test_rejects_bad_api_path(self):
         with self.assertRaises(ValueError):
             danmaku.fetch_upstream("https://api.dandanplay.net", "/../secret")
+
+
+
+class VideoDanmakuTest(unittest.TestCase):
+    @patch.object(danmaku, "_video_data")
+    def test_part_and_episode(self, fetch):
+        fetch.side_effect = ['{"data":{"pages":[{"page":1,"cid":3},{"page":2,"cid":4}]}}', BILI_XML,
+                             '{"result":{"episodes":[{"id":3,"cid":5},{"id":4,"cid":6}]}}', BILI_XML]
+        for path, cid in [("/video/BV1xx411c7mD?p=2", 4), ("/bangumi/play/ep4", 6)]:
+            result = danmaku.fetch_video_danmaku("https://www.bilibili.com" + path)
+            self.assertTrue(result["items"])
+            self.assertEqual(fetch.call_args.args[0], f"https://comment.bilibili.com/{cid}.xml")
+
+    @patch.object(danmaku, "_video_data")
+    def test_gamer(self, fetch):
+        fetch.return_value = '[{"time":25,"position":1,"text":"字幕","color":"#ff0088"}]'
+        row = danmaku.fetch_video_danmaku("https://ani.gamer.com.tw/animeVideo.php?sn=42&x=test")["items"][0]
+        self.assertEqual((row["time"], row["mode"], row["color"]), (2.5, 5, "#ff0088"))
+        self.assertEqual(fetch.call_args.args[2], b"sn=42")
+
+    @patch.object(danmaku, "_video_data")
+    def test_reject_unknown(self, fetch):
+        for url in ("https://ani.gamer.com.tw.example.com/animeVideo.php?sn=1",
+                    "https://www.bilibili.com/bangumi/play/ss42", "http://localhost/video/BV1xx411c7mD"):
+            with self.assertRaises(ValueError):
+                danmaku.fetch_video_danmaku(url)
+        fetch.assert_not_called()
 
 
 if __name__ == "__main__":

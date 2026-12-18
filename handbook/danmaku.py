@@ -21,6 +21,7 @@ import re
 import time
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 
 MAX_LOCAL_BYTES = 8 * 1024 * 1024
@@ -116,6 +117,13 @@ def parse_dandan_json(payload) -> list[dict]:
             color = _color(fields[2]) if len(fields) > 2 else "#ffffff"
             size = 25
         else:
+            # 动画疯按十分之一秒计时，位置 0/1/2 对应滚动、顶部、底部。
+            if "position" in entry and "mode" not in entry:
+                try:
+                    entry = {**entry, "time": float(entry["time"]) / 10,
+                             "mode": {1: 5, 2: 4}.get(int(entry["position"]), 1)}
+                except (KeyError, ValueError, TypeError, OverflowError):
+                    continue
             seconds = _time(entry.get("time"))
             if seconds is None:
                 continue
@@ -286,3 +294,79 @@ def fetch_upstream(base: str, api_path: str, *, app_id: str = "",
             last = error
             continue
     raise ValueError(f"弹幕服务连不上：{last}")
+
+class _NoVideoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise ValueError("弹幕接口发生跳转，请检查分集链接")
+
+
+def _video_data(url, referer, data=None):
+    # 只访问下面拼出的固定平台接口，不转发用户的查询参数、Cookie 或官方源凭据。
+    request = urllib.request.Request(url, data=data, headers={
+        "User-Agent": "Mozilla/5.0", "Referer": referer, "Accept-Encoding": "identity",
+    })
+    with urllib.request.build_opener(_NoVideoRedirect()).open(request, timeout=10) as response:
+        raw = response.read(MAX_UPSTREAM_BYTES + 1)
+        encoding = response.headers.get("Content-Encoding", "").lower()
+    if len(raw) > MAX_UPSTREAM_BYTES:
+        raise ValueError("弹幕响应过大")
+    if encoding in ("deflate", "gzip"):
+        for bits in (47, -15):
+            try:
+                decoder = zlib.decompressobj(bits)
+                raw = decoder.decompress(raw, MAX_UPSTREAM_BYTES + 1)
+                break
+            except zlib.error:
+                if bits == -15:
+                    raise ValueError("无法解压弹幕数据") from None
+        if not decoder.eof or len(raw) > MAX_UPSTREAM_BYTES:
+            raise ValueError("弹幕响应不完整或过大")
+    return raw.decode("utf-8-sig")
+
+
+def fetch_video_danmaku(value):
+    """从用户指定的单集页面提取公开弹幕，只传递视频编号。"""
+    from .video_links import canonical_video_url
+    value = str(value).strip()
+    if re.fullmatch(r"BV[0-9a-zA-Z]{10}", value):
+        value = "https://www.bilibili.com/video/" + value
+    url = urllib.parse.urlsplit(value)
+    if url.scheme == "https" and url.netloc == "ani.gamer.com.tw" and url.path == "/animeVideo.php":
+        sn = urllib.parse.parse_qs(url.query).get("sn", [])
+        if len(sn) != 1 or not re.fullmatch(r"[1-9][0-9]{0,11}", sn[0]):
+            raise ValueError("请输入动画疯单集播放链接")
+        try:
+            raw = _video_data("https://ani.gamer.com.tw/ajax/danmuGet.php",
+                              "https://ani.gamer.com.tw/animeVideo.php?sn=" + sn[0],
+                              ("sn=" + sn[0]).encode("ascii"))
+            rows = json.loads(raw)
+        except (OSError, ValueError) as error:
+            raise ValueError("动画疯未允许读取或暂时不可用，可改用聚合源或导入 JSON") from error
+        if not isinstance(rows, list):
+            raise ValueError("动画疯未返回弹幕列表")
+        return {"provider": "巴哈姆特动画疯", "items": parse_dandan_json(rows)}
+    if url.hostname not in {"bilibili.com", "www.bilibili.com"}:
+        raise ValueError("请粘贴 B 站或巴哈姆特动画疯的单集播放链接")
+    page = urllib.parse.urlsplit(canonical_video_url(value))
+    key = page.path.rstrip("/").split("/")[-1]
+    referer = "https://www.bilibili.com/"
+    if key.startswith("ss"):
+        raise ValueError("这是整季链接，请打开具体一集并复制 ep 链接")
+    try:
+        if key.startswith("ep"):
+            raw = _video_data("https://api.bilibili.com/pgc/view/web/season?ep_id=" + key[2:], referer)
+            rows = json.loads(raw)["result"]["episodes"]
+            cid = next(row["cid"] for row in rows if str(row["id"]) == key[2:])
+        else:
+            part = int(urllib.parse.parse_qs(page.query).get("p", ["1"])[0])
+            raw = _video_data("https://api.bilibili.com/x/web-interface/view?bvid=" + key, referer)
+            rows = json.loads(raw)["data"]["pages"]
+            cid = next(row["cid"] for row in rows if int(row["page"]) == part)
+        if not re.fullmatch(r"[1-9][0-9]{0,18}", str(cid)):
+            raise ValueError()
+        xml = _video_data("https://comment.bilibili.com/" + str(cid) + ".xml", referer)
+        if "<i>" not in xml:
+            raise ValueError()
+    except (OSError, ValueError, TypeError, KeyError, StopIteration) as error:
+        raise ValueError("无法读取 B 站弹幕，请检查分集或稍后重试") from error
+    return {"provider": "哔哩哔哩", "items": parse_bili_xml(xml)}

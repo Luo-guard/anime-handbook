@@ -253,6 +253,25 @@ const { isolatedServer } = require('./isolated_server.cjs');
   await page.evaluate(() => Object.assign(danmakuView.settings, {
     sourceMode: 'public', appId: '', appSecret: '',
   }));
+  await page.route('**/api/danmaku/proxy', route => {
+    const body = route.request().postDataJSON();
+    assert.deepEqual(Object.keys(body), ['video_url']);
+    return route.fulfill({ json: body.video_url === 'fail' ? { ok: false, error: '拒绝访问' } :
+      { ok: true, provider: '哔哩哔哩', items: [{ text: '补充测试', time: 3, mode: 1, color: '#ffffff' }] } });
+  });
+  const add = value => page.evaluate(async text => {
+    document.querySelector('#dmLink').value = text;
+    await dmAddVideoSource();
+    return danmakuView.items.length;
+  }, value);
+  const before = await page.evaluate(() => danmakuView.items.length);
+  assert.equal(await add('BV1xx411c7mD'), before + 1);
+  assert.equal(await add('BV1xx411c7mD'), before + 1);
+  assert.equal(await add('fail'), before + 1);
+  assert.match(await page.locator('#dmSource').textContent(), /已保留/);
+  await open(9982, '1:2');
+  assert.equal(await page.evaluate(() => danmakuView.items.length), 0);
+  assert.equal(await page.evaluate(() => dmParseText('[{"time":32,"position":1,"text":"弹幕"}]')[0].time), 3.2);
   await page.unroute('**/api/danmaku/proxy');
   await page.getByText('显示与过滤', { exact: true }).click();
   assert.equal(await page.locator('#dmAreaValue').textContent(), '50%');

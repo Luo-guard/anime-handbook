@@ -717,6 +717,17 @@
                 <button type="button" class="text-button" id="dmConfigure">配置弹幕源</button>
                 <input type="file" id="dmFile" accept=".xml,.json" hidden />
               </div>
+              <details class="danmaku-display" id="dmSupplement">
+                <summary>从 B 站或动画疯补充弹幕</summary>
+                <form class="danmaku-search" id="dmLinkForm">
+                  <label for="dmLink">单集播放链接 · 仅合并到本次播放</label>
+                  <div>
+                    <input type="text" id="dmLink" maxlength="2048" placeholder="粘贴单集链接或 BV 号" required autocomplete="off" />
+                    <button type="submit" class="primary-button compact-button" id="dmAddLink">合并</button>
+                  </div>
+                  <small>动画疯可能限制访问，也可导入弹幕文件。</small>
+                </form>
+              </details>
               <details class="danmaku-display">
                 <summary>显示与过滤</summary>
                 <label class="danmaku-row"><span>显示弹幕</span><span class="switch-row compact"><input type="checkbox" id="dmEnabled" /><span class="switch"></span></span></label>
@@ -1465,6 +1476,10 @@
           <label class="setting-row hidden">
             <span><strong>沿用手选番剧</strong><small>手动选对一集后，其他正片优先从同一部番加载。关闭后仍保留单集选择。</small></span>
             <span class="switch-row compact"><input type="checkbox" id="dmRememberSeries" data-dm-pref="rememberSeries" /><span class="switch"></span></span>
+          </label>
+          <label class="setting-row hidden">
+            <span><strong>包含关联平台弹幕</strong><small>与 Kazumi 一样，由弹弹play 合并已关联的平台。各集可用来源不同。</small></span>
+            <span class="switch-row compact"><input type="checkbox" id="dmRelated" data-dm-pref="withRelated" /><span class="switch"></span></span>
           </label>
           <label class="setting-row hidden"><strong>弹幕服务地址</strong><input type="url" id="dmBase" data-dm-pref="onlineBase" /></label>
           <label class="setting-row hidden"><strong>AppId</strong><input type="text" id="dmAppId" data-dm-pref="appId" autocomplete="off" /></label>
@@ -2306,7 +2321,7 @@
     <script src="/modules/ranking.js?v=20261118-ranking-drafts" defer></script>
     <script src="/modules/statistics.js?v=20261119-statistics-restored" defer></script>
     <script src="/modules/lifecycle.js?v=20261119-collection-snapshot" defer></script>
-    <script src="/modules/settings.js?v=20261218-smart-match" defer></script>
+    <script src="/modules/settings.js?v=20261218-dm-sources" defer></script>
     <script src="/modules/theme-session.js?v=20261105-direct-preview" defer></script>
     <script src="/modules/settings-help.js?v=20261116-library-settings" defer></script>
     <script src="/modules/settings-save.js?v=20261212-layout" defer></script>
@@ -2317,7 +2332,7 @@
     <script src="/modules/collection-edit.js?v=20261118-import-resume" defer></script>
     <script src="/modules/collection-search-history.js?v=20261118" defer></script>
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
-    <script src="/modules/danmaku.js?v=20261218-smart-match" defer></script>
+    <script src="/modules/danmaku.js?v=20261218-dm-sources" defer></script>
     <script src="/modules/offline.js?v=20261214-follow" defer></script>
     <script src="/modules/online-playback.js?v=20261218-source-auto" defer></script>
     <script src="/modules/library-view.js?v=20261214-follow-picker" defer></script>

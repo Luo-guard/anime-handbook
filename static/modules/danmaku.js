@@ -19,6 +19,7 @@ const DANMAKU_DEFAULTS = {
   sourceMode: "public",
   matchMode: "smart",
   rememberSeries: true,
+  withRelated: true,
   publicBase: "",
 };
 
@@ -115,8 +116,9 @@ function dmParseText(text) {
       const numeric = Number(fields[2]);
       if (Number.isFinite(numeric)) color = `#${(numeric & 0xffffff).toString(16).padStart(6, "0")}`;
     } else {
-      time = Number(entry.time);
-      mode = Number(entry.mode) || 1;
+      const gamer = entry.position != null && entry.mode == null;
+      time = Number(entry.time) / (gamer ? 10 : 1);
+      mode = gamer ? ({ 1: 5, 2: 4 }[entry.position] || 1) : Number(entry.mode) || 1;
       if (/^#[0-9a-fA-F]{6}$/.test(String(entry.color || ""))) color = entry.color;
     }
     const text = String(entry.m || entry.text || "").replace(/\s+/g, " ").trim();
@@ -162,6 +164,7 @@ function dmSetItems(items, source, note) {
     .filter((item) => !dmShielded(item.text, words))
     .sort((a, b) => a.time - b.time);
   danmakuView.emptyResult = false;
+  danmakuView.extraSources = new Set();
   danmakuView.source = source;
   danmakuView.sourceNote = note || (danmakuView.items.length ? `已加载 ${danmakuView.items.length} 条弹幕` : "没有弹幕");
   dmAssignLanes();
@@ -388,7 +391,7 @@ let dmEpisodeLoad;
 
 async function dmLoadOnline(episodeId, version, signal) {
   const mode = danmakuView.settings.sourceMode;
-  const related = mode === "dandanplay" ? "&withRelated=true" : "";
+  const related = mode === "dandanplay" ? "&withRelated=" + Boolean(danmakuView.settings.withRelated) : "";
   const text = await dmProxy(`/api/v2/comment/${encodeURIComponent(episodeId)}?format=json${related}`,
     mode === "public" ? text => dmParseText(text).length > 0 : undefined, signal);
   const items = dmParseText(text);
@@ -491,6 +494,9 @@ async function dmLoadFor(file, animeName, animeId, onlineKey = "") {
   danmakuView.episode = Number(/^0:([1-9]\d*)$/.exec(episodeKey)?.[1]) || 0;
   danmakuView.localNumber = dmSeasonNumber(anime, danmakuView.episode);
   const titles = [...new Set((anime ? [anime.name_cn, anime.name, anime.display_name] : [animeName]).filter(Boolean))];
+  document.getElementById("dmLinkForm")?.reset();
+  const supplement = document.getElementById("dmSupplement");
+  if (supplement) supplement.open = false;
   document.getElementById("dmQuery").value = danmakuView.animeName;
   document.getElementById("dmMatchRow").classList.add("hidden");
   document.getElementById("dmMatch").replaceChildren();
@@ -591,6 +597,10 @@ function dmRenderPanelStatus() {
   if (provider) provider.textContent = sourceMode === "dandanplay"
     ? (appId && appSecret ? "弹弹play 官方" : "弹弹play 官方 · 待配置")
     : sourceMode === "custom" ? "自建弹幕源" : "公共弹幕源";
+  if (provider && danmakuView.extraSources?.size) {
+    const original = { local: "本地文件", import: "导入文件", online: provider.textContent }[danmakuView.source];
+    provider.textContent = [original, ...danmakuView.extraSources].filter(Boolean).join(" · ");
+  }
   const enabled = document.getElementById("dmEnabled");
   if (enabled) enabled.checked = Boolean(danmakuView.settings.enabled);
   const node = document.getElementById("dmSource");
@@ -679,6 +689,8 @@ function dmSetOnlineBusy(busy) {
   document.getElementById("dmOnlineSearch").disabled = busy;
   document.getElementById("dmUseMatch").disabled = busy || !document.getElementById("dmMatch").value;
   document.getElementById("dmImport").disabled = busy;
+  const supplement = document.getElementById("dmAddLink");
+  if (supplement) supplement.disabled = busy;
   document.getElementById("dmReload").disabled = busy;
 }
 
@@ -768,6 +780,45 @@ async function dmUseMatch() {
   }
 }
 
+async function dmAddVideoSource() {
+  const input = document.getElementById("dmLink");
+  const video_url = input.value.trim();
+  if (!video_url || document.getElementById("dmAddLink").disabled) return;
+  const version = dmLoadVersion;
+  dmSetOnlineBusy(true);
+  dmSetNote("正在读取单集弹幕…");
+  try {
+    const response = await fetch("/api/danmaku/proxy", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ video_url }), signal: dmEpisodeLoad?.signal,
+    });
+    const result = await response.json();
+    if (version !== dmLoadVersion) return;
+    if (!response.ok || !result.ok || !Array.isArray(result.items))
+      throw new Error(result.error || result.message || "请重启手账服务后再试");
+    const fingerprint = item => JSON.stringify([Math.round(item.time * 10), item.text]);
+    const seen = new Set(danmakuView.items.map(fingerprint));
+    const words = dmShieldWords();
+    const additions = result.items.filter(item => {
+      const key = fingerprint(item);
+      if (seen.has(key) || dmShielded(item.text, words)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (!additions.length) return dmSetNote(result.provider + " 没有可新增的弹幕，已保留原有内容。");
+    danmakuView.items = danmakuView.items.concat(additions).sort((a, b) => a.time - b.time);
+    danmakuView.extraSources.add(result.provider);
+    if (!danmakuView.source) danmakuView.source = "supplement";
+    dmAssignLanes();
+    input.value = "";
+    dmSetNote(result.provider + " 已补充 " + additions.length + " 条弹幕。");
+  } catch (error) {
+    if (version === dmLoadVersion) dmSetNote("补充失败，原有弹幕已保留。" + error.message);
+  } finally {
+    if (version === dmLoadVersion) dmSetOnlineBusy(false);
+  }
+}
+
 function dmImportFile(file) {
   if (!file) return;
   const reader = new FileReader();
@@ -775,7 +826,7 @@ function dmImportFile(file) {
   reader.onload = () => {
     if (version !== dmLoadVersion) return;
     const items = dmParseText(String(reader.result || ""));
-    if (!items.length) { dmSetNote("这个文件里没解析到弹幕（支持 B 站 XML 或弹弹play JSON）"); return; }
+    if (!items.length) { dmSetNote("这个文件里没解析到弹幕（支持 B 站 XML、动画疯或弹弹play JSON）"); return; }
     dmSetItems(items, "import", `已导入 ${file.name}`);
   };
   reader.onerror = () => { if (version === dmLoadVersion) dmSetNote("弹幕文件读取失败"); };
@@ -809,6 +860,12 @@ function initDanmaku() {
   document.getElementById("dmFile")?.addEventListener("change", (event) => {
     dmImportFile(event.target.files?.[0]);
     event.target.value = "";
+  });
+  const supplement = document.getElementById("dmSupplement");
+  if (supplement && window.handbookDanmakuRequest) supplement.hidden = true;
+  document.getElementById("dmLinkForm")?.addEventListener("submit", event => {
+    event.preventDefault();
+    dmAddVideoSource();
   });
   document.getElementById("dmSearchForm")?.addEventListener("submit", (event) => {
     event.preventDefault();
