@@ -50,7 +50,7 @@ function renderLinkList(kind) {
   if (!list) return;
   list.replaceChildren();
   const links = editableLinks(kind);
-  links.forEach((link, index) => {
+  links.forEach(link => {
     const row = document.createElement("div");
     row.className = "detail-link-row";
     row.dataset.detailLinkKind = link.kind || "custom";
@@ -78,23 +78,6 @@ function renderLinkList(kind) {
       url.placeholder = "https://example.com/search?q={title}";
       url.dataset.detailLinkUrl = "";
     }
-    const order = document.createElement("div");
-    order.className = "detail-link-order";
-    [["↑", -1, "上移"], ["↓", 1, "下移"]].forEach(([glyph, delta, label]) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "detail-link-order-button";
-      button.textContent = glyph;
-      button.setAttribute("aria-label", `${label}${String(link.name || "链接").trim()}`);
-      button.disabled = index + delta < 0 || index + delta >= links.length;
-      button.addEventListener("click", () => {
-        const next = linkRowsFromDom(kind);
-        const target = index + delta;
-        [next[index], next[target]] = [next[target], next[index]];
-        commitLinkList(kind, next);
-      });
-      order.append(button);
-    });
     const toggle = document.createElement("label");
     toggle.className = "switch-row compact";
     const check = document.createElement("input");
@@ -117,10 +100,16 @@ function renderLinkList(kind) {
     } else {
       remove.textContent = "删除";
       remove.setAttribute("aria-label", `删除链接 ${String(link.name || "").trim()}`);
-      remove.addEventListener("click", () => commitLinkList(kind, linkRowsFromDom(kind).filter((_, item) => item !== index)));
+      remove.addEventListener("click", () => {
+        const index = Array.from(list.children).indexOf(row);
+        commitLinkList(kind, linkRowsFromDom(kind).filter((_, item) => item !== index));
+      });
     }
-    row.append(name, url, order, toggle, remove);
+    row.append(name, url, toggle, remove);
     list.append(row);
+  });
+  bindRowOrder(list, row => row.querySelector("[data-detail-link-name]").value || "链接", () => {
+    state.settings[config.setting] = linkRowsFromDom(kind);
   });
 }
 
@@ -333,14 +322,10 @@ function renderSettingsPanels() {
     ? savedHome
     : "builtin:1";
   const builtinOrder = builtinCollectionOrder();
-  $("#builtinCollectionOrderList").innerHTML = builtinOrder.map((id, index) => {
+  $("#builtinCollectionOrderList").innerHTML = builtinOrder.map(id => {
     const category = CATEGORIES.find((item) => item.id === id);
-    return `<div class="sidebar-setting-item">
+    return `<div class="sidebar-setting-item" data-category="${id}">
       <span>${escapeHtml(category.name)}</span>
-      <span class="sidebar-order-actions">
-        <button type="button" class="text-button builtin-order-button" data-direction="up" data-category="${id}" ${index === 0 ? "disabled" : ""}>上移</button>
-        <button type="button" class="text-button builtin-order-button" data-direction="down" data-category="${id}" ${index === builtinOrder.length - 1 ? "disabled" : ""}>下移</button>
-      </span>
     </div>`;
   }).join("");
   $("#sidebarNameInputs").innerHTML = Object.keys(SIDEBAR_ITEMS).filter(id => id !== "settings").map(id => `<label class="page-name-row"><span>${SIDEBAR_ITEMS[id]}</span><input type="text" data-page-name="${id}" maxlength="20" value="${escapeHtml(state.settings.sidebar_labels?.[id] || "")}" placeholder="${SIDEBAR_ITEMS[id]}" aria-label="${SIDEBAR_ITEMS[id]}名称" /></label>`).join("");
@@ -349,16 +334,12 @@ function renderSettingsPanels() {
   // 勾上=显示，取消=隐藏；auto 也算勾上。以前这颗勾选框是 disabled，用户想在这儿隐藏根本点不动。
   const libraryShown = librarySidebarMode() !== "hide";
   $("#librarySidebarMode").value = librarySidebarMode();
-  $("#sidebarSettingsList").innerHTML = sidebarOrder().map((id, index) => `
+  $("#sidebarSettingsList").innerHTML = sidebarOrder().map(id => `
     <div class="sidebar-setting-item">
       <label class="mini-check">
         <input type="checkbox" class="sidebar-visibility-check" data-sidebar-id="${id}" ${(id === "library" ? libraryShown : visibility[id] !== false || id === "settings") ? "checked" : ""} ${id === "settings" ? "disabled" : ""} ${id === "settings" ? 'title="设置页永远显示"' : id === "library" ? 'title="与「设置 → 媒体库」的显示开关同步：勾上=显示，取消=隐藏"' : ""} />
         <span>${escapeHtml(pageLabel(id))}</span>
       </label>
-      <span class="sidebar-order-actions">
-        <button type="button" class="text-button sidebar-order-button" data-direction="up" data-sidebar-id="${id}" ${index === 0 ? "disabled" : ""}>上移</button>
-        <button type="button" class="text-button sidebar-order-button" data-direction="down" data-sidebar-id="${id}" ${index === sidebarOrder().length - 1 ? "disabled" : ""}>下移</button>
-      </span>
     </div>
   `).join("");
   $$(".sidebar-visibility-check").forEach(input => input.addEventListener("change", () => {
@@ -380,46 +361,13 @@ function renderSettingsPanels() {
     </label>
   `).join("");
   renderCustomCollectionSettings();
-  $$(".sidebar-order-button").forEach((button) => {
-    button.addEventListener("click", () => {
-      const order = sidebarOrder();
-      const index = order.indexOf(button.dataset.sidebarId);
-      const target = button.dataset.direction === "up" ? index - 1 : index + 1;
-      if (target < 0 || target >= order.length) return;
-      [order[index], order[target]] = [order[target], order[index]];
-      state.settings.sidebar_order = order;
-      // Move existing rows so names and other unsaved controls keep their values.
-      const list = $("#sidebarSettingsList");
-      order.forEach(id => list.append($(`.sidebar-visibility-check[data-sidebar-id="${id}"]`).closest(".sidebar-setting-item")));
-      $$(".sidebar-order-button").forEach(control => {
-        const position = order.indexOf(control.dataset.sidebarId);
-        control.disabled = control.dataset.direction === "up" ? position === 0 : position === order.length - 1;
-      });
-      // 设置里的顺序和主侧边栏必须是同一份：这里立刻重排，别等按「保存」。
-      syncSettingsNavigation(true);
-      if (typeof applySidebarOrder === "function") applySidebarOrder();
-    });
+  bindRowOrder($("#sidebarSettingsList"), row => row.textContent.trim(), rows => {
+    state.settings.sidebar_order = rows.map(row => row.querySelector(".sidebar-visibility-check").dataset.sidebarId);
+    syncSettingsNavigation(true);
+    if (typeof applySidebarOrder === "function") applySidebarOrder();
   });
-  $$(".builtin-order-button").forEach((button) => {
-    button.addEventListener("click", () => {
-      const order = builtinCollectionOrder();
-      const index = order.indexOf(Number(button.dataset.category));
-      const target = button.dataset.direction === "up" ? index - 1 : index + 1;
-      if (target < 0 || target >= order.length) return;
-      [order[index], order[target]] = [order[target], order[index]];
-      state.settings.builtin_collection_order = order;
-      // 移动现有行而不是重渲染面板，否则其它未保存的改动会被清掉。
-      const list = $("#builtinCollectionOrderList");
-      order.forEach((id) => list.append(
-        $(`.builtin-order-button[data-category="${id}"]`).closest(".sidebar-setting-item"),
-      ));
-      $$(".builtin-order-button").forEach((control) => {
-        const position = order.indexOf(Number(control.dataset.category));
-        control.disabled = control.dataset.direction === "up"
-          ? position === 0
-          : position === order.length - 1;
-      });
-    });
+  bindRowOrder($("#builtinCollectionOrderList"), row => row.textContent.trim(), rows => {
+    state.settings.builtin_collection_order = rows.map(row => Number(row.dataset.category));
   });
   if (typeof setupSettingHelp === "function") setupSettingHelp();
 }

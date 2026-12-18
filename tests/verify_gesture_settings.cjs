@@ -23,7 +23,7 @@ const state={settings:{},pendingEpisodes:new Set()};
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.setContent(`<style>${fs.readFileSync('static/styles.css', 'utf8')}</style><main style="max-width:760px;margin:20px auto;padding:20px">${block}</main>`);
-    await page.addScriptTag({ content: setup + fs.readFileSync('static/modules/episode-gesture.js', 'utf8') + '\nrenderEpisodeGestureSettings();' });
+    await page.addScriptTag({ content: setup + fs.readFileSync('static/modules/reorder.js','utf8') + '\n' + fs.readFileSync('static/modules/episode-gesture.js', 'utf8') + '\nrenderEpisodeGestureSettings();' });
 
     assert.equal(await page.locator('[data-eg-action]').count(), 6, 'six default actions');
     assert.equal(await page.locator('[data-eg-gesture]').count(), 11, 'eleven gesture selects');
@@ -38,7 +38,7 @@ const state={settings:{},pendingEpisodes:new Set()};
     const add = page.locator('#addEpisodeGestureAction');
     await picker.selectOption('redownload');
     await add.click();
-    await page.getByRole('button', { name: '上移查找其他片源' }).click();
+    await page.getByRole('button', { name: '调整顺序：查找其他片源' }).press('ArrowUp');
     await page.locator('[data-eg-gesture="MiddleClick"]').selectOption('play');
     let value = await read();
     assert.deepEqual(value.actions, ['score', 'review', 'download', 'op', 'redownload', 'ed']);

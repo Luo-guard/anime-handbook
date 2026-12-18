@@ -435,47 +435,50 @@ function renderEpisodeActionEditor(actions) {
   const preview = $("#episodeGesturePreview");
   const status = $("#episodeGestureLayoutStatus");
   const render = (focusAction, command) => {
-    list.innerHTML = actions.map((action, index) => {
+    list.innerHTML = actions.map(action => {
       const label = escapeHtml(EG_ACTION_LABELS[action]);
       return `<li data-eg-action="${action}">
         <span class="eg-action-icon" aria-hidden="true">${EG_MENU_LABELS[action][0]}</span><span>${label}</span>
         <span class="eg-action-buttons">
-          <button type="button" data-eg-command="up" aria-label="上移${label}" ${index === 0 ? "disabled" : ""}>↑</button>
-          <button type="button" data-eg-command="down" aria-label="下移${label}" ${index === actions.length - 1 ? "disabled" : ""}>↓</button>
           <button type="button" data-eg-command="remove" aria-label="移除${label}">×</button>
         </span>
       </li>`;
     }).join("");
+    bindRowOrder(list, row => EG_ACTION_LABELS[row.dataset.egAction], rows => {
+      actions.splice(0, actions.length, ...rows.map(row => row.dataset.egAction));
+      updatePreview();
+    });
     const options = EG_AVAILABLE_ACTIONS.filter(action => !actions.includes(action));
     select.innerHTML = '<option value="">选择动作</option>'
       + options.map(action => `<option value="${action}">${escapeHtml(EG_ACTION_LABELS[action])}</option>`).join("");
     select.disabled = !options.length;
     add.disabled = true;
-    preview.innerHTML = '<span class="eg-preview-center">预览</span>'
-      + egActionPositions(actions).map(({action, x, y}) =>
-        `<span class="eg-preview-item" style="left:${50 + 36 * x}%;top:${50 + 36 * y}%">${EG_MENU_LABELS[action][0]}</span>`).join("");
+    updatePreview();
     status.textContent = actions.length ? `已添加 ${actions.length} 个动作` : "暂无动作。可从下方添加。";
     if (focusAction) {
       const row = list.querySelector(`[data-eg-action="${focusAction}"]`);
-      (row?.querySelector(`[data-eg-command="${command}"]:not(:disabled)`)
+      (row?.querySelector(command === "remove" ? "[data-eg-command]" : ".order-grip:not(:disabled)")
         || row?.querySelector("button:not(:disabled)") || select).focus();
     }
   };
+  function updatePreview() {
+    preview.innerHTML = '<span class="eg-preview-center">预览</span>'
+      + egActionPositions(actions).map(({action, x, y}) =>
+        `<span class="eg-preview-item" style="left:${50 + 36 * x}%;top:${50 + 36 * y}%">${EG_MENU_LABELS[action][0]}</span>`).join("");
+  }
   select.onchange = () => { add.disabled = !select.value; };
   add.onclick = () => {
     if (!EG_AVAILABLE_ACTIONS.includes(select.value) || actions.includes(select.value)) return;
     actions.push(select.value);
-    render(actions.at(-1), "up");
+    render(actions.at(-1), "add");
   };
   list.onclick = event => {
     const button = event.target.closest("[data-eg-command]");
     if (!button || button.disabled) return;
     const action = button.closest("[data-eg-action]").dataset.egAction;
     const index = actions.indexOf(action);
-    const command = button.dataset.egCommand;
     actions.splice(index, 1);
-    if (command !== "remove") actions.splice(index + (command === "up" ? -1 : 1), 0, action);
-    render(command === "remove" ? actions[Math.min(index, actions.length - 1)] : action, command);
+    render(actions[Math.min(index, actions.length - 1)], "remove");
     if (!actions.length) select.focus();
   };
   render();

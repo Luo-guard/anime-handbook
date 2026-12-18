@@ -136,7 +136,7 @@ function renderScheduleSorting(selector, draft = null, source = scheduleSource()
   const options = selected => Object.entries(scheduleSortNames).map(([id, name]) => `<option value="${id}" ${id === selected ? 'selected' : ''}>${name}</option>`).join('');
   root.innerHTML = `<label class="schedule-sort-mode"><span>分组方式</span><select data-group-mode aria-label="分组方式">${[['none','不分组'],['collection','已收藏 / 未收藏'],['status','按六种收藏状态']].map(([id,name]) => `<option value="${id}" ${grouping.mode === id ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
     <div class="schedule-sort-mode" ${grouping.mode === 'none' ? '' : 'hidden'}><span>统一排序</span><div class="schedule-sort-choice"><select data-uniform-sort aria-label="统一排序">${options(sort)}</select>${scheduleDirectionButton("uniform", grouping.direction || scheduleDefaultDirection(sort))}</div></div>
-    ${grouping.mode === 'none' ? '' : `<div class="schedule-group-sort-list">${grouping[grouping.mode + '_order'].map((id, i, order) => `<div class="schedule-group-sort-row" data-sort-row="${id}"><span class="schedule-group-name">${scheduleGroupName(id)}</span><div class="schedule-sort-choice"><select data-group-sort="${id}" aria-label="${scheduleGroupName(id)}组内排序">${options(grouping.sorts[id] || sort)}</select>${scheduleDirectionButton(id, grouping.directions[id] || scheduleDefaultDirection(grouping.sorts[id] || sort))}</div><div class="schedule-group-moves"><button type="button" data-sort-move="-1" data-sort-group="${id}" aria-label="上移${scheduleGroupName(id)}" ${i === 0 ? 'disabled' : ''}><svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 7 6 1 11 7Z" fill="currentColor"/></svg></button><button type="button" data-sort-move="1" data-sort-group="${id}" aria-label="下移${scheduleGroupName(id)}" ${i === order.length - 1 ? 'disabled' : ''}><svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1 6 7 11 1Z" fill="currentColor"/></svg></button></div></div>`).join('')}</div>`}`;
+    ${grouping.mode === 'none' ? '' : `<div class="schedule-group-sort-list">${grouping[grouping.mode + '_order'].map(id => `<div class="schedule-group-sort-row" data-sort-row="${id}"><span class="schedule-group-name">${scheduleGroupName(id)}</span><div class="schedule-sort-choice"><select data-group-sort="${id}" aria-label="${scheduleGroupName(id)}组内排序">${options(grouping.sorts[id] || sort)}</select>${scheduleDirectionButton(id, grouping.directions[id] || scheduleDefaultDirection(grouping.sorts[id] || sort))}</div></div>`).join('')}</div>`}`;
   root.onchange = event => {
     const input = event.target;
     if (!input.matches('[data-group-mode], [data-group-sort], [data-uniform-sort]')) return;
@@ -156,48 +156,11 @@ function renderScheduleSorting(selector, draft = null, source = scheduleSource()
       readScheduleSorting(selector);
       return;
     }
-    const button = event.target.closest('[data-sort-move]');
-    if (!button || button.disabled) return;
-    const config = readScheduleSorting(selector), grouping = config.schedule_grouping;
-    const order = grouping[grouping.mode + '_order'], index = order.indexOf(button.dataset.sortGroup), target = index + Number(button.dataset.sortMove);
-    if (target < 0 || target >= order.length) return;
-    const rows = [...root.querySelectorAll('[data-sort-row]')];
-    rows.forEach(row => {
-      row.getAnimations?.().forEach(animation => animation.cancel());
-      row.classList.remove('is-reordering');
-    });
-    const row = rows[index], neighbor = rows[target];
-    const before = [row, neighbor].map(item => item.getBoundingClientRect().top);
-    [order[index], order[target]] = [order[target], order[index]];
-    root.sortingDraft = {sort: config.schedule_sort, grouping};
-    const list = row.parentElement;
-    if (target < index) list.insertBefore(row, neighbor);
-    else list.insertBefore(neighbor, row);
-    [...list.children].forEach((item, position) => {
-      item.querySelector('[data-sort-move="-1"]').disabled = position === 0;
-      item.querySelector('[data-sort-move="1"]').disabled = position === order.length - 1;
-    });
-    if (row.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      [row, neighbor].forEach((item, position) => {
-        const offset = before[position] - item.getBoundingClientRect().top;
-        if (item === row) item.classList.add('is-reordering');
-        const animation = item.animate([
-          {transform: `translateY(${offset}px)`, ...(item === row ? {boxShadow: '0 8px 20px rgb(var(--theme-rgb) / .18)'} : {})},
-          {transform: 'translateY(0)', boxShadow: 'none'},
-        ], {duration: 280, easing: 'cubic-bezier(.22,.8,.25,1)'});
-        item.reorderAnimation = animation;
-        const finish = () => {
-          if (item.reorderAnimation !== animation) return;
-          item.classList.remove('is-reordering');
-          item.reorderAnimation = null;
-        };
-        animation.onfinish = finish;
-        animation.oncancel = finish;
-      });
-    }
-    const focusButton = !button.disabled ? button : row.querySelector('[data-sort-move]:not(:disabled)');
-    focusButton?.focus({preventScroll: true});
   };
+  bindRowOrder(root.querySelector(".schedule-group-sort-list"), row => scheduleGroupName(row.dataset.sortRow), rows => {
+    const draft = root.sortingDraft.grouping;
+    draft[draft.mode + "_order"] = rows.map(row => row.dataset.sortRow);
+  });
 }
 
 // 地区来自 Bangumi 的 meta 标签（条目页顶部 TV / 日本 / 2026年10月 那一行）。

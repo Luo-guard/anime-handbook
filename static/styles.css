@@ -3927,9 +3927,44 @@ dialog::backdrop {
   font-size: 12px;
 }
 
-.sidebar-order-actions {
-  display: flex;
-  gap: 8px;
+.order-grip {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 32px;
+  border: 0;
+  padding: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.order-grip::before {
+  content: "";
+  width: 16px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  box-shadow: 0 -5px, 0 5px;
+}
+.order-grip:is(:hover,:focus-visible), .order-moving .order-grip {
+  color: var(--green-800);
+  background: var(--green-100);
+}
+.order-grip:disabled { cursor: default; opacity: .4; }
+.ordering { user-select: none; }
+.ordering > .order-moving {
+  position: relative;
+  z-index: 3;
+  background: var(--surface);
+  border-radius: 10px;
+  box-shadow: 0 5px 16px rgb(0 0 0 / .13);
+}
+.order-moving .order-grip { cursor: grabbing; }
+@media (prefers-reduced-motion: no-preference) {
+  .ordering > :not(.order-moving) { transition: translate .14s ease; }
 }
 
 .settings-custom-list {
@@ -4357,21 +4392,13 @@ dialog::backdrop {
 .schedule-group-sort-list { display: grid; gap: 8px; }
 .schedule-group-sort-row { display: grid; grid-template-columns: minmax(60px, 1fr) minmax(130px, 180px) auto; gap: 10px; align-items: center; padding: 9px 11px; background: var(--green-50); border: 1px solid var(--line); border-radius: 11px; font-size: 13px; }
 .schedule-group-name { color: var(--green-900); font-weight: 600; }
-.schedule-group-moves { display: flex; flex-direction: column; gap: 4px; }
-.schedule-group-moves button { display: grid; place-items: center; width: 32px; height: 23px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--green-800); cursor: pointer; font-size: 16px; }
-.schedule-group-moves button:disabled { opacity: .35; cursor: default; }
 .schedule-sort-hint { color: var(--muted); line-height: 1.6; }
 @media (max-width: 480px) {
   .schedule-group-sort-row { gap: 6px; padding: 8px; grid-template-columns: minmax(42px, 1fr) minmax(122px, 145px) auto; }
-  .schedule-group-moves button { width: 28px; }
   .schedule-dialog .modal-frame { padding: 22px; }
 }
 
 .schedule-group-sort-row { position: relative; }
-.schedule-group-sort-row.is-reordering { z-index: 2; }
-.schedule-group-moves svg { width: 10px; height: 7px; pointer-events: none; }
-.schedule-group-moves button:not(:disabled):hover { border-color: var(--green-700); background: var(--green-100); }
-.schedule-group-moves button:focus-visible { outline: 2px solid var(--green-700); outline-offset: 2px; }
 
 .schedule-sort-choice { display: flex; align-items: center; gap: 0; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .schedule-sort-choice select { flex: 1; width: 0; border: 0; background: transparent; }
@@ -4383,10 +4410,6 @@ dialog::backdrop {
 .schedule-sort-direction:focus-visible { outline: 2px solid var(--green-700); outline-offset: 2px; }
 .schedule-sort-mode > .schedule-sort-choice { width: 180px; }
 
-.schedule-group-moves { padding-left: 10px; border-left: 1px solid var(--line); }
-@media (max-width: 480px) {
-  .schedule-group-moves { padding-left: 6px; }
-}
 
 .sidebar-power-area { margin-top: auto; padding-top: 24px; display: flex; justify-content: flex-end; }
 .sidebar-power-button { display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 1px solid rgb(255 255 255 / .16); border-radius: 12px; color: #b7c8c0; background: rgb(255 255 255 / .04); cursor: pointer; }
@@ -4446,7 +4469,7 @@ dialog::backdrop {
 }
 .detail-links > a:hover { color: var(--green-700); text-decoration: underline; }
 .detail-link { color: var(--green-800); }
-.detail-link-row { display: grid; grid-template-columns: minmax(84px,132px) minmax(0,1fr) auto 44px auto; gap: 10px; align-items: center; margin-top: 8px; }
+.detail-link-row { display: grid; grid-template-columns: minmax(84px,132px) minmax(0,1fr) 44px auto auto; gap: 10px; align-items: center; margin-top: 8px; }
 /* 只给「名称 / 网址」这两个文本框定宽；同一行里的开关 checkbox 是隐形的，
    命中 width:100% 会把弹窗撑出几百像素的空白横向滚动区。 */
 .detail-link-row input:not([type="checkbox"]) { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; font-size: 12.5px; }
@@ -4470,16 +4493,11 @@ dialog::backdrop {
 .rules-row .rules-host { margin-left: auto; flex: 0 0 auto; color: var(--muted); font-size: 11px; font-family: ui-monospace, "Cascadia Code", monospace; }
 .rules-empty { padding: 28px 12px; text-align: center; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
 @media (max-width: 650px) { .rules-dialog .modal-frame { max-height: 88vh; } .rules-row .rules-host { display: none; } }
-.detail-link-order { display: inline-flex; gap: 2px; }
-.detail-link-order-button { width: 24px; height: 26px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--muted); font: inherit; font-size: 12px; line-height: 1; cursor: pointer; }
-.detail-link-order-button:hover:not(:disabled) { border-color: var(--active-inset); color: var(--green-800); background: var(--green-50); }
-.detail-link-order-button:disabled { opacity: .35; cursor: default; }
 .detail-link-row button { white-space: nowrap; }
 .detail-link-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
 @media (max-width: 700px) {
-  .detail-link-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr); row-gap: 8px; }
-  .detail-link-row input { grid-column: 1 / -1; }
-  .detail-link-order { justify-content: flex-start; }
+  .detail-link-row { grid-template-columns: minmax(0,1fr) auto auto; row-gap: 8px; }
+  .detail-link-row > :is(input, .detail-link-auto) { grid-column: 1 / -1; }
 }
 .saved-video-badge { background: var(--green-50); color: var(--green-700); border-radius: 6px; padding: 5px 8px; font-size: 12px; }
 .saved-video-action { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
@@ -5504,7 +5522,7 @@ dialog.modal.collect-search-modal { width: min(880px, calc(100vw - 28px)); max-h
 .eg-action-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .eg-action-list li {
   display: grid;
-  grid-template-columns: 23px minmax(0, 1fr) auto;
+  grid-template-columns: 23px minmax(0, 1fr) auto auto;
   gap: 6px;
   align-items: center;
   min-height: 36px;

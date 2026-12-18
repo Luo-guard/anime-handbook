@@ -15,9 +15,9 @@ const fakeRows = ['Bangumi #{id}', 'B站搜索', '已存视频', '更多站点 �
   <div class="detail-link-row">
     <input type="text" data-detail-link-name value="${name}" />
     <input type="text" data-detail-link-url value="https://example.com/{title}" />
-    <div class="detail-link-order"><button type="button">↑</button><button type="button">↓</button></div>
     <label class="switch-row compact"><input type="checkbox" data-detail-link-enabled checked /><span class="switch"></span></label>
     <button type="button" class="secondary-button compact-button">删除</button>
+    <button type="button" class="order-grip"></button>
   </div>`).join('');
 
 (async () => {

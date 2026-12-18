@@ -13,7 +13,7 @@ const harness=[
 const page=await browser.newPage({viewport:{width:1180,height:860}});
 const html=fs.readFileSync('static/index.html','utf8').replace(/<script[\s\S]*?<\/script>/g,'').replace(/<link[^>]*>/g,'');
 await page.setContent(`<style>${fs.readFileSync('static/styles.css','utf8')}</style>${html}`);
-await page.addScriptTag({content:harness+"\n"+fs.readFileSync('static/modules/settings.js','utf8')+"\n"+fs.readFileSync('static/modules/video-links.js','utf8')});
+await page.addScriptTag({content:fs.readFileSync('static/modules/reorder.js','utf8')+"\n"+harness+"\n"+fs.readFileSync('static/modules/settings.js','utf8')+"\n"+fs.readFileSync('static/modules/video-links.js','utf8')});
 const openSettings=()=>page.evaluate(()=>{
   document.querySelector('#settingsModal').showModal();
   let node=document.querySelector('#detailLinkList');
@@ -40,14 +40,15 @@ await page.locator('#detailLinkList .detail-link-row').nth(4).locator('[data-det
 assert.equal((await page.evaluate(()=>readDetailLinks()))[4].name,'次元城');
 // Order buttons move a row and keep the edited values.
 // 新增的行在末尾（已存视频之后），上移一格只是换到它前面。
-await page.locator('#detailLinkList .detail-link-row').nth(4).locator('.detail-link-order-button').first().click();
+await page.locator('#detailLinkList .detail-link-row').nth(4).locator('.order-grip').press('ArrowUp');
 assert.deepEqual(await page.evaluate(()=>readDetailLinks().map(link=>link.name)),['Bangumi #{id} ↗','B站搜索 ↗','已存视频','次元城','更多站点 ▾']);
-await page.locator('#detailLinkList .detail-link-row').nth(1).locator('.detail-link-order-button').last().click();
+await page.locator('#detailLinkList .detail-link-row').nth(1).locator('.order-grip').press('ArrowDown');
 assert.deepEqual(await page.evaluate(()=>readDetailLinks().map(link=>link.name)),['Bangumi #{id} ↗','已存视频','B站搜索 ↗','次元城','更多站点 ▾']);
 // 两个内置入口也能参与排序：更多站点可以挪到普通链接前面。
-await page.locator('#detailLinkList .detail-link-row').nth(4).locator('.detail-link-order-button').first().click();
+await page.locator('#detailLinkList .detail-link-row').nth(4).locator('.order-grip').press('ArrowUp');
 assert.deepEqual(await page.evaluate(()=>readDetailLinks().map(link=>link.name)),['Bangumi #{id} ↗','已存视频','B站搜索 ↗','更多站点 ▾','次元城']);
-assert.equal(await page.locator('#detailLinkList .detail-link-row').first().locator('.detail-link-order-button').first().isDisabled(),true);
+await page.locator('#detailLinkList .order-grip').first().press('ArrowUp');
+assert.equal((await page.evaluate(()=>readDetailLinks()))[0].name,'Bangumi #{id} ↗');
 // Presets can be deleted, and restoring brings them back.
 await page.locator('#detailLinkList .detail-link-row').first().getByText('删除').click();
 assert.deepEqual(await page.evaluate(()=>readDetailLinks().map(link=>link.name)),['已存视频','B站搜索 ↗','更多站点 ▾','次元城']);

@@ -57,7 +57,7 @@ const { isolatedServer } = require('./isolated_server.cjs');
     assert.equal((await settings()).library_sidebar, 'show');
 
     // 4) 上移/下移：暂存 → 保存 → 刷新后仍是新顺序
-    await page.evaluate(() => document.querySelector('.sidebar-order-button[data-sidebar-id="library"][data-direction="down"]').click());
+    await page.locator('#sidebarSettingsList .sidebar-setting-item:has([data-sidebar-id="library"]) .order-grip').press('ArrowDown');
     await page.waitForTimeout(200);
     await page.evaluate(() => document.querySelector('#saveSettings').click());
     await page.waitForFunction(async () => {
