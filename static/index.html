@@ -1448,12 +1448,23 @@
           <label class="setting-row"><strong>顶底弹幕</strong><span class="switch-row compact"><input type="checkbox" data-dm-pref="topBottom" /><span class="switch"></span></span></label>
           <label class="setting-row"><strong>屏蔽词</strong><input type="text" data-dm-pref="shield" placeholder="用逗号分隔" /></label>
           <label class="setting-row">
-            <span><strong>在线弹幕源</strong><small>弹弹play 官方源会在播放正片时自动匹配弹幕。也可以在播放器里手动搜索。凭据可在 <a href="https://dev.dandanplay.com/" target="_blank" rel="noreferrer">弹弹play 开发者中心</a>申请，只保存在当前浏览器。</small></span>
+            <span><strong>在线弹幕源</strong><small>官方源包含关联平台的弹幕，公共源免配置。凭据可在 <a href="https://dev.dandanplay.com/" target="_blank" rel="noreferrer">弹弹play 开发者中心</a>申请，只保存在当前浏览器。</small></span>
             <select id="dmSourceMode" data-dm-pref="sourceMode">
               <option value="public">公共弹幕源</option>
               <option value="dandanplay">弹弹play 官方</option>
               <option value="custom">自建 / 其他兼容服务</option>
             </select>
+          </label>
+          <label class="setting-row hidden">
+            <span><strong>正片弹幕匹配</strong><small>智能匹配优先按编号查找，找不到再按番名搜索。特别篇请手动选集。</small></span>
+            <select id="dmMatchMode" data-dm-pref="matchMode">
+              <option value="smart">智能匹配</option>
+              <option value="manual">仅手动选择</option>
+            </select>
+          </label>
+          <label class="setting-row hidden">
+            <span><strong>沿用手选番剧</strong><small>手动选对一集后，其他正片优先从同一部番加载。关闭后仍保留单集选择。</small></span>
+            <span class="switch-row compact"><input type="checkbox" id="dmRememberSeries" data-dm-pref="rememberSeries" /><span class="switch"></span></span>
           </label>
           <label class="setting-row hidden"><strong>弹幕服务地址</strong><input type="url" id="dmBase" data-dm-pref="onlineBase" /></label>
           <label class="setting-row hidden"><strong>AppId</strong><input type="text" id="dmAppId" data-dm-pref="appId" autocomplete="off" /></label>
@@ -2295,7 +2306,7 @@
     <script src="/modules/ranking.js?v=20261118-ranking-drafts" defer></script>
     <script src="/modules/statistics.js?v=20261119-statistics-restored" defer></script>
     <script src="/modules/lifecycle.js?v=20261119-collection-snapshot" defer></script>
-    <script src="/modules/settings.js?v=20261218-order" defer></script>
+    <script src="/modules/settings.js?v=20261218-smart-match" defer></script>
     <script src="/modules/theme-session.js?v=20261105-direct-preview" defer></script>
     <script src="/modules/settings-help.js?v=20261116-library-settings" defer></script>
     <script src="/modules/settings-save.js?v=20261212-layout" defer></script>
@@ -2306,7 +2317,7 @@
     <script src="/modules/collection-edit.js?v=20261118-import-resume" defer></script>
     <script src="/modules/collection-search-history.js?v=20261118" defer></script>
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
-    <script src="/modules/danmaku.js?v=20261113-danmaku-auto-match" defer></script>
+    <script src="/modules/danmaku.js?v=20261218-smart-match" defer></script>
     <script src="/modules/offline.js?v=20261214-follow" defer></script>
     <script src="/modules/online-playback.js?v=20261218-source-auto" defer></script>
     <script src="/modules/library-view.js?v=20261214-follow-picker" defer></script>

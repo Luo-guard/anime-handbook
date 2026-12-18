@@ -198,6 +198,58 @@ const { isolatedServer } = require('./isolated_server.cjs');
   assert.equal(identityRequests, 2, '重开自动匹配过的分集直接加载弹幕');
   await page.evaluate(() => dmLoadFor({ id: 0, episode_key: '0:8' }, '后备番剧', 9878, 'fixture:fallback'));
   assert.equal(commentRequests, 5, '缺少 ID 映射时按精确番名和集数加载');
+  const paths = [];
+  await page.route('**/api/danmaku/proxy', async route => {
+    const { path } = route.request().postDataJSON();
+    paths.push(path);
+    const reply = data => route.fulfill({ json: { ok: true, text: JSON.stringify(data) } });
+    const show = { animeId: 321, animeTitle: '正片测试', episodes: [
+      { episodeId: 3210010, episodeTitle: '高月诚人被叫往王都' },
+    ] };
+    if (path.includes('/search/')) return reply({ animes: [show] });
+    if (path.includes('/bgmtv/')) return reply({ bangumi: path.endsWith('/9982')
+      ? { episodes: [{ episodeId: 57, episodeTitle: '特别篇' }] } : show });
+    if (path.includes('/3210012?')) return reply({ comments: [] });
+    if (path.includes('/3210013?')) return route.fulfill({ json: { ok: false, error: '网络异常' } });
+    return reply({ comments: [{ p: '2,1,16777215,uid', m: '弹幕测试' }] });
+  });
+  const open = (id, key) => page.evaluate(([id, key]) =>
+    dmLoadFor({ id: 0, episode_key: key }, '正片测试', id, 'sample:' + key), [id, key]);
+  await page.evaluate(() => dmToggle());
+  await open(9981, '0:10');
+  assert.equal(paths.length, 0);
+  await page.evaluate(() => dmToggle());
+  await page.waitForFunction(() => danmakuView.source === 'online');
+  assert.equal(paths.length, 2);
+  assert.match(paths[1], /comment\/3210010\?.*withRelated=true/);
+  await open(9982, '0:10');
+  assert.match(paths.at(-2), /search\/episodes/);
+  assert.equal(await page.evaluate(() => dmSeasonNumber({ episodes: [
+    { key: '1:1', type: 1 }, { key: '0:177' }, { key: '0:201' },
+  ] }, 201)), 25);
+  assert.equal(await page.evaluate(() => dmFindEpisode({ animeId: 32,
+    episodes: [{ episodeId: 320010, episodeTitle: 'SP10' }] }, 10, 10).id), undefined);
+  await page.evaluate(() => dmSearchOnline());
+  assert.equal(await page.locator('#dmMatch').inputValue(), '3210010');
+  await page.evaluate(() => dmUseMatch());
+  paths.length = 0;
+  await open(9982, '0:11');
+  assert.equal(paths.length, 1);
+  assert.match(paths[0], /comment\/3210011\?/);
+  await open(9982, '1:1');
+  assert.equal(paths.length, 1, '特别篇不套用正片');
+  await open(9982, '0:12');
+  assert.equal(await page.locator('#dmCount').textContent(), '0 条');
+  await open(9982, '0:13');
+  assert.equal(await page.locator('#dmCount').textContent(), '—');
+  assert.match(await page.locator('#dmSource').textContent(), /加载失败/);
+  await page.evaluate(() => { danmakuView.settings.matchMode = 'manual'; });
+  paths.length = 0;
+  await open(9982, '0:14');
+  assert.equal(paths.length, 0);
+  await open(9982, '0:10');
+  assert.equal(paths.length, 1, '仅手动模式保留手选分集');
+  await page.evaluate(() => { danmakuView.settings.matchMode = 'smart'; });
   await page.evaluate(() => Object.assign(danmakuView.settings, {
     sourceMode: 'public', appId: '', appSecret: '',
   }));
@@ -291,12 +343,18 @@ const { isolatedServer } = require('./isolated_server.cjs');
     };
     mode.value = 'dandanplay';
     updateDanmakuSourceFields();
+    const remember = document.querySelector('#dmRememberSeries').closest('.setting-row');
+    results.smart = !remember.classList.contains('hidden');
+    document.querySelector('#dmMatchMode').value = 'manual';
+    updateDanmakuSourceFields();
+    results.manual = remember.classList.contains('hidden');
     results.officialShowsBase = !base.classList.contains('hidden');
     results.officialShowsFields = !official.classList.contains('hidden');
     mode.value = 'public';
     updateDanmakuSourceFields();
     return results;
   });
+  assert.ok(sourceMode.smart && sourceMode.manual);
   assert.equal(sourceMode.defaultMode, 'public', '默认要选公共源（免配置）');
   assert.equal(sourceMode.publicHidesBase, true, '公共模式不出现地址输入框');
   assert.equal(sourceMode.publicHidesOfficial, true, '公共模式不出现凭证字段');

@@ -17,6 +17,8 @@ const DANMAKU_DEFAULTS = {
   appId: "",
   appSecret: "",
   sourceMode: "public",
+  matchMode: "smart",
+  rememberSeries: true,
   publicBase: "",
 };
 
@@ -159,6 +161,7 @@ function dmSetItems(items, source, note) {
     }))
     .filter((item) => !dmShielded(item.text, words))
     .sort((a, b) => a.time - b.time);
+  danmakuView.emptyResult = false;
   danmakuView.source = source;
   danmakuView.sourceNote = note || (danmakuView.items.length ? `已加载 ${danmakuView.items.length} 条弹幕` : "没有弹幕");
   dmAssignLanes();
@@ -389,29 +392,59 @@ async function dmLoadOnline(episodeId, version, signal) {
   const text = await dmProxy(`/api/v2/comment/${encodeURIComponent(episodeId)}?format=json${related}`,
     mode === "public" ? text => dmParseText(text).length > 0 : undefined, signal);
   const items = dmParseText(text);
-  if (!items.length) throw new Error("这个分集没有返回弹幕");
+  if (!items.length) {
+    const payload = JSON.parse(text);
+    const rows = Array.isArray(payload) ? payload : payload?.comments ?? payload?.items ?? payload?.danmaku;
+    if (payload?.success === false || !Array.isArray(rows) || rows.length)
+      throw new Error(payload?.errorMessage || "弹幕源返回的数据无效");
+    throw Object.assign(new Error("已匹配这一集，暂时没有弹幕。"), { empty: true });
+  }
   if (version !== dmLoadVersion) return false;
   dmSetItems(items, "online", "在线弹幕已加载");
   return items.length;
 }
 
-function dmUniqueEpisode(episodes, number) {
-  const ids = new Set();
-  for (const episode of episodes || []) {
-    const label = String(episode.episodeNumber || episode.episodeTitle || episode.title || "").normalize("NFKC").trim();
-    const match = label.match(/^(?:第\s*|EP\.?\s*)?(\d+)(?![\d.]|,\d)(?:\s*[集话話]|\s|:|$)/i);
-    const id = episode.episodeId || episode.id;
-    if (id && Number(match?.[1]) === number) ids.add(String(id));
-  }
-  return ids.size === 1 ? [...ids][0] : null;
+function dmLabelNumber(ep) {
+  const label = String(ep.episodeNumber || ep.episodeTitle || ep.title || "").normalize("NFKC").trim();
+  return Number(label.match(/^(?:第\s*|EP\.?\s*)?(\d+)(?!\d|[.,]\d)(?:\s*[集话話]|\s|[.:、]|$)/i)?.[1]) || 0;
 }
 
-async function dmAutoMatch(animeId, titles, number, signal) {
+function dmNumberedId(series, n) {
+  return /^[1-9]\d*$/.test(String(series)) && Number.isInteger(n) && n > 0 && n < 10000
+    ? String(series) + String(n).padStart(4, "0") : "";
+}
+
+// 仅在官方番剧编号已确认时使用四位集号。分集表存在时核对编号，避免把特别篇当作正片。
+function dmRegularRow(ep) {
+  return !/^(?:SP|OVA|特別|特别|OP|ED)/i.test(String(ep.episodeTitle || ep.title || "").trim());
+}
+
+function dmFindEpisode(show, number, local, allowMissing = false) {
+  const rows = show.episodes || [];
+  const id = ep => String(ep.episodeId || ep.id || "");
+  const expected = dmNumberedId(show.animeId, local);
+  if (expected && allowMissing && !rows.length) return { id: expected };
+  const regular = rows.filter(dmRegularRow);
+  const numbered = expected && regular.find(ep => id(ep) === expected);
+  if (numbered && !dmLabelNumber(numbered)) return { id: expected };
+  for (const n of new Set([local, number])) {
+    const ids = new Set(regular.filter(ep => dmLabelNumber(ep) === n).map(id).filter(Boolean));
+    if (ids.size > 1) return { ambiguous: true };
+    if (ids.size) return { id: [...ids][0] };
+  }
+  return {};
+}
+
+async function dmAutoMatch(animeId, titles, number, local, signal) {
   if (animeId > 0) {
     try {
-      const text = await dmProxy(`/api/v2/bangumi/bgmtv/${animeId}`, undefined, signal);
-      const { bangumi } = JSON.parse(text);
-      if (bangumi) return dmUniqueEpisode(bangumi.episodes, number);
+      const text = await dmProxy('/api/v2/bangumi/bgmtv/' + animeId, undefined, signal);
+      const { bangumi, success, errorMessage } = JSON.parse(text);
+      if (success === false && errorMessage) throw new Error(errorMessage);
+      if (bangumi) {
+        const match = dmFindEpisode(bangumi, number, local, true);
+        if (match.ambiguous || match.id) return match.id;
+      }
     } catch (error) {
       if (!/HTTP Error 404\b/.test(error.message)) throw error;
     }
@@ -419,12 +452,25 @@ async function dmAutoMatch(animeId, titles, number, signal) {
   const normalize = title => String(title || "").normalize("NFKC").toLowerCase().replace(/[\s\p{P}]/gu, "");
   const names = new Set(titles.map(normalize).filter(Boolean));
   for (const title of titles) {
-    const text = await dmProxy(`/api/v2/search/episodes?anime=${encodeURIComponent(title)}`, undefined, signal);
-    const matches = JSON.parse(text).animes?.filter(anime => names.has(normalize(anime.animeTitle))) || [];
-    if (matches.length > 1) return null;
-    if (matches.length === 1) return dmUniqueEpisode(matches[0].episodes, number);
+    if (signal.aborted) return;
+    const text = await dmProxy('/api/v2/search/episodes?anime=' + encodeURIComponent(title), undefined, signal);
+    const payload = JSON.parse(text);
+    if (payload.success === false) throw new Error(payload.errorMessage || "番名搜索失败");
+    const matches = payload.animes?.filter(anime => names.has(normalize(anime.animeTitle))) || [];
+    if (matches.length > 1) return;
+    if (matches.length === 1) {
+      const match = dmFindEpisode(matches[0], number, local);
+      if (match.id || match.ambiguous) return match.id;
+    }
   }
-  return null;
+}
+
+function dmSeasonNumber(anime, number) {
+  if (!number) return 0;
+  if (!Array.isArray(anime?.episodes)) return number;
+  const numbers = anime.episodes.filter(ep => !Number(ep.type))
+    .map(ep => Number(/^0:(\d+)$/.exec(episodeStorageKey(ep.key, anime))?.[1])).filter(Boolean);
+  return numbers.includes(number) ? number - Math.min(...numbers) + 1 : number;
 }
 
 async function dmLoadFor(file, animeName, animeId, onlineKey = "") {
@@ -443,6 +489,7 @@ async function dmLoadFor(file, animeName, animeId, onlineKey = "") {
   const episodeKey = episodeStorageKey(file?.episode_key, anime);
   danmakuView.episodeKey = episodeKey;
   danmakuView.episode = Number(/^0:([1-9]\d*)$/.exec(episodeKey)?.[1]) || 0;
+  danmakuView.localNumber = dmSeasonNumber(anime, danmakuView.episode);
   const titles = [...new Set((anime ? [anime.name_cn, anime.name, anime.display_name] : [animeName]).filter(Boolean))];
   document.getElementById("dmQuery").value = danmakuView.animeName;
   document.getElementById("dmMatchRow").classList.add("hidden");
@@ -474,34 +521,57 @@ async function dmLoadAvailable(version, titles, signal) {
     }
   }
   if (version !== dmLoadVersion) return;
-  const episodeId = danmakuView.mapping[dmMappingKey()];
-  if (episodeId) {
-    try {
-      await dmLoadOnline(episodeId, version, signal);
-      return;
-    } catch (error) {
-      if (version === dmLoadVersion) dmSetNote(`已匹配的弹幕加载失败：${error.message}`);
-      return;
+  const { settings, animeId, episode, localNumber, mapping } = danmakuView;
+  if (!settings.enabled) return dmSetNote("弹幕已关闭，开启后将加载本集弹幕。");
+  const official = settings.sourceMode === "dandanplay";
+  const smart = official && settings.matchMode === "smart";
+  const key = dmMappingKey();
+  // 不跨服务复用新记录。旧版没有来源标记，仍允许按原键读取。
+  const scope = settings.sourceMode;
+  const saved = mapping[scope + ":" + key] || mapping[key];
+  const series = smart && settings.rememberSeries && animeId > 0 ? mapping["series:" + animeId] : "";
+  const preferred = series && dmNumberedId(series, localNumber);
+  try {
+    const automatic = official && mapping["auto:" + key];
+    const candidate = saved && !automatic ? saved : preferred || (smart && saved);
+    let previousError;
+    if (candidate) {
+      try {
+        await dmLoadOnline(candidate, version, signal);
+        return;
+      } catch (error) {
+        if (!smart || (saved && !automatic) || (!error.empty && !/\b404\b/.test(error.message))) throw error;
+        if (version !== dmLoadVersion) return;
+        previousError = error;
+      }
     }
-  }
-  const { settings, animeId, episode } = danmakuView;
-  if (settings.enabled && settings.sourceMode === "dandanplay" && episode && (animeId || titles.length)) {
-    dmSetNote("正在自动匹配弹幕…");
-    try {
-      const match = await dmAutoMatch(animeId, titles, episode, signal);
+    if (smart && episode && (animeId || titles.length)) {
+      dmSetNote("正在自动匹配弹幕…");
+      const match = await dmAutoMatch(animeId, titles, episode, localNumber, signal);
       if (version !== dmLoadVersion) return;
-      if (match && await dmLoadOnline(match, version, signal) && version === dmLoadVersion) {
-        danmakuView.mapping[dmMappingKey()] = match;
+      if (match && match !== candidate) {
+        await dmLoadOnline(match, version, signal);
+        if (version !== dmLoadVersion) return;
+        mapping[scope + ":" + key] = match;
+        mapping["auto:" + key] = true;
         dmSaveMapping();
         return;
       }
-    } catch (error) {
-      if (version === dmLoadVersion) dmSetNote(`自动加载弹幕失败：${error.message}`);
-      return;
+      if (previousError) throw previousError;
     }
-  }
-  if (version === dmLoadVersion)
     dmSetNote("这集尚未匹配在线弹幕。请搜索番名，再选择分集加载。");
+  } catch (error) {
+    if (version === dmLoadVersion) dmShowError(error);
+  }
+}
+
+function dmShowEmpty() {
+  dmSetNote("已匹配这一集，暂时没有弹幕。", true);
+}
+
+function dmShowError(error) {
+  if (error.empty) return dmShowEmpty();
+  dmSetNote("弹幕加载失败，请重试或检查弹幕源。" + error.message);
 }
 
 function dmClear() {
@@ -526,7 +596,7 @@ function dmRenderPanelStatus() {
   const node = document.getElementById("dmSource");
   if (node) node.textContent = danmakuView.sourceNote;
   const count = document.getElementById("dmCount");
-  if (count) count.textContent = danmakuView.items.length ? `${danmakuView.items.length} 条` : "0 条";
+  if (count) count.textContent = danmakuView.items.length ? `${danmakuView.items.length} 条` : danmakuView.emptyResult ? "0 条" : "—";
   const toggle = document.getElementById("offlineDanmakuToggle");
   if (toggle) {
     const on = Boolean(danmakuView.settings.enabled);
@@ -543,10 +613,17 @@ function dmRenderPanelStatus() {
   }
 }
 
+function dmResumeMissing() {
+  const { episodeContext: ctx, source } = danmakuView;
+  if (ctx && !source && !document.getElementById("dmReload").disabled)
+    return dmLoadFor(ctx.file, ctx.animeName, ctx.animeId, ctx.onlineKey);
+}
+
 function dmToggle() {
   danmakuView.settings.enabled = !danmakuView.settings.enabled;
   dmSavePrefs();
   dmRenderPanelStatus();
+  if (danmakuView.settings.enabled) dmResumeMissing();
 }
 
 function dmSyncControls() {
@@ -592,6 +669,7 @@ function dmBindSetting(id, key, transform) {
     if (label) label.textContent = dmFormatControl(id, danmakuView.settings[key]);
     if (["dmFontSize", "dmDuration", "dmArea", "dmShield", "dmEnabled"].includes(id)) dmAssignLanes();
     dmRenderPanelStatus();
+    if (key === "enabled" && raw) dmResumeMissing();
   };
   node.addEventListener("change", handler);
   if (node.type === "range") node.addEventListener("input", handler);
@@ -630,19 +708,24 @@ async function dmSearchOnline() {
       (anime.episodes || []).forEach((episode) => {
         const id = episode.episodeId || episode.id;
         const episodeTitle = episode.episodeTitle || episode.title || "";
-        if (id) flat.push({ id, episodeTitle, label: `${title} · ${episodeTitle || id}` });
+        if (id) flat.push({ id, episode, series: anime.animeId, label: `${title} · ${episodeTitle || id}` });
       });
     });
     if (!flat.length) throw new Error("没搜到这部番的分集，换个关键词或检查服务配置");
     const number = danmakuView.episode;
-    const guesses = number > 0 ? flat.filter(({ episodeTitle }) => {
-      const prefix = String(episodeTitle).normalize("NFKC").trim()
-        .match(/^(?:第\s*)?(\d+)(?![\d.]|,\d)(?:\s*[集话話]|\s|:|$)/);
-      return Number(prefix?.[1]) === number;
-    }) : [];
-    select.replaceChildren(new Option("请选择分集", ""),
-      ...flat.map(({ id, label }) => new Option(label, String(id))));
-    select.value = guesses.length === 1 ? String(guesses[0].id) : "";
+    const official = danmakuView.settings.sourceMode === "dandanplay";
+    const local = danmakuView.localNumber;
+    const options = flat.map(({ id, label, episode, series }) => {
+      const option = new Option(label, String(id));
+      if (official && number && dmRegularRow(episode) && String(id) === dmNumberedId(series, local))
+        option.dataset.series = series;
+      const n = dmLabelNumber(episode);
+      option.selected = Boolean(number && dmRegularRow(episode) && (n === number || n === local || (!n && option.dataset.series)));
+      return option;
+    });
+    const guesses = options.filter(option => option.selected);
+    select.replaceChildren(new Option("请选择分集", ""), ...options);
+    select.value = guesses.length === 1 ? guesses[0].value : "";
     document.getElementById("dmMatchRow").classList.remove("hidden");
     dmSetNote(`找到 ${flat.length} 个分集，请确认要加载哪一集。`);
   } catch (error) {
@@ -652,7 +735,8 @@ async function dmSearchOnline() {
   }
 }
 
-function dmSetNote(text) {
+function dmSetNote(text, empty = false) {
+  danmakuView.emptyResult = empty;
   danmakuView.sourceNote = text;
   dmRenderPanelStatus();
 }
@@ -666,10 +750,19 @@ async function dmUseMatch() {
   dmSetNote("正在拉取弹幕…");
   try {
     if (!await dmLoadOnline(id, version, dmEpisodeLoad?.signal) || version !== dmLoadVersion) return;
-    danmakuView.mapping[dmMappingKey()] = id;
+    const { mapping, settings, animeId, episode } = danmakuView;
+    const key = dmMappingKey();
+    mapping[settings.sourceMode + ":" + key] = id;
+    if (settings.sourceMode === "dandanplay") delete mapping["auto:" + key];
+    if (settings.sourceMode === "dandanplay" && settings.rememberSeries &&
+        settings.matchMode === "smart" && animeId && episode) {
+      const series = select.selectedOptions[0]?.dataset.series;
+      if (series) mapping["series:" + animeId] = series;
+      else delete mapping["series:" + animeId];
+    }
     dmSaveMapping();
   } catch (error) {
-    if (version === dmLoadVersion) dmSetNote(`拉弹幕失败：${error.message}`);
+    if (version === dmLoadVersion) dmShowError(error);
   } finally {
     if (version === dmLoadVersion) dmSetOnlineBusy(false);
   }

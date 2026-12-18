@@ -1141,7 +1141,9 @@ function showSettingsSection(tab, selector) {
 function updateDanmakuSourceFields() {
   const mode = $("#dmSourceMode").value;
   $("#dmBase").closest(".setting-row").classList.toggle("hidden", mode === "public");
-  for (const id of ["#dmAppId", "#dmAppSecret"]) {
+  $("#dmRememberSeries").closest(".setting-row").classList.toggle("hidden",
+    mode !== "dandanplay" || $("#dmMatchMode").value !== "smart");
+  for (const id of ["#dmAppId", "#dmAppSecret", "#dmMatchMode"]) {
     $(id).closest(".setting-row").classList.toggle("hidden", mode !== "dandanplay");
   }
 }
@@ -1188,9 +1190,12 @@ function readPlaybackSettings() {
 function applyPlaybackSettings({ player, danmaku }) {
   pcSavePrefs(player);
   pcApplySkipUI();
+  const retry = ["enabled", "sourceMode", "matchMode", "rememberSeries", "onlineBase", "appId", "appSecret"]
+    .some(key => danmaku[key] !== danmakuView.settings[key]);
   Object.assign(danmakuView.settings, danmaku);
   dmSavePrefs();
   dmSyncControls();
+  if (retry && danmaku.enabled) dmResumeMissing();
 }
 
 function setupSettingsTabs() {
@@ -1213,6 +1218,7 @@ function setupSettingsTabs() {
     $("#goToEpisodeMouseGestures").addEventListener("click", () => showSettingsSection("detail", "#episodeMouseGestureHeading"));
     $("#goToScheduleAiringSettings").addEventListener("click", () => showSettingsSection("schedule", "#scheduleAiringSettingsHeading"));
     $("#goToDetailAiringSettings").addEventListener("click", () => showSettingsSection("detail", "#detailAiringSettingsHeading"));
+    $("#dmMatchMode").addEventListener("change", updateDanmakuSourceFields);
     $("#dmSourceMode").addEventListener("change", updateDanmakuSourceFields);
     settingsGroupsInitialized = true;
   }
