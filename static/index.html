@@ -12,7 +12,7 @@
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261218-source-order" />
+    <link rel="stylesheet" href="/styles.css?v=20261218-source-auto" />
   </head>
   <body>
     <div class="app-shell">
@@ -1409,12 +1409,13 @@
             </select>
           </label>
           <label class="setting-row" id="sourcePreferred"><span><strong>优先规则</strong><small>仅决定先查哪一站，不改变列表顺序。沿用原来的规则设置，选择后立即保存。</small></span><select id="onlineDefaultRule" disabled></select></label>
-          <label class="setting-row"><span><strong>检索后</strong><small>自动播放只尝试检索范围内的第一站。番名唯一匹配且能找到目标集时才播放，其他结果由你选择。</small></span>
-            <select id="sourceAction" disabled><option value="auto">匹配后自动播放</option><option value="pick">只检索，我来选</option></select>
+          <label class="setting-row"><span><strong>检索后</strong><small>自动播放需要番名唯一匹配并找到目标集。选择名单模式后，名单外的来源只展示结果。</small></span>
+            <select id="sourceAction" disabled><option value="auto">仅第一站自动播放</option><option value="fast">自动播放名单 · 先匹配先播</option><option value="priority">自动播放名单 · 按顺序尝试</option><option value="pick">只检索，我来选</option></select>
           </label>
+          <p id="sourceAutoHint" hidden></p>
           <details id="sourceOrderPanel" class="setting-row stacked">
-            <summary>规则顺序与自选范围 <span id="sourceCount"></span></summary>
-            <div class="online-rule-tools"><small>拖动右侧三横线排序。勾选仅用于「只查勾选的规则」。</small><button type="button" class="text-button" id="sourceReset">恢复默认顺序</button></div>
+            <summary>规则顺序与自动播放名单 <span id="sourceCount"></span></summary>
+            <div class="online-rule-tools"><small>「自选」用于只查勾选的规则。「自动播放」仅在名单模式生效。</small><button type="button" class="text-button" id="sourceReset">恢复默认顺序</button></div>
             <div id="sourceOrder"></div>
           </details>
           <p id="sourceWarning" hidden>还没有勾选来源，打开时将等待手动检索。</p>
@@ -2307,7 +2308,7 @@
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
     <script src="/modules/danmaku.js?v=20261113-danmaku-auto-match" defer></script>
     <script src="/modules/offline.js?v=20261214-follow" defer></script>
-    <script src="/modules/online-playback.js?v=20261218-source-order" defer></script>
+    <script src="/modules/online-playback.js?v=20261218-source-auto" defer></script>
     <script src="/modules/library-view.js?v=20261214-follow-picker" defer></script>
     <script src="/app.js?v=20261212-perf1" defer></script>
   </body>

@@ -8104,8 +8104,16 @@ dialog.offline-player:focus, dialog.offline-player:focus-visible { outline: none
 #sourceCount { margin-left: 8px; font-size: 12px; color: var(--muted); }
 #sourceOrderPanel .online-rule-tools { margin: 10px 0; }
 #sourceOrder { display: grid; gap: 5px; max-height: 320px; overflow: auto; }
-#sourceOrder .sidebar-setting-item { padding: 4px 8px; font-size: 14px; }
-#sourceOrder label { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; cursor: pointer; }
+#sourceOrder .sidebar-setting-item { display: grid; grid-template-columns: minmax(0,1fr) auto auto auto; padding: 4px 8px; font-size: 14px; }
+#sourceOrder .sidebar-setting-item > span { overflow-wrap: anywhere; }
+#sourceOrder label { display: flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; }
+#sourceOrder label:has(:checked) { color: var(--green-800); font-weight: 600; }
+#sourceAutoHint { margin: 0; padding: 10px 17px; font-size: 13px; line-height: 1.6; color: var(--green-800); background: var(--green-50); }
+@media (max-width: 560px) {
+  #sourceOrder .sidebar-setting-item { grid-template-columns: auto 1fr auto; gap: 5px 10px; }
+  #sourceOrder .sidebar-setting-item > span { grid-column: 1 / 3; }
+  #sourceOrder .order-grip { grid-column: 3; grid-row: 1 / 3; }
+}
 #sourceOrder input { accent-color: var(--green-700); }
 #sourceOrder .order-grip { flex: none; }
 #sourceWarning { padding: 0 16px; font-size: 13px; color: var(--green-800); }

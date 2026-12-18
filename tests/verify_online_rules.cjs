@@ -278,6 +278,44 @@ async function verify() {
     await page.evaluate(() => window.onlinePlayback.openAnime(state.progressAnime,"0:6",null,{choose:true,mode:"download"}));
     await waitResults(1);
     assert.deepEqual(openings,["c"]);
+    await change("sourceScope","all");
+    await change("sourceAction","fast");
+    const checkBatch = async expected => {
+      openings.length = 0;
+      await open();
+      await waitResults(5);
+      await page.waitForFunction(() => !document.querySelector("#onlineRuleStatus").textContent.includes("正在检索"));
+      assert.deepEqual(openings,expected);
+      assert.deepEqual(await order(),["c","a","b","d","e"]);
+    };
+    await checkBatch([]);
+    await page.evaluate(() => {
+      for (const id of ["c","b"]) document.querySelector('#sourceOrder input[data-list="autoplay"][value="'+id+'"]').click();
+    });
+    // 模拟缺集，先匹配的 b 失败后尝试 c。名单外的三个站点不读选集。
+    await checkBatch(["b","c"]);
+    await change("sourceAction","priority");
+    await checkBatch(["c","b"]);
+    await change("sourceScope","selected");
+    openings.length = 0;
+    await open();
+    await waitResults(2);
+    await page.waitForFunction(() => !document.querySelector("#onlineRuleStatus").textContent.includes("正在检索"));
+    assert.deepEqual(openings,["c"]);
+    await change("sourceScope","all");
+    await page.route("**/api/playback/catalogue?*", route => {
+      const rule = new URL(route.request().url()).searchParams.get("rule");
+      openings.push(rule);
+      return route.fulfill({json:{...catalogue,rule}});
+    });
+    openings.length = 0;
+    const playRequest = page.waitForRequest("**/api/playback/play?*");
+    await open();
+    const params = new URL((await playRequest).url()).searchParams;
+    assert.equal(params.get("rule"),"c");
+    assert.equal(params.get("episode"),episode.id);
+    await page.waitForFunction(() => document.querySelector("#pcPlaybackMessage").textContent === "Fixture stream unavailable");
+    assert.deepEqual(openings,["c"]);
     assert.deepEqual(pageErrors, []);
     console.log("Online rules: explicit download, line fallback, rule switching and removal.");
   } finally {
