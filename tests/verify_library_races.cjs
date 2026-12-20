@@ -69,5 +69,19 @@ function episode(id) {
   pending[3].resolve(episode(10));
   await resumeFirst;
   assert.deepEqual(played, [[2, 20], [2, 20]]);
+  const empty = run('openLibraryDetail(4, "No files")');
+  pending[5].resolve({ files: [], jobs: [
+    { id: 40, source_kind: "web", episode_key: "0:13", status: "queued" },
+    { id: 41, source_kind: "web", episode_key: "0:12", status: "failed", error: "线路失败", retryable: true },
+    { id: 42, source_kind: "web", episode_key: "0:11", status: "failed", error: "缺少信息" },
+  ] });
+  await empty;
+  assert.match(nodes.get("#libDetailHint").textContent, /0 集可播放 · 1 集排队中 · 2 集失败/);
+  assert.doesNotMatch(nodes.get("#libDetailMeta").textContent, /KB/);
+  assert.equal(nodes.get("#libEpisodes").innerHTML, "");
+  const rows = nodes.get("#libDownloads").innerHTML;
+  assert.match(rows, /线路失败/);
+  assert.match(rows, /data-lib-retry="41"/);
+  assert.doesNotMatch(rows, /data-lib-retry="42"|NaN/);
   console.log("Media library: stale detail, deletion refresh and resume responses are ignored.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

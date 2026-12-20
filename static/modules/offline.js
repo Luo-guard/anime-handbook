@@ -370,7 +370,12 @@ function libraryCard(item) {
   const failedCount = Number(item.failed_count || 0);
   // 下载动态一行：正在下载 / 失败（红字）；没有动态就不出这一行
   const downloadBits = [];
-  if (activeCount) downloadBits.push(`正在下载 ${activeCount} 集`);
+  const queued = Number(item.queued_count || 0);
+  const processing = Number(item.processing_count || 0);
+  const running = activeCount - queued - processing;
+  if (running > 0) downloadBits.push(`正在下载 ${running} 集`);
+  if (queued) downloadBits.push(`${queued} 集排队中`);
+  if (processing) downloadBits.push(`${processing} 集整理中`);
   if (failedCount) downloadBits.push(`<span class="library-failed" title="有 ${failedCount} 集下载失败，点开详情可以重试">${failedCount} 集失败</span>`);
   const size = item.size_bytes
     ? (item.size_bytes >= (1 << 30)
@@ -387,7 +392,7 @@ function libraryCard(item) {
       <div class="library-cover">
         <img src="/api/covers/${item.anime_id}" loading="lazy" alt="" onerror="this.style.visibility='hidden'" />
         ${category ? `<span class="library-badge">${escapeHtml(category.name)}</span>` : ""}
-        ${activeCount ? `<span class="library-size library-downloading">下载中 ${activePct}%</span>` : `<span class="library-size">${escapeHtml(size)}</span>`}
+        ${activeCount ? `<span class="library-size library-downloading">${running ? `下载中 ${activePct}%` : processing ? "整理中" : "排队中"}</span>` : failedCount && !item.file_count ? `<span class="library-size">下载失败</span>` : `<span class="library-size">${escapeHtml(size)}</span>`}
         ${item.continue_file_id ? `<button type="button" class="library-play-fab" data-continue="${item.continue_file_id}" data-anime="${item.anime_id}" title="继续播放" aria-label="继续播放"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg></button>` : ""}
       </div>
       <div class="library-body">
@@ -567,12 +572,12 @@ function renderOfflineLocal() {
             : "点「重试归档」立即再试一次";
         // 网站资源只要当初留下了片源信息，就能在这一行里原地重解析、原地重下，
         // 不用回播放器重新选集（和 Kazumi 的失败重试一致）。
-        const canRetryWeb = isWeb && Boolean(job.retryable);
+        const canRetryWeb = isWeb && !job.retry_archive && Boolean(job.retryable);
         const actionLabel = canRetryWeb ? "重试下载" : "重试归档";
         // 老任务没有片源信息：内存里也没有可续的线程，重试只会弹「地址已失效」，
         // 所以不给按钮，只留一句能照做的说明。
-        const deadEnd = isWeb && !canRetryWeb;
-        const actionHint = isWeb
+        const deadEnd = isWeb && !job.retry_archive && !canRetryWeb;
+        const actionHint = isWeb && !job.retry_archive
           ? (canRetryWeb ? "用记录下来的片源信息重新解析并下载这一集" : "地址失效就回播放器重新点「下载」")
           : hint;
         return `
@@ -2043,7 +2048,7 @@ async function retryWebEpisode(mediaId) {
       method: "POST",
       body: JSON.stringify({ media_id: Number(mediaId) }),
     });
-    toast("已重新开始下载这一集");
+    toast("已加入重试队列");
     refreshOfflineLocal();
   } catch (error) {
     if (button) { button.disabled = false; button.textContent = "重试下载"; }

@@ -114,6 +114,16 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual(item["name"], "测试番C")
         self.assertEqual(item["continue_file_id"], 0, "没有成品时不该给「继续观看」")
 
+    def test_failed_only_anime_remains_visible(self):
+        self._make_anime(7, "失败番", watched=[])
+        for index, kind in enumerate(("web", "magnet"), 1):
+            self.service.store.create_job(anime_id=7, source_kind=kind, episode_key=f"0:{index}",
+                                          torrent_name="失败任务", status="failed")
+        item = next(row for row in self.service.library()["items"] if row["anime_id"] == 7)
+        self.assertEqual((item["failed_count"], item["file_count"], item["active_count"]), (2, 0, 0))
+        self.assertTrue(item["last_updated"])
+        self.assertFalse(item["continue_file_id"])
+
     def test_progress_is_averaged_over_active_jobs(self):
         self._make_anime(4, "测试番D", watched=[])
         for key, value in (("0:1", 50), ("0:2", 10)):

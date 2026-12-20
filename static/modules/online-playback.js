@@ -550,7 +550,8 @@ window.onlinePlayback = (() => {
           }),
         });
         if (downloadSheet.rows === rows) $("#episodeDownloadSheet")?.close();
-        toast(data.reused ? "这一集已经在下载或已入库" : "已开始下载，完成后出现在媒体库");
+        window.dispatchEvent(new Event("handbook-download-queued"));
+        toast(data.reused ? "这一集已经在下载或已入库" : "已开始下载，可在媒体库查看进度");
         watchDownload(session, data.job?.id);
         return;
       }
@@ -573,6 +574,7 @@ window.onlinePlayback = (() => {
         }),
       });
       if (downloadSheet.rows === rows) $("#episodeDownloadSheet")?.close();
+      window.dispatchEvent(new Event("handbook-download-queued"));
       const skipped = Number(data.skipped || 0);
       toast(`已加入 ${data.queued} 集下载队列${skipped ? `（${skipped} 集本来就在下载或已入库）` : ""}，进度见 媒体库 → 本地文件`);
       const currentJob = (data.jobs || []).find(
@@ -620,7 +622,8 @@ window.onlinePlayback = (() => {
           ref: episodeRef(session),
         }),
       });
-      toast(data.reused ? "这一集已经在下载或已入库" : "已开始下载，完成后出现在媒体库");
+      window.dispatchEvent(new Event("handbook-download-queued"));
+      toast(data.reused ? "这一集已经在下载或已入库" : "已开始下载，可在媒体库查看进度");
       watchDownload(session, data.job?.id);
     } catch (error) {
       if (current === session) downloadLabel("下载", false);

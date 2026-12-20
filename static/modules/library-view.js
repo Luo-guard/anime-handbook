@@ -50,6 +50,7 @@ const LIB_SORT_OPTIONS = [
 
 function libBytes(bytes) {
   const value = Number(bytes) || 0;
+  if (value <= 0) return "0 B";
   if (value >= (1 << 30)) return `${(value / (1 << 30)).toFixed(value >= 10 * (1 << 30) ? 0 : 1)} GB`;
   if (value >= (1 << 20)) return `${Math.round(value / (1 << 20))} MB`;
   return `${Math.max(1, Math.round(value / 1024))} KB`;
@@ -96,13 +97,15 @@ function switchLibraryTab(tab) {
   $("#libraryDetailPanel")?.classList.toggle("hidden", tab !== "media" || !librarySidebar.detail);
   $("#librarySubsPanel")?.classList.toggle("hidden", tab !== "subs");
   $("#librarySearchPanel")?.classList.toggle("hidden", tab !== "search");
-  if (tab === "media") loadLibrarySidebar();
+  if (tab === "media" && !librarySidebar.detail) loadLibrarySidebar(true);
   if (tab === "subs") loadLibrarySubs();
 }
 
 // ---------- 媒体库总览 ----------
 
-async function loadLibrarySidebar(force = false) {
+let libGridTimer = 0;
+async function loadLibrarySidebar(force = false, silent = false) {
+  window.clearTimeout(libGridTimer);
   // 已经有结果、而且还在缓存窗口里：直接用现成的重绘，不发请求。
   if (!force && librarySidebar.loaded && Date.now() - librarySidebar.loadedAt < LIB_CACHE_MS) {
     renderLibraryGrid();
@@ -111,7 +114,7 @@ async function loadLibrarySidebar(force = false) {
   }
   const token = ++librarySidebar.token;
   const button = $("#libRefresh");
-  button?.classList.add("spinning");
+  if (!silent) button?.classList.add("spinning");
   try {
     const data = await api("/api/offline/library");
     if (token !== librarySidebar.token) return;
@@ -122,12 +125,20 @@ async function loadLibrarySidebar(force = false) {
     renderLibraryGrid();
     applyLibrarySidebarVisibility();
   } catch (error) {
-    if (token === librarySidebar.token) {
+    if (!silent && token === librarySidebar.token) {
       const grid = $("#libGrid");
       if (grid) grid.innerHTML = `<div class="lib-empty"><b>媒体库加载失败</b><p>${escapeHtml(error.message || String(error))}</p></div>`;
     }
   } finally {
-    if (token === librarySidebar.token) button?.classList.remove("spinning");
+    if (token === librarySidebar.token) {
+      button?.classList.remove("spinning");
+      const visible = () => state.activeView === "library" && librarySidebar.tab === "media" && !librarySidebar.detail;
+      if (visible() && librarySidebar.items.some(item => item.active_count > 0)) {
+        libGridTimer = window.setTimeout(() => {
+          if (visible()) loadLibrarySidebar(true, true);
+        }, 5000);
+      }
+    }
   }
 }
 
@@ -331,7 +342,8 @@ async function refreshLibraryDetail(silent = true) {
       loadLibrarySidebar(true).catch(() => {});
     }
   } catch (error) {
-    if (token !== libDetailToken) return;
+    if (token !== libDetailToken || librarySidebar.detail !== detail) return;
+    if (silent) scheduleLibDetailPolling();
     if (!silent) throw error;
   }
 }
@@ -360,6 +372,8 @@ async function openLibraryDetail(animeId, name) {
   $("#libDetailCover").src = `/api/covers/${animeId}`;
   $("#libDetailMeta").textContent = "加载中…";
   $("#libDetailHint").textContent = "";
+  renderLibDownloads([], []);
+  $("#libRetryFailed")?.classList.add("hidden");
   $("#libEpisodes").innerHTML = "";
   $("#libSourceChips").classList.add("hidden");
   // 从总览卡片进来时要滚到详情，否则停在原来的网格位置像没反应。
@@ -396,6 +410,17 @@ function libSortedFiles() {
 }
 
 // 下载中的任务：一条概览 + 一集一行，和「本地文件」弹窗里那套视觉一致。
+function libJobSummary(active, failed) {
+  const counts = new Map();
+  for (const job of active) {
+    const paused = job.live?.paused ?? /^(paused|stopped)/i.test(job.live?.state || "");
+    const label = job.status === "queued" ? "排队中" : job.status === "processing" ? "整理中" : paused ? "已暂停" : "下载中";
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  if (failed.length) counts.set("失败", failed.length);
+  return Array.from(counts, ([label, count]) => `${count} 集${label}`);
+}
+
 function renderLibDownloads(active, failed = []) {
   const host = $("#libDownloads");
   if (!host) return;
@@ -405,14 +430,10 @@ function renderLibDownloads(active, failed = []) {
     return;
   }
   const average = Math.round(
-    active.reduce((sum, job) => sum + Math.max(0, Math.min(100, Number(job.progress || 0))), 0) / active.length,
+    active.reduce((sum, job) => sum + Math.max(0, Math.min(100, Number(job.progress || 0))), 0) / Math.max(1, active.length),
   );
   const speed = active.reduce((sum, job) => sum + Number((job.live || {}).dlspeed || 0), 0);
-  const moving = active.filter((job) => job.status !== "queued").length;
-  const bits = [];
-  if (active.length) bits.push(`${moving} 集在下载`);
-  if (active.length > moving) bits.push(`${active.length - moving} 集排队`);
-  if (failed.length) bits.push(`${failed.length} 集失败`);
+  const bits = libJobSummary(active, failed);
   if (speed > 0) bits.push(`${formatSpeed(speed)}/s`);
   host.innerHTML = `
     <div class="lib-download-head">
@@ -458,34 +479,49 @@ function libFailedRow(job) {
   const reason = String(job.error || "下载失败");
   const web = String(job.source_kind || "") === "web";
   // 网站资源：任务里留了片源信息就能重新解析；BT：归档失败才会自动重试。
-  const canRetry = web ? Boolean(job.retryable) : reason.startsWith("归档失败");
-  const hint = web && !job.retryable ? "这条任务没有留下片源信息，回播放器重新点「下载」" : "";
+  const canRetry = job.retry_archive || (web ? Boolean(job.retryable) : reason.startsWith("归档失败"));
+  const hint = web && !canRetry ? "这条任务没有留下片源信息，回播放器重新点「下载」" : "";
   return `<div class="lib-download-row is-failed">
       <span class="lib-download-badge" data-state="failed"></span>
       <div class="lib-download-main">
-        <b>${escapeHtml(episodeLabelOf(job.episode_key))}</b>
+        <b>${escapeHtml(job.episode_key ? episodeLabelOf(job.episode_key) : job.source_title || job.torrent_name || "下载任务")}</b>
         <small class="lib-download-error">${escapeHtml(reason)}</small>
         ${hint ? `<small>${escapeHtml(hint)}</small>` : ""}
       </div>
       <div class="lib-download-actions">
-        ${canRetry ? `<button type="button" class="pc-btn pc-text" data-lib-retry="${job.id}">重试</button>` : ""}
+        ${canRetry ? `<button type="button" class="pc-btn pc-text" data-lib-retry="${job.id}" ${librarySidebar.detail?.retrying ? "disabled" : ""}>${web && !job.retry_archive ? "重试下载" : "重试归档"}</button>` : ""}
         <button type="button" class="pc-btn pc-text danger" data-lib-job="${job.id}">移除</button>
       </div>
     </div>`;
 }
 
-async function libRetryJob(mediaId) {
-  const row = document.querySelector(`[data-lib-retry="${mediaId}"]`);
-  if (row) { row.disabled = true; row.textContent = "重试中…"; }
+async function libRetryJob(mediaId = 0) {
+  const detail = librarySidebar.detail;
+  if (!detail?.animeId || detail.retrying) return;
+  const job = librarySidebar.jobs.find(entry => Number(entry.id) === Number(mediaId));
+  if (mediaId && job?.status !== "failed") return;
+  const archive = job && (job.source_kind !== "web" || job.retry_archive);
+  const url = !mediaId ? "/api/offline/web-retry-batch" : archive ? "/api/offline/retry" : "/api/offline/web-retry";
+  const setBusy = busy => {
+    detail.retrying = busy;
+    if (librarySidebar.detail === detail) {
+      $$("#libRetryFailed, [data-lib-retry]").forEach(button => { button.disabled = busy; });
+    }
+  };
+  setBusy(true);
   try {
-    const job = (librarySidebar.jobs || []).find((entry) => Number(entry.id) === Number(mediaId)) || {};
-    const url = String(job.source_kind || "") === "web" ? "/api/offline/web-retry" : "/api/offline/retry";
-    await api(url, { method: "POST", body: JSON.stringify({ media_id: Number(mediaId) }) });
-    toast("已重新开始，稍等一下");
-    await refreshLibraryDetail();
+    const data = await api(url, {
+      method: "POST",
+      body: JSON.stringify(mediaId ? { media_id: Number(mediaId) } : { anime_id: detail.animeId }),
+    });
+    const skipped = Number(data?.skipped) || 0;
+    toast(archive ? "已请求重新整理文件" : `已加入重试队列 ${Number(data?.queued) || 1} 集${skipped ? `，另有 ${skipped} 集未排队` : ""}`);
   } catch (error) {
     toast(error.message || "重试失败", "error");
-    if (row) { row.disabled = false; row.textContent = "重试"; }
+  } finally {
+    librarySidebar.loadedAt = 0;
+    setBusy(false);
+    if (librarySidebar.detail === detail) await refreshLibraryDetail();
   }
 }
 
@@ -608,23 +644,22 @@ function renderLibraryDetail() {
   const meta = $("#libDetailMeta");
   const metaParts = [`已收 ${librarySidebar.files.length} 集`];
   if (librarySidebar.detail.episodeCount) metaParts.push(`全 ${librarySidebar.detail.episodeCount} 集`);
-  metaParts.push(libBytes(totalSize));
+  if (files.length) metaParts.push(libBytes(totalSize));
   if (multiple) metaParts.push(`${groups.length} 个来源`);
   meta.textContent = metaParts.join(" · ");
   const active = libActiveJobs(librarySidebar.jobs);
   const failed = (librarySidebar.jobs || []).filter((job) => String(job.status || "") === "failed");
   const retryButton = $("#libRetryFailed");
   if (retryButton) {
-    const retryable = failed.filter((job) => String(job.source_kind || "") === "web");
-    retryButton.classList.toggle("hidden", retryable.length === 0);
-    retryButton.textContent = retryable.length > 1 ? `全部重试 ${retryable.length}` : "重试失败";
-    retryButton.disabled = false;
+    const retryable = failed.filter(job => job.source_kind === "web" && job.retryable && !job.retry_archive);
+    retryButton.classList.toggle("hidden", retryable.length < 2);
+    retryButton.textContent = retryable.length > 1 ? `重试网站下载（${retryable.length} 集）` : "重试失败";
+    retryButton.disabled = Boolean(librarySidebar.detail?.retrying);
   }
   const hint = $("#libDetailHint");
   if (hint) {
     const bits = [`${libSortedFiles().length} 集可播放`];
-    if (active.length) bits.push(`${active.length} 集下载中`);
-    if (failed.length) bits.push(`${failed.length} 集失败`);
+    bits.push(...libJobSummary(active, failed));
     if (multiple) bits.push(`${groups.length} 个来源`);
     if (librarySidebar.missing) bits.push(`另有 ${librarySidebar.missing} 集的文件已不在磁盘上`);
     hint.textContent = bits.join(" · ");
@@ -655,12 +690,17 @@ function renderLibraryDetail() {
           </div>`}
         </div>`;
       }).join("")
-    : '<p class="offline-empty">这一番的文件都不在磁盘上了</p>';
+    : librarySidebar.missing ? '<p class="offline-empty">这一番的文件都不在磁盘上了</p>'
+    : active.length || failed.length ? "" : '<p class="offline-empty">暂无可播放的本地文件</p>';
   renderLibBulk();
 
-  // 只有还在跑的任务才值得盯着；没有就停表，别空转。
   stopLibDetailPolling();
-  if (active.length) {
+  if (active.length) scheduleLibDetailPolling();
+}
+
+function scheduleLibDetailPolling() {
+  stopLibDetailPolling();
+  if (librarySidebar.detail) {
     // 停在媒体库页上按 3 秒走；切去别的页就放慢到 8 秒，别在后台空转。
     const visible = Boolean($("#libraryView")?.classList.contains("active"));
     libDetailTimer = window.setTimeout(() => {
@@ -1656,27 +1696,7 @@ function initLibraryView() {
     renderLibraryDetail();
   });
   $("#libSelectToggle")?.addEventListener("click", () => libToggleSelecting(!librarySidebar.selecting));
-  $("#libRetryFailed")?.addEventListener("click", async (event) => {
-    const animeId = Number(librarySidebar.detail?.animeId) || 0;
-    if (!animeId) return;
-    const button = event.currentTarget;
-    button.disabled = true;
-    try {
-      const data = await api("/api/offline/web-retry-batch", {
-        method: "POST",
-        timeoutMs: 30000,
-        body: JSON.stringify({ anime_id: animeId }),
-      });
-      const queued = Number(data?.queued) || 0;
-      const skipped = Number(data?.skipped) || 0;
-      toast(`已重新排队 ${queued} 集${skipped ? `，${skipped} 集缺片源信息` : ""}`, skipped ? "error" : "ok");
-      await refreshLibraryDetail(false);
-    } catch (error) {
-      toast(error?.message || "整批重试没成功", "error");
-    } finally {
-      button.disabled = false;
-    }
-  });
+  $("#libRetryFailed")?.addEventListener("click", () => libRetryJob());
   $("#libBulkCancel")?.addEventListener("click", () => libToggleSelecting(false));
   $("#libBulkAll")?.addEventListener("click", () => {
     const keys = libSortedFiles().map((file) => String(file.episode_key));
@@ -1833,6 +1853,14 @@ function initLibraryView() {
       select.value = state.settings.library_sidebar || "show";
       select.disabled = false;
     }
+  });
+
+  window.addEventListener("handbook-download-queued", () => {
+    librarySidebar.loadedAt = 0;
+    if (state.settings?.library_sidebar === "auto" || state.activeView === "library") {
+      loadLibrarySidebar(true, true);
+    }
+    if (librarySidebar.detail && state.activeView === "library") refreshLibraryDetail();
   });
 
   // 启动时应用显示开关；bootstrap 若还没回来就稍后重试一次。

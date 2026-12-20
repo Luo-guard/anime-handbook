@@ -632,12 +632,65 @@ class BatchDownloadTest(ServerMixin, unittest.TestCase):
             calls.append(episode_id)
             return (f"{self.base}/video.mp4", "file", {})
 
-        with patch.object(web_download, "start", lambda *args, **kwargs: None):
+        with patch.object(web_download, "start", lambda *args, **kwargs: None), patch.object(
+            self.service, "_await_web_task", return_value=True
+        ):
             self.service.retry_web(int(job["id"]), resolve)
+            for worker in list(self.service._batch_threads):
+                worker.join(timeout=3)
         self.assertEqual(calls, ["ep-8"])
         again = self.store.job(int(job["id"])) or {}
         self.assertEqual(again.get("status"), "downloading")
         self.assertEqual(again.get("error"), "", "重试要把上一次的错误清掉")
+
+    def test_owned_queue_survives_long_wait(self):
+        job, _ = self.service._web_job_for(95, "0:3", "测试番", "", status="queued")
+        self.service._web_batch_pending.add(job["id"])
+        try:
+            with patch.object(offline_service_module, "_seconds_stale", return_value=7200):
+                self.service._sync([job])
+            self.assertEqual(self.store.job(job["id"])["status"], "queued")
+        finally:
+            self.service._web_batch_pending.discard(job["id"])
+
+    def test_finished_web_output_retries_archive_without_resolving(self):
+        job, _ = self.service._web_job_for(95, "0:4", "测试番", "", status="failed")
+        self.store.set_status(job["id"], "failed", error="归档失败：空间不足")
+        folder = self.service._web_folder(job["id"])
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / web_download.DIRECT_NAME).write_bytes(b"sample")
+        self.assertTrue(self.service.state(95)["jobs"][0]["retry_archive"])
+        with patch.object(self.service, "_schedule_archive") as archive:
+            self.service.retry_web(job["id"])
+            archive.assert_called_once_with(job["id"])
+        self.assertTrue((folder / web_download.DIRECT_NAME).is_file())
+
+    def test_retry_is_async_and_uses_alternative_once(self):
+        job, _ = self.service._web_job_for(95, "0:2", "测试番", "", status="failed",
+                                           ref={"episode": "ep-2", "rule": "test"})
+        release = threading.Event()
+        entered = threading.Event()
+
+        def slow_failure(_episode):
+            entered.set()
+            release.wait(3)
+            raise ValueError("首选线路不可用")
+
+        with patch.object(self.service, "_web_candidates", return_value=[{"episode": "alt"}]), patch(
+            "handbook.offline_service.web_resolver", return_value=lambda _: ("alt.mp4", "file", {})
+        ), patch.object(web_download, "start") as start, patch.object(self.service, "_await_web_task", return_value=True):
+            try:
+                self.assertEqual(self.service.retry_web(job["id"], slow_failure)["queued"], 1)
+                self.assertTrue(entered.wait(2))
+                self.assertEqual(self.store.job(job["id"])["status"], "queued")
+                with self.assertRaises(OfflineError):
+                    self.service.retry_web(job["id"], slow_failure)
+            finally:
+                release.set()
+                for worker in list(self.service._batch_threads):
+                    worker.join(timeout=3)
+            start.assert_called_once()
+            self.assertEqual(start.call_args.args[2], "alt.mp4")
 
     def test_retry_without_source_ref_is_refused_with_a_usable_message(self):
         job, _fresh = self.service._web_job_for(96, "0:1", "测试番", "", status="failed")

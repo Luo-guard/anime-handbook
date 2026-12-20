@@ -243,8 +243,7 @@ class PostRoutes:
             elif path == "/api/offline/web-retry":
                 # 失败集原地重试：任务里存了「规则 + 片源 + 线路 + 集 ID」，重新解析一次即可。
                 service = OfflineService(self.database)
-                ref = service.web_ref(int(body.get("media_id") or 0))
-                self.send_json(service.retry_web(int(body.get("media_id") or 0), web_resolver(ref)))
+                self.send_json(service.retry_web(int(body.get("media_id") or 0)))
             elif path == "/api/offline/web-retry-batch":
                 # 整批重试：把这一部所有失败的网站任务重新排队（串行下载，不并发轰炸源站）。
                 service = OfflineService(self.database)
