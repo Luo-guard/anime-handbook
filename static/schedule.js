@@ -422,7 +422,7 @@ function scheduleCard(item) {
       ${show.airtime ? `<span class="schedule-airtime ${item.bj_time || item.time || item.kind === "network" ? "" : "unknown"}">${escapeHtml(scheduleTimeLabel(item))}</span>` : ""}
     </div><div class="card-body"><div class="card-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
     ${metaRow}${statsRow}</div>
-  </button>${follow ? `<button type="button" class="schedule-follow" data-follow-id="${Number(local.id)}" aria-label="追番 ${escapeHtml(item.title)}">＋ 追番</button></div>` : ""}`;
+  </button>${follow ? `<button type="button" class="schedule-follow" data-follow-id="${Number(local.id)}" aria-label="追番 ${escapeHtml(item.title)}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4-7 4z"/><path d="M12 7v6M9 10h6"/></svg>追番</button></div>` : ""}`;
 }
 
 function renderSchedule() {
@@ -476,13 +476,13 @@ function renderSchedule() {
       const current = await api("/api/offline/subscriptions?anime_id=" + anime.id);
       if (current.items?.length) {
         openFollowOptions(current.items[0], false);
-        button.textContent = "已订阅";
+        showScheduleSubscribed(button, anime);
         return;
       }
       const data = await api("/api/offline/subscribe", {method:"POST", body:JSON.stringify({
         anime_id:anime.id, keyword:anime.name_cn || anime.name || anime.display_name
       })});
-      button.textContent = "已订阅";
+      showScheduleSubscribed(button, anime);
       toast(data.auto_follow ? "订阅成功，可再次点击设置偏好" : "已订阅，请在媒体库开启自动下载");
     } catch (error) { toast(error.message, "error"); }
     finally { button.disabled = false; }
@@ -491,6 +491,13 @@ function renderSchedule() {
   $("#scheduleSource").innerHTML = `<span>播出日按北京时间 04:00—次日 03:59 划分；放送时间已换算为北京时间，不代表字幕上线时间。收藏进度按 Bangumi 逐集日程，未收藏的按首播日推算。</span><span>时间：<a href="https://yuc.wiki/${scheduleState.season}/" target="_blank" rel="noopener noreferrer">長門番堂</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>　评分：Bangumi / Kazumi${data?.fetched_at ? `　缓存更新 ${new Date(data.fetched_at * 1000).toLocaleString("zh-CN")}` : ""}</span>`;
   if (scheduleSource() === "kazumi") $("#scheduleSource").textContent = "来源：Kazumi / Bangumi 放送列表。仅提供星期，不提供具体放送时刻；未收藏作品的进度只能按日期估算。";
   if (useAS) $("#scheduleSource").innerHTML = '<span>北京时间 · 凌晨 4 点换日。采用 AS 原声／字幕的较早计划时间，合并重复放送；不代表各地区平台或字幕组同步上线。</span><span>日程：<a href="https://animeschedule.net" target="_blank" rel="noopener noreferrer">AnimeSchedule</a>　编号：<a href="https://github.com/Rhilip/BangumiExtLinker" target="_blank" rel="noopener noreferrer">BangumiExtLinker · CC BY 4.0</a>　评分：Bangumi / Kazumi</span>';
+}
+
+function showScheduleSubscribed(button, anime) {
+  button.classList.add("is-following");
+  button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>已订阅';
+  button.title = "设置追番偏好";
+  button.setAttribute("aria-label", (anime.name_cn || anime.name || anime.display_name || "") + " 已订阅，设置追番偏好");
 }
 
 function scheduleStatusMarkup(statuses, name) {

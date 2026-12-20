@@ -8366,10 +8366,45 @@ dialog.follow-dialog {
 .follow-flags label { display: flex; gap: 6px; align-items: center; }
 .follow-flags label:last-child { grid-column: 1/-1; }
 .follow-dialog video { width: 100%; background: #111; }
-.schedule-follow-wrap { position: relative; min-width: 0; }
-.schedule-follow-wrap .schedule-card { width: 100%; height: 100%; padding-bottom: 42px; }
-.schedule-follow { position: absolute; left: 12px; bottom: 10px; border-radius: 8px; padding: 5px 12px;
-  background: rgb(var(--theme-rgb) / .12); color: inherit; font-size: 13px; font-weight: bold; }
+.schedule-follow-wrap {
+  position: relative;
+  min-width: 0;
+  --follow-inset: 14px;
+  transition: transform 180ms ease;
+}
+.schedule-follow-wrap .schedule-card { width: 100%; height: 100%; padding-bottom: 46px; }
+.schedule-follow-wrap .schedule-card:hover { transform: none; }
+@media (hover: hover) {
+  .schedule-follow-wrap:hover { transform: translateY(-4px); }
+}
+.schedule-follow {
+  position: absolute;
+  inset: auto var(--follow-inset) 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--green-50);
+  color: var(--green-800);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.schedule-follow svg { width: 16px; height: 16px; }
+.schedule-follow.is-following { background: transparent; color: var(--muted); }
+.schedule-follow:hover { background: var(--green-100); color: var(--green-900); }
+.schedule-follow:active { background: var(--active-inset); }
+.schedule-follow:focus-visible { outline: 2px solid var(--green-700); outline-offset: 2px; }
+.schedule-follow:disabled { opacity: .65; cursor: progress; }
+@media (max-width: 650px) {
+  .schedule-follow-wrap { --follow-inset: 11px; }
+  .schedule-follow { bottom: 10px; height: 36px; }
+}
 @media(max-width: 660px) {
   .lib-sub-list .lib-sub-item { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; padding: 12px; }
   .lib-sub-list .lib-sub-info { grid-column: 1/-1; grid-row: 2; }
