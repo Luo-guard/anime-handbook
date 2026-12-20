@@ -797,29 +797,75 @@ function openFollowOptions(sub, episodes) {
   }
   const p = sub.policy || {};
   const select = (name, text, entries) => `<label>${text}<select name="${name}">${entries.map(([v,t]) => `<option value="${v}" ${v === p[name] ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
-  const flags = {cross:"跨字幕组选种", fallback:"失败或持续停滞时换源", adaptive:"动态检查频率", notify:"Windows 系统通知", probe:"测速（种子文件响应）", server:"媒体服务器命名 S01E01", upgrade:"自动升级已入库版本（保留旧文件）"};
-  const dialog = followDialog("追番偏好 · " + (sub.anime_name || sub.keyword), `<form>
-    <div class="follow-fields">
-      ${select("mode","下载范围",[["","跟随全局"],["latest","仅最新一集"],["new","订阅后新集"],["season","整季补齐"]])}
-      ${select("engine","下载器",[["qb","qBittorrent"],["builtin","内置 BT · 单文件"]])}
-      ${select("quality","画质优先",[["","不限"],["720","720p"],["1080","1080p"],["2160","2160p"]])}
-      ${select("language","字幕优先",[["","不限"],["简","简体中文"],["繁","繁体中文"]])}
-      <label>等待优选版本（小时）<input type="number" name="wait" min="0" max="72" required value="${Number(p.wait || 0)}"></label>
-      <label>字幕组优先顺序<input name="groups" maxlength="300" value="${escapeHtml(p.groups || "")}" placeholder="组名用逗号分开"></label>
+  const flags = {
+    cross: ["允许其他字幕组", sub.group_name ? "关闭时只从「" + sub.group_name + "」选种。" : "当前未限定字幕组，开关不影响选种。"],
+    fallback: ["自动换源", "下载失败或长时间没有进度时，尝试其他资源。"],
+    adaptive: ["自动调整检查间隔", "有待处理集数时每 30 分钟检查，近期有更新时每 2 小时，平时每 12 小时。"],
+    notify: ["Windows 通知", "下载完成或出错时发送系统通知。"],
+    probe: ["选种前测速", "比较种子文件的响应速度，实际下载速度可能不同。"],
+    server: ["按季和集数命名", "使用 S01E01 格式，方便媒体服务器识别。"],
+    upgrade: ["自动下载更好的版本", "仅比较来源明确的单集。旧文件会保留，额外占用磁盘空间。"],
+  };
+  const toggle = key => `<label class="follow-toggle"><span>${flags[key][0]}<small>${escapeHtml(flags[key][1])}</small></span>
+    <input type="checkbox" name="${key}" ${p[key] ? "checked" : ""}></label>`;
+  const dialog = followDialog("追番偏好", `<form class="follow-editor">
+    <nav aria-label="追番偏好分组">${["下载与选种","自动处理","RSS 订阅源"].map((label,i) =>
+      `<button type="button" aria-pressed="${i === 0}">${label}</button>`).join("")}</nav>
+    <div class="follow-content">
+      <section>
+        <div class="follow-fields">
+          ${select("mode","下载范围",[["","跟随全局"],["latest","仅最新一集"],["new","订阅后新集"],["season","整季补齐"]])}
+          ${select("engine","下载器",[["qb","qBittorrent"],["builtin","内置 BT · 单文件"]])}
+        </div>
+        <small class="follow-engine-note" hidden>内置 BT 需要安装 libtorrent，支持试播 MP4 和 WebM。</small>
+        <h4>优先选择的版本</h4>
+        <div class="follow-fields">
+          ${select("quality","画质",[["","不限"],["720","720p"],["1080","1080p"],["2160","2160p"]])}
+          ${select("language","字幕",[["","不限"],["简","简体中文"],["繁","繁体中文"]])}
+          <label>字幕组优先顺序<input name="groups" maxlength="300" value="${escapeHtml(p.groups || "")}" placeholder="按优先级填写，用逗号分隔"></label>
+          <label>最长等待时间（小时）<input type="number" name="wait" min="0" max="72" required value="${Number(p.wait || 0)}"></label>
+        </div>
+        <small class="follow-wait-note" aria-live="polite"></small>
+        ${toggle("cross")}
+      </section>
+      <section hidden>${["fallback","adaptive","probe","notify","server","upgrade"].map(toggle).join("")}</section>
+      <section hidden>
+        <label>附加 RSS 源<textarea name="feeds" rows="6" placeholder="https://example.org/rss?q={keyword}">${escapeHtml(p.feeds || "")}</textarea></label>
+        <small>每行一个，最多 5 个。请使用带 .torrent 附件的公开 HTTPS 订阅源，不要填写含账号密钥的链接。</small>
+      </section>
     </div>
-    <p>等待从首次发现该集开始，填 0 立即选种。指定过字幕组时，打开跨组选种才能换到其他组。</p>
-    <div class="follow-flags">${Object.entries(flags).map(([k,v]) => `<label><input type="checkbox" name="${k}" ${p[k]?"checked":""}>${v}</label>`).join("")}</div>
-    <p>动态检查间隔为 30 分钟、2 小时或 12 小时。升级只处理能对比来源的单集，旧版仍占磁盘空间。内置 BT 需安装 libtorrent，MP4 / WebM 可试播。</p>
-    <label>附加 RSS 源 · 每行一个，最多 5 个<textarea name="feeds" rows="3" placeholder="https://example.org/rss?q={keyword}">${escapeHtml(p.feeds || "")}</textarea></label>
-    <p>使用带 .torrent 附件的公开 HTTPS 订阅源。请勿填写带账号密钥的链接。</p>
-    <footer><span role="status"></span><button class="primary-button">保存偏好</button></footer></form>`);
+    <footer><span role="status">仅此订阅 · 下次检查生效</span><button type="submit" class="primary-button">保存偏好</button></footer></form>`);
+  dialog.classList.add("follow-preferences");
+  dialog.setAttribute("aria-label","追番偏好");
+  const heading = dialog.querySelector("header strong");
+  const name = document.createElement("small");
+  name.textContent = sub.anime_name || sub.keyword;
+  heading.append(name);
   const form = dialog.querySelector("form");
+  const tabs = [...form.querySelectorAll("nav button")];
+  const sections = [...form.querySelectorAll("section")];
+  function switchGroup(index) {
+    tabs.forEach((tab,i) => tab.setAttribute("aria-pressed", String(i === index)));
+    sections.forEach((section,i) => { section.hidden = i !== index; });
+    form.querySelector(".follow-content").scrollTop = 0;
+  }
+  tabs.forEach((tab,i) => { tab.onclick = () => switchGroup(i); });
+  form.addEventListener("invalid", event => switchGroup(sections.indexOf(event.target.closest("section"))), true);
+  const {wait,engine} = form.elements;
+  function updateNotes() {
+    form.querySelector(".follow-engine-note").hidden = engine.value !== "builtin";
+    form.querySelector(".follow-wait-note").textContent = !wait.validity.valid ? "请输入 0 到 72 之间的整数。" :
+      Number(wait.value) ? `首次发现该集后，优选版本一到就下载。等满 ${Number(wait.value)} 小时后，从现有资源中选择。` :
+        "填 0 表示发现资源就选种。想等更合适的版本，可设置最多 72 小时。";
+  }
+  wait.oninput = engine.onchange = updateNotes;
+  updateNotes();
   form.onsubmit = async event => {
     event.preventDefault();
     const policy = Object.fromEntries(new FormData(form));
     for (const key of Object.keys(flags)) policy[key] = form.elements[key].checked;
     policy.wait = Number(policy.wait);
-    const button = form.querySelector("button");
+    const button = form.querySelector("[type=submit]");
     button.disabled = true;
     try {
       await api("/api/offline/subscribe",{method:"POST",body:JSON.stringify({id:sub.id,policy})});
