@@ -2418,6 +2418,12 @@ class OfflineService:
             raise OfflineError("订阅不存在")
         return {"ok": True}
 
+    def subscription_summary(self) -> dict[str, Any]:
+        # 周表只要每条订阅的开关，避免为每部番遍历文件和分集。
+        with self.db.connect() as db:
+            items = [dict(row) for row in db.execute("SELECT anime_id, enabled FROM local_subscriptions")]
+        return {"ok": True, "items": items, "auto_follow": bool(self.config().get("auto_follow"))}
+
     def subscriptions(self, anime_id: int | None = None) -> dict[str, Any]:
         items = self.store.subscriptions(anime_id)
         # 订阅管理页要显示番名：一次把涉及到的番全查出来。
@@ -2687,19 +2693,25 @@ class OfflineService:
         entry.update(status="error" if errors else "downloaded" if submitted else "nothing", title=progress["summary"])
         return len(submitted)
 
-    def check_subscriptions(self, *, force: bool = False) -> dict[str, Any]:
+    def check_subscriptions(self, *, force: bool = False, sub_id: int | None = None) -> dict[str, Any]:
         if not _SUBMISSION_CHECK_LOCK.acquire(blocking=False):
             return {"ok": True, "skipped": True, "reason": "正在检查订阅", "checked": 0, "downloaded": 0, "items": []}
         try:
-            return self._check_subscriptions(force=force)
+            return self._check_subscriptions(force=force, sub_id=sub_id)
         finally:
             _SUBMISSION_CHECK_LOCK.release()
 
-    def _check_subscriptions(self, *, force: bool) -> dict[str, Any]:
+    def _check_subscriptions(self, *, force: bool, sub_id: int | None = None) -> dict[str, Any]:
         config = self.config()
         if not force and not config.get("auto_follow"):
             return {"ok": True, "skipped": True, "reason": "自动追番未开启", "checked": 0, "downloaded": 0, "items": []}
         subscriptions = self.store.subscriptions()
+        if sub_id is not None:
+            subscriptions = [sub for sub in subscriptions if sub["id"] == sub_id]
+            if not subscriptions:
+                raise OfflineError("订阅不存在，请刷新周表")
+            if not subscriptions[0]["enabled"]:
+                raise OfflineError("请先恢复这条订阅")
         results: list[dict[str, Any]] = []
         downloaded = 0
         for sub in subscriptions:

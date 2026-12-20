@@ -257,7 +257,11 @@ class ReadRoutes:
             elif path == "/api/offline/subscriptions":
                 raw = query.get("anime_id", [""])[0]
                 anime_id = int(raw) if str(raw).isdigit() and int(raw) > 0 else None
-                self.send_json(OfflineService(self.database).subscriptions(anime_id))
+                service = OfflineService(self.database)
+                if query.get("summary") == ["1"]:
+                    self.send_json(service.subscription_summary())
+                else:
+                    self.send_json(service.subscriptions(anime_id))
             elif path == "/api/offline/library":
                 self.send_json(OfflineService(self.database).library())
             elif path == "/api/offline/screenshots":

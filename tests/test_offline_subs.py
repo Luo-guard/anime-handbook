@@ -126,6 +126,16 @@ class CheckLogicTest(unittest.TestCase):
         config = offline_config.save_settings(self.root, {"follow_mode": mode, "follow_retries": retries})
         self.assertTrue(offline_config.ensure_dirs(config)["ok"])
 
+    def test_schedule_check_only_runs_selected_subscription(self):
+        one = self.store.add_subscription(anime_id=7, keyword="孤独摇滚", group_name="A")
+        two = self.store.add_subscription(anime_id=7, keyword="孤独摇滚", group_name="B")
+        self.assertEqual(len(self.service.subscription_summary()["items"]), 2)
+        with patch.object(mikan, "search", return_value={"base": "https://mikanime.tv", "items": []}) as search:
+            result = self.service.check_subscriptions(force=True, sub_id=two["id"])
+            self.assertEqual([item["id"] for item in result["items"]], [two["id"]])
+            self.assertNotEqual(one["id"], two["id"])
+            search.assert_called_once()
+
     def test_smart_choice_wait_and_fallback(self):
         sub, _ = self.run_check([item("01","A","")])
         self.service.set_policy(sub["id"], {"quality":"1080", "language":"简", "cross":True,

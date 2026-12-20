@@ -279,9 +279,10 @@ function stopSchedulePolling() {
   scheduleState.request += 1;
 }
 
-async function loadSchedule(refresh = false) {
+async function loadSchedule(refresh = false, polling = false) {
   stopSchedulePolling();
   const request = scheduleState.request;
+  if (!polling) refreshScheduleFollows();
   scheduleState.abort = new AbortController();
   if (scheduleState.data?.season !== scheduleState.season || scheduleState.dataSource !== scheduleSource()) scheduleState.data = null;
   if (scheduleSource() === "as") {
@@ -300,7 +301,7 @@ async function loadSchedule(refresh = false) {
     scheduleState.data = data;
     scheduleState.dataSource = scheduleSource();
     renderSchedule();
-    if (data.loading && state.activeView === "schedule") scheduleState.timer = setTimeout(() => loadSchedule(), 1800);
+    if (data.loading && state.activeView === "schedule") scheduleState.timer = setTimeout(() => loadSchedule(false, true), 1800);
   } catch (error) {
     if (error.name !== "AbortError" && request === scheduleState.request) {
       $("#scheduleNotice").textContent = `${pageLabel("schedule")}暂时无法加载，可稍后刷新。`;
@@ -422,7 +423,7 @@ function scheduleCard(item) {
       ${show.airtime ? `<span class="schedule-airtime ${item.bj_time || item.time || item.kind === "network" ? "" : "unknown"}">${escapeHtml(scheduleTimeLabel(item))}</span>` : ""}
     </div><div class="card-body"><div class="card-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
     ${metaRow}${statsRow}</div>
-  </button>${follow ? `<button type="button" class="schedule-follow" data-follow-id="${Number(local.id)}" aria-label="追番 ${escapeHtml(item.title)}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4-7 4z"/><path d="M12 7v6M9 10h6"/></svg>追番</button></div>` : ""}`;
+  </button>${follow ? `<button type="button" class="schedule-follow" data-follow-id="${Number(local.id)}" data-follow-name="${escapeHtml(item.title)}" aria-label="追番 ${escapeHtml(item.title)}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4-7 4z"/><path d="M12 7v6M9 10h6"/></svg><span>追番</span></button></div>` : ""}`;
 }
 
 function renderSchedule() {
@@ -468,36 +469,159 @@ function renderSchedule() {
     if (scheduleState.pickHidden) { hideScheduleCard(button, button.dataset.scheduleKey); return; }
     showScheduleDetail(button.dataset.scheduleKey);
   });
-  $$("[data-follow-id]", $("#scheduleGrid")).forEach(button => button.onclick = async () => {
-    const anime = state.animes.find(row => row.id === Number(button.dataset.followId));
-    if (!anime) return;
-    button.disabled = true;
-    try {
-      const current = await api("/api/offline/subscriptions?anime_id=" + anime.id);
-      if (current.items?.length) {
-        openFollowOptions(current.items[0], false);
-        showScheduleSubscribed(button, anime);
-        return;
-      }
-      const data = await api("/api/offline/subscribe", {method:"POST", body:JSON.stringify({
-        anime_id:anime.id, keyword:anime.name_cn || anime.name || anime.display_name
-      })});
-      showScheduleSubscribed(button, anime);
-      toast(data.auto_follow ? "订阅成功，可再次点击设置偏好" : "已订阅，请在媒体库开启自动下载");
-    } catch (error) { toast(error.message, "error"); }
-    finally { button.disabled = false; }
-  });
+  updateFollowButtons();
+  $$("[data-follow-id]", $("#scheduleGrid")).forEach(button => button.onclick = () => scheduleFollowClick(button));
   if (scheduleState.pickHidden) updateSchedulePickBar();
   $("#scheduleSource").innerHTML = `<span>播出日按北京时间 04:00—次日 03:59 划分；放送时间已换算为北京时间，不代表字幕上线时间。收藏进度按 Bangumi 逐集日程，未收藏的按首播日推算。</span><span>时间：<a href="https://yuc.wiki/${scheduleState.season}/" target="_blank" rel="noopener noreferrer">長門番堂</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>　评分：Bangumi / Kazumi${data?.fetched_at ? `　缓存更新 ${new Date(data.fetched_at * 1000).toLocaleString("zh-CN")}` : ""}</span>`;
   if (scheduleSource() === "kazumi") $("#scheduleSource").textContent = "来源：Kazumi / Bangumi 放送列表。仅提供星期，不提供具体放送时刻；未收藏作品的进度只能按日期估算。";
   if (useAS) $("#scheduleSource").innerHTML = '<span>北京时间 · 凌晨 4 点换日。采用 AS 原声／字幕的较早计划时间，合并重复放送；不代表各地区平台或字幕组同步上线。</span><span>日程：<a href="https://animeschedule.net" target="_blank" rel="noopener noreferrer">AnimeSchedule</a>　编号：<a href="https://github.com/Rhilip/BangumiExtLinker" target="_blank" rel="noopener noreferrer">BangumiExtLinker · CC BY 4.0</a>　评分：Bangumi / Kazumi</span>';
 }
 
-function showScheduleSubscribed(button, anime) {
-  button.classList.add("is-following");
-  button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>已订阅';
-  button.title = "设置追番偏好";
-  button.setAttribute("aria-label", (anime.name_cn || anime.name || anime.display_name || "") + " 已订阅，设置追番偏好");
+const scheduleFollows = { counts: new Map(), busy: new Set(), revision: 0, loaded: false, auto: false };
+
+function updateFollowButtons() {
+  const { counts, busy, loaded, auto } = scheduleFollows;
+  for (const button of $$("[data-follow-id]", $("#scheduleGrid"))) {
+    const id = Number(button.dataset.followId);
+    const sub = counts.get(id);
+    const pending = busy.has(id);
+    const label = pending ? "处理中…" : !loaded ? "查询订阅" : !sub ? "追番" :
+      !sub.active ? "已暂停" : auto ? "已追番" : "已追番 · 仅手动";
+    const icon = !sub ? "M12 7v6M9 10h6" : sub.active ? "m9 10 2 2 4-4" : "M10 8v5m4-5v5";
+    button.disabled = pending;
+    button.classList.toggle("is-following", Boolean(sub?.active));
+    button.classList.toggle("is-paused", Boolean(sub && !sub.active));
+    button.querySelector("svg path:last-child").setAttribute("d", icon);
+    button.querySelector("span").textContent = label;
+    button.title = sub ? `管理追番 · ${sub.active}/${sub.total} 条启用${auto ? "" : " · 全局自动下载已关闭"}` : label;
+    button.setAttribute("aria-label", button.dataset.followName + " " + label);
+  }
+}
+
+async function refreshScheduleFollows() {
+  if (typeof loadLibrarySubs !== "function") return;
+  const revision = ++scheduleFollows.revision;
+  try {
+    const data = await api("/api/offline/subscriptions?summary=1");
+    if (revision !== scheduleFollows.revision) return;
+    const counts = new Map();
+    for (const sub of data.items) {
+      const id = Number(sub.anime_id);
+      const count = counts.get(id) || { total: 0, active: 0 };
+      count.total++;
+      if (sub.enabled) count.active++;
+      counts.set(id, count);
+    }
+    Object.assign(scheduleFollows, { counts, loaded: true, auto: data.auto_follow });
+  } catch {
+    if (revision !== scheduleFollows.revision) return;
+    scheduleFollows.loaded = false;
+    scheduleFollows.counts.clear();
+  }
+  updateFollowButtons();
+}
+
+async function scheduleFollowClick(button) {
+  const id = Number(button.dataset.followId);
+  const anime = state.animes.find(row => row.id === id);
+  if (!anime || scheduleFollows.busy.has(id)) return;
+  scheduleFollows.busy.add(id);
+  updateFollowButtons();
+  try {
+    const current = await api("/api/offline/subscriptions?anime_id=" + id);
+    if (!button.isConnected || state.activeView !== "schedule") return;
+    if (current.items.length) {
+      openScheduleFollowMenu(anime, current);
+    } else {
+      const keyword = anime.name_cn || anime.name || anime.display_name;
+      if ((!scheduleFollows.loaded || scheduleFollows.counts.has(id)) && !window.confirm("当前没有订阅，确认追番吗？")) return;
+      const data = await api("/api/offline/subscribe", {
+        method: "POST", body: JSON.stringify({ anime_id: id, keyword }),
+      });
+      toast(data.auto_follow ? "已追番，再次点击可管理订阅" : "已追番，全局自动下载已关闭");
+    }
+  } catch (error) {
+    toast(error.message, "error");
+  } finally {
+    await refreshScheduleFollows();
+    scheduleFollows.busy.delete(id);
+    updateFollowButtons();
+  }
+}
+
+function openScheduleFollowMenu(anime, data) {
+  const name = anime.name_cn || anime.name || anime.display_name;
+  const dialog = followDialog(name, `
+    <label ${data.items.length === 1 ? "hidden" : ""}>选择订阅
+      <select>${data.items.map((sub,i) => `<option value="${i}">${escapeHtml(sub.group_name || "不限字幕组")} · ${escapeHtml(sub.keyword)}${sub.enabled ? "" : "（已暂停）"}</option>`).join("")}</select>
+    </label>
+    <p class="schedule-sub-note"></p>
+    ${data.auto_follow ? "" : '<button type="button" data-action="global">自动下载已关闭 · 前往订阅管理 ↗</button>'}
+    <button type="button" data-action="options">追番偏好</button>
+    <button type="button" data-action="check">立即检查更新</button>
+    <button type="button" data-action="progress">查看下载进度</button>
+    <button type="button" data-action="toggle"></button>
+    <button type="button" data-action="remove">取消追番</button>
+    <output role="status"></output>`);
+  dialog.classList.add("schedule-sub-menu");
+  const select = dialog.querySelector("select");
+  const output = dialog.querySelector("output");
+  const action = key => dialog.querySelector(`[data-action="${key}"]`);
+  const selected = () => data.items[Number(select.value)];
+  function syncMenu() {
+    const sub = selected();
+    dialog.querySelector("p").textContent = [sub.enabled ? "已追番" : "已暂停", sub.group_name || "不限字幕组", sub.follow_summary].filter(Boolean).join(" · ");
+    action("toggle").textContent = sub.enabled ? "暂停追番" : "恢复追番";
+    action("check").disabled = !sub.enabled;
+    action("check").title = "立即检查这条订阅，符合偏好的资源将加入下载";
+    output.textContent = "";
+  }
+  select.onchange = syncMenu;
+  syncMenu();
+  action("options").onclick = () => { dialog.close(); openFollowOptions(selected(), false); };
+  action("progress").onclick = () => {
+    dialog.close();
+    openLibraryDetail(anime.id, name);
+    switchView("library");
+  };
+  if (!data.auto_follow) action("global").onclick = () => {
+    dialog.close();
+    librarySidebar.tab = "subs";
+    switchView("library");
+  };
+  async function submit(kind) {
+    const sub = selected();
+    const checking = kind === "check";
+    const removing = kind === "remove";
+    if (removing && !window.confirm(`取消《${name}》的这条订阅（${sub.group_name || "不限字幕组"} · ${sub.keyword}）？已下载文件和收藏会保留。`)) return;
+    if (checking && !data.auto_follow && !window.confirm("全局自动下载已关闭。本次手动检查仍会下载符合偏好的资源，继续吗？")) return;
+    const controls = dialog.querySelectorAll("select, [data-action]");
+    controls.forEach(control => { control.disabled = true; });
+    output.textContent = checking ? "正在检查这条订阅…" : "正在保存…";
+    try {
+      const endpoint = checking ? "check" : removing ? "unsubscribe" : "subscribe";
+      const body = checking ? { force: true, sub_id: sub.id } : removing ? { id: sub.id } : { id: sub.id, enabled: !sub.enabled };
+      const result = await api("/api/offline/" + endpoint, {
+        method: "POST", body: JSON.stringify(body), timeoutMs: checking ? 120000 : 30000,
+      });
+      if (checking) {
+        const message = result.reason || result.items?.[0]?.title || `检查完成，新增 ${result.downloaded || 0} 个下载任务`;
+        if (dialog.open) output.textContent = message;
+        else toast(message);
+      } else {
+        dialog.close();
+        toast(removing ? "已取消这条订阅" : sub.enabled ? "已暂停追番" : "已恢复追番");
+      }
+    } catch (error) {
+      if (dialog.open) output.textContent = error.message;
+      else toast(error.message, "error");
+    } finally {
+      controls.forEach(control => { control.disabled = false; });
+      action("check").disabled = !sub.enabled;
+      refreshScheduleFollows();
+    }
+  }
+  for (const kind of ["toggle","remove","check"]) action(kind).onclick = () => submit(kind);
 }
 
 function scheduleStatusMarkup(statuses, name) {

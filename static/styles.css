@@ -8452,8 +8452,28 @@ dialog.follow-preferences[open] {
   transition: background-color 150ms ease, color 150ms ease;
 }
 .schedule-follow svg { width: 16px; height: 16px; }
-.schedule-follow.is-following { background: transparent; color: var(--muted); }
+
 .schedule-follow:hover { background: var(--green-100); color: var(--green-900); }
+.schedule-follow.is-following { background: var(--green-700); color: white; }
+.schedule-follow.is-following:hover { background: var(--green-800); }
+.schedule-follow.is-paused { background: var(--surface); color: var(--muted); border: 1px solid var(--line); }
+dialog.schedule-sub-menu { width: min(380px, 92vw); padding: 22px; }
+.schedule-sub-menu header { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+.schedule-sub-menu header strong { line-height: 1.45; overflow-wrap: anywhere; }
+.schedule-sub-menu header button { flex: none; }
+.schedule-sub-menu select { width: 100%; margin-top: 6px; }
+.schedule-sub-menu .schedule-sub-note { font-size: 13px; margin: 6px 0 14px; overflow-wrap: anywhere; }
+.schedule-sub-menu [data-action] {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  padding: 12px; border: none; border-radius: 10px; background: transparent;
+  font: inherit; font-size: 15px; color: var(--ink); cursor: pointer;
+}
+.schedule-sub-menu :is([data-action="options"],[data-action="progress"])::after { content: "›"; color: var(--muted); }
+.schedule-sub-menu [data-action="global"] { font-size: 13px; color: var(--green-800); background: var(--green-50); }
+.schedule-sub-menu [data-action="remove"] { color: #b74740; margin-top: 6px; }
+.schedule-sub-menu [data-action]:hover:not(:disabled) { background: var(--green-50); }
+.schedule-sub-menu [data-action]:disabled { opacity: .5; cursor: default; }
+.schedule-sub-menu output:not(:empty) { display: block; padding: 12px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .schedule-follow:active { background: var(--active-inset); }
 .schedule-follow:focus-visible { outline: 2px solid var(--green-700); outline-offset: 2px; }
 .schedule-follow:disabled { opacity: .65; cursor: progress; }

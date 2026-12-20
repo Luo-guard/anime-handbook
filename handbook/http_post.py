@@ -285,7 +285,10 @@ class PostRoutes:
             elif path == "/api/offline/unsubscribe":
                 self.send_json(OfflineService(self.database).unsubscribe(int(body.get("id") or 0)))
             elif path == "/api/offline/check":
-                self.send_json(OfflineService(self.database).check_subscriptions(force=bool(body.get("force"))))
+                self.send_json(OfflineService(self.database).check_subscriptions(
+                    force=bool(body.get("force")),
+                    sub_id=int(body["sub_id"] or 0) if "sub_id" in body else None,
+                ))
             elif path == "/api/offline/migrate":
                 self.send_json(OfflineService(self.database).migrate_media_root(
                     str(body.get("target") or ""),
