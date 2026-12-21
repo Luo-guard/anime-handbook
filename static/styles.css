@@ -8499,3 +8499,14 @@ dialog.schedule-sub-menu { width: min(380px, 92vw); padding: 22px; }
 .follow-picker-list small { display: block; margin-top: 4px; color: var(--muted); }
 .follow-picker-list button > span:last-child { font-size: 22px; color: var(--green-700); }
 #settingsFollowPreferences, #libFollowPreferences { white-space: nowrap; }
+
+dialog.app-media { width: min(500px, 94vw); }
+.app-media nav { display:flex; padding:4px; background:var(--green-50); border-radius:14px; }
+.app-media nav button { flex:1; border:0; padding:10px 2px; background:transparent; color:var(--muted); border-radius:11px; cursor:pointer; font-weight:600; }
+.app-media nav button[aria-pressed=true] { background:var(--surface); color:var(--green-800); box-shadow:0 1px 4px #0001; }
+.app-media section { margin:20px 0; }
+.app-media section :is(select,input) { width:100%; max-width:100%; }
+.app-media footer { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+.app-media footer input[type=number] { width:84px; }
+.app-media output { color:#bd4640; font-size:14px; }
+.app-media [hidden], #onlinePlayerOptions [hidden], #pickerAppMedia[hidden] { display:none; }

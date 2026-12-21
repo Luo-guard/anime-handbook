@@ -12,7 +12,7 @@
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261220-subs" />
+    <link rel="stylesheet" href="/styles.css?v=20261220-app" />
   </head>
   <body>
     <div class="app-shell">
@@ -861,6 +861,11 @@
                   <summary aria-label="番剧更多操作">⋯</summary>
                   <div class="modern-detail-menu-body">
                     <div class="modern-menu-actions">
+                      <div class="modern-menu-section-label">播放</div>
+                      <button type="button" class="detail-action" id="openAppMedia">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="M10 8v8l6-4z"/></svg>
+                        <span>应用片源</span>
+                      </button>
                       <div class="modern-menu-section-label">下载</div>
                       <button type="button" class="detail-action" id="openOffline" title="按番名搜蜜柑的种子资源，交给 qBittorrent 下载；订阅新集也在这里">
                         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
@@ -2109,6 +2114,7 @@
         <div class="online-rule-tools online-source-toolbar">
           <p id="onlineRuleStatus" role="status"></p>
           <div class="online-source-toolbar-actions">
+            <button type="button" class="text-button" id="pickerAppMedia">应用片源</button>
             <button type="button" class="text-button" id="sourceSearchAll" disabled title="只检索尚未查询的来源，不自动播放">检索剩余</button>
             <button type="button" class="text-button" id="pickerRuleToggle" aria-expanded="false" aria-controls="pickerRuleManager">管理规则 <span class="picker-rule-caret" aria-hidden="true">▾</span></button>
             <button type="button" class="text-button" id="openPlaybackRuleSettings" title="跳到设置页完整管理规则">更多设置 ↗</button>
@@ -2334,7 +2340,7 @@
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
     <script src="/modules/danmaku.js?v=20261218-dm-sources" defer></script>
     <script src="/modules/offline.js?v=20261220-retry" defer></script>
-    <script src="/modules/online-playback.js?v=20261220-retry" defer></script>
+    <script src="/modules/online-playback.js?v=20261220-app" defer></script>
     <script src="/modules/library-view.js?v=20261220-retry" defer></script>
     <script src="/app.js?v=20261212-perf1" defer></script>
   </body>

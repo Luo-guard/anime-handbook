@@ -325,6 +325,10 @@ class ReadRoutes:
                     "default_media_root": offline_config.default_media_root(),
                     "writable": offline_config.ensure_dirs(config),
                 })
+            elif path.startswith("/api/app-media/"):
+                from . import app_media
+                xifan_preview.require_local(self)
+                app_media.serve(self, path)
             elif path.startswith("/api/offline/stream/"):
                 # 允许 /stream/12 与 /stream/12.mp4 两种写法：带上扩展名后，
                 # 浏览器的「另存为」和部分扩展（按后缀识别视频）都能正常处理。

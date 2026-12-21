@@ -176,6 +176,7 @@ window.onlinePlayback = (() => {
   }
 
   function resumeKey(session) {
+    if (session.catalogue.appMedia) return `handbook:app-media:${session.animeId}:${session.episode.number}:${session.episode.id}`;
     return session.catalogue.rule === "xfdmnext"
       ? `handbook:xifan:progress:${session.episode.id}`
       : `handbook:online:progress:${session.catalogue.rule}:${session.catalogue.id}:${session.episode.id}`;
@@ -656,7 +657,7 @@ window.onlinePlayback = (() => {
     const pickerNumber = onlineLocalEpisodeNumber(episode, source, context?.target?.first || 1)
       || Number(context?.target?.number || 0);
     returnPicker = context?.anime && pickerNumber
-      ? { anime: context.anime, number: pickerNumber, rule: String(catalogue.rule || "") }
+      ? { anime: context.anime, number: pickerNumber, rule: String(catalogue.rule || ""), preferred: source.id === "sorani" ? episode.id : source.id }
       : null;
     const video = $("#offlineVideo");
     const selector = $("#onlinePlayerSource");
@@ -685,7 +686,10 @@ window.onlinePlayback = (() => {
     pcSetTitle(catalogue.title, onlineEpisodeLabel(session), `${catalogue.ruleName} · ${source.name}`);
     $("#offlineSubtitleToggle").classList.add("hidden");
     $("#onlinePlayerOptions").classList.remove("hidden");
-    $("#onlinePlayerOriginal").href = episode.url;
+    $("#onlinePlayerOriginal").hidden = Boolean(catalogue.appMedia);
+    $("#onlinePlayerDownload").hidden = Boolean(catalogue.appMedia);
+    if (catalogue.appMedia) $("#onlinePlayerOriginal").removeAttribute("href");
+    else $("#onlinePlayerOriginal").href = episode.url;
     $("#onlinePlayerRule").hidden = !context;
     selector.replaceChildren(...catalogue.sources.map(line => new Option(line.name, line.id)));
     selector.value = String(source.id);
@@ -700,11 +704,19 @@ window.onlinePlayback = (() => {
     const timer = setTimeout(() => fail("视频加载超时，可重试或切换规则。"), 45000);
     controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
     try {
-      const result = await request("play", { rule: catalogue.rule, anime: catalogue.id, source: source.id, episode: episode.id }, controller.signal);
+      const result = catalogue.appMedia ? {
+        url: episode.file ? URL.createObjectURL(episode.file) : episode.url, format: episode.format,
+      } : await request("play", { rule: catalogue.rule, anime: catalogue.id, source: source.id, episode: episode.id }, controller.signal);
       if (controller.signal.aborted) return;
       // 记下这次解析出来的地址：下载按钮复用它，保证下到的和正在播的是同一个片源。
       session.playback = { url: result.url, format: result.format };
-      reflectDownload(session, danmakuNumber);
+      if (catalogue.appMedia) {
+        if (episode.file) controller.signal.addEventListener("abort", () => URL.revokeObjectURL(result.url), { once:true });
+        if (source.id === "url" || source.id === "cast") {
+          video.crossOrigin = "anonymous";
+          controller.signal.addEventListener("abort", () => video.removeAttribute("crossorigin"), { once:true });
+        }
+      } else reflectDownload(session, danmakuNumber);
       video.addEventListener("canplay", () => {
         if (!video.videoWidth) return;
         clearTimeout(timer);
@@ -717,7 +729,7 @@ window.onlinePlayback = (() => {
           rule: catalogue.rule, providerId: catalogue.id, sourceId: source.id, episodeId: episode.id,
         });
       }, { ...options, once: true });
-      video.addEventListener("error", () => fail("视频读取中断，可重试或切换线路。"), options);
+      video.addEventListener("error", () => fail(catalogue.appMedia ? "无法播放，请检查视频编码、跨域权限或缓存完整性。" : "视频读取中断，可重试或切换线路。"), options);
       await loadMedia(result, session, fail);
     } catch (error) {
       if (error.name !== "NotAllowedError") fail(playbackErrorLine(error, "连接视频超时，可重试。"));
@@ -1435,6 +1447,10 @@ window.onlinePlayback = (() => {
   function resumePicker() {
     const target = returnPicker;
     returnPicker = null;
+    if (target?.rule === "app-media") {
+      openAppMedia(target.anime, target.number, target.preferred);
+      return true;
+    }
     if (!target?.anime) return false;
     openAnime(target.anime, `0:${target.number}`, null, {
       choose: true, focusRule: target.rule || "",
@@ -1453,6 +1469,7 @@ window.onlinePlayback = (() => {
     const dialog = $("#onlinePlaybackPicker");
     const status = $("#onlineRuleStatus");
     // 同一个面板两种用途：播还是下。标题写清楚，免得用户以为点错了。
+    if ($("#pickerAppMedia")) $("#pickerAppMedia").hidden = mode === "download";
     $("#onlinePlaybackPickerTitle").textContent = mode === "download" ? "从网站下载" : "播放来源";
     $("#onlineSourceAnime").textContent = `${anime.display_name || anime.name_cn || anime.name} · ${mode === "download" ? "选集下载" : `第 ${target.number} 集`}`;
     $("#onlinePlaybackResults").replaceChildren();
@@ -1478,7 +1495,164 @@ window.onlinePlayback = (() => {
     }
   }
 
+  function openAppMedia(anime, number, preferred = "") {
+    clearSourceSearches();
+    $("#onlinePlaybackPicker").close();
+    const title = anime.display_name || anime.name_cn || anime.name;
+    const dialog = document.createElement("dialog");
+    dialog.className = "follow-dialog app-media";
+    dialog.innerHTML = `<header><strong>应用片源</strong><button class="pc-btn pc-text" aria-label="关闭">×</button></header>
+      <b></b><p>确认本篇集数后播放，弹幕与进度会关联到这部番。</p>
+      <nav><button>青空次元</button><button>本地视频</button><button>播放直链</button><button>投屏</button></nav>
+      <section><select aria-label="青空次元已完成的下载"></select><p role="status"></p></section>
+      <section hidden><input type="file" accept="video/*,.mkv,.m4v"><p>选择已导出的视频文件，直接在本机播放。次元城暂不支持在线接管。</p></section>
+      <section hidden><input type="url" placeholder="https://…  MP4 / WebM / M3U8" aria-label="视频直链"><p>仅支持可直接访问的视频链接。分享页、需要登录或限制跨域的地址可能无法播放。</p></section>
+      <section hidden><button type="button" class="secondary-button">接收青空投屏 · 实验</button><p>先选本篇集数，再开启同机 DLNA 接收。仅限同机，可能受防火墙、片源格式和跨域限制。</p></section>
+      <footer><label>本篇第 <input type="number" min="1" step="1" required> 集</label><button class="primary-button">开始播放</button></footer>
+      <output role="alert"></output>`;
+    document.body.append(dialog);
+    dialog.querySelector("b").textContent = title;
+    dialog.querySelector("header button").onclick = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    const [file, link, ep] = dialog.querySelectorAll("input");
+    const select = dialog.querySelector("select");
+    const error = dialog.querySelector("output");
+    const tabs = dialog.querySelectorAll("nav button");
+    const panels = dialog.querySelectorAll("section");
+    const start = dialog.querySelector("footer button");
+    const target = number || 1;
+    ep.value = target;
+    let mode, items;
+    const episodeNo = row => Number(/^(?:第\s*|EP\s*)?(\d+)(?:\s*[集话話]|\s|$)/i.exec(row.episode.trim())?.[1]);
+    const matches = row => [title, anime.name_cn, anime.name].some(name => name && normalizeTitle(name) === normalizeTitle(row.title));
+    select.onchange = () => {
+      const row = items?.[select.value];
+      if (row) ep.value = episodeNo(row) || target;
+      start.disabled = !row;
+    };
+    async function loadCache() {
+      const note = panels[0].querySelector("p");
+      note.textContent = "正在读取已完成的下载…";
+      try {
+        const data = await api("/api/app-media/sorani");
+        items = data.items.sort((a,b) => Number(matches(b)) - Number(matches(a)) ||
+          a.title.localeCompare(b.title, "zh") || episodeNo(a) - episodeNo(b));
+        select.replaceChildren(new Option("选择缓存的剧集", ""), ...items.map((row,i) =>
+          new Option(`${row.title} · ${row.episode}${row.line ? " · " + row.line : ""}`, i)));
+        const index = items.findIndex(row => preferred === row.id || (!preferred && matches(row) && episodeNo(row) === target));
+        if (index >= 0) select.value = String(index);
+        note.textContent = items.length ? "同名番剧排在前面。仅使用已完成的缓存，不复制或删除原文件。" :
+          "没有找到可用缓存。请先在青空次元下载一集，完成后重新打开这里。";
+        if (mode === 0) select.onchange();
+      } catch (e) { note.textContent = e.message || "读取失败，请重启手账后再试"; }
+    }
+    tabs.forEach((button,i) => button.onclick = () => {
+      if (mode === i) return;
+      mode = i;
+      start.hidden = i === 3;
+      error.textContent = "";
+      ep.value = target;
+      panels.forEach((panel,j) => { panel.hidden = i !== j; tabs[j].setAttribute("aria-pressed", String(i === j)); });
+      if (i === 0) select.onchange();
+      else start.disabled = false;
+    });
+    start.onclick = async () => {
+      if (mode === 3 || !ep.reportValidity()) return;
+      const n = Number(ep.value);
+      let episodes, id;
+      const kind = ["sorani","file","url"][mode];
+      if (!mode) {
+        const row = items?.[select.value];
+        if (!row) return;
+        id = row.id;
+        const same = items.filter(r => r.group && r.group === row.group && r.line === row.line && r.title === row.title && episodeNo(r));
+        const list = episodeNo(row) === n && same.includes(row) && new Set(same.map(episodeNo)).size === same.length ? same : [row];
+        episodes = list.map(r => ({ id:r.id, number:r === row ? n : episodeNo(r),
+          url:`/api/app-media/${r.id}/${r.file}`, format:r.file.endsWith(".m3u8") ? "hls" : "file" }));
+      } else {
+        const local = file.files[0];
+        let url;
+        if (mode === 1 && !local) { error.textContent = "请先选择视频文件"; return; }
+        if (mode === 2) {
+          try {
+            url = new URL(link.value.trim());
+            if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw Error();
+          } catch { error.textContent = "请填写有效的 HTTP 或 HTTPS 视频直链"; return; }
+        }
+        const key = url ? url.origin + url.pathname : [local.name,local.size,local.lastModified].join("|");
+        id = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)))).slice(0,12)
+          .map(x=>x.toString(16).padStart(2,"0")).join("");
+        episodes = [{id,number:n,file:url ? null : local,url:url?.href,format:/\.m3u8$/i.test(url?.pathname || "") ? "hls" : "file"}];
+      }
+      if (!dialog.open) return;
+      const source = {id:kind,name:tabs[mode].textContent,episodes};
+      const catalogue = {appMedia:true,rule:"app-media",ruleName:"应用片源",title,id:String(anime.id),sources:[source]};
+      dialog.close();
+      play(catalogue, source, episodes.find(e=>e.id===id), anime.id, {anime,target:{first:1,number:n}});
+    };
+    dialog.showModal();
+    const cast = panels[3].querySelector("button");
+    let receiving = false;
+    cast.onclick = async () => {
+      const number = Number(ep.value);
+      if (!ep.reportValidity() || receiving) return;
+      const note = panels[3].querySelector("p");
+      const send = body => api("/api/app-media/cast", {method:"POST", timeoutMs:5000, body:JSON.stringify(body)});
+      let token, session;
+      const video = $("#offlineVideo");
+      receiving = true;
+      cast.disabled = ep.disabled = true;
+      tabs.forEach(tab => { tab.disabled = true; });
+      try {
+        ({token} = await send({start:true}));
+        note.textContent = "请在同一台电脑的青空次元中播放这一集，点击投屏，选择「动漫手账 · 本机」。等待 90 秒…";
+        const deadline = Date.now() + 90000;
+        while (session ? session === current && !session.controller.signal.aborted : dialog.open && mode === 3 && Date.now() < deadline) {
+          const {commands} = await send({token, playing:!!session && !video.paused && !video.ended && video.readyState >= 2,
+            position: session ? video.currentTime : 0, duration:session ? video.duration : 0});
+          if (session ? current !== session : !dialog.open || mode !== 3) break;
+          for (const [cmd,arg] of commands) {
+            if (cmd === "play" && !session) {
+              const url = new URL(arg);
+              if (!["http:", "https:"].includes(url.protocol)) throw Error("不支持此投屏地址");
+              const episode = {id:"cast-"+number,number,url:url.href,format:/\.m3u8/i.test(url.href) ? "hls" : "file"};
+              const source = {id:"cast",name:"青空次元投屏",episodes:[episode]};
+              const catalogue = {appMedia:true,rule:"app-media",ruleName:"应用片源",title,id:String(anime.id),sources:[source]};
+              dialog.close();
+              play(catalogue,source,episode,anime.id,{anime,target:{first:1,number}});
+              session = current;
+            } else if (session && cmd === "pause") video.pause();
+            else if (session && cmd === "play") video.play().catch(()=>{});
+            else if (session && cmd === "seek") video.currentTime = arg;
+            else if (cmd === "stop") {
+              if (session) closeOfflinePlayer({reopenPicker:false});
+              return;
+            }
+          }
+          await new Promise(resolve=>setTimeout(resolve,session?.ready ? 750 : 280));
+        }
+        note.textContent = "接收已结束。未找到设备时，请检查系统组播支持或改用缓存。";
+      } catch(e) {
+        if (dialog.open) note.textContent = e.message;
+        else if (session === current) toast(e.message, "error");
+      } finally {
+        if (token) send({token,close:true}).catch(()=>{});
+        receiving = false;
+        cast.disabled = ep.disabled = false;
+        tabs.forEach(tab => { tab.disabled = false; });
+      }
+    };
+    const initial = preferred === "cast" ? 3 : preferred === "file" ? 1 : preferred === "url" ? 2 : 0;
+    tabs[initial].click();
+    loadCache();
+  }
   async function resume(entry) {
+    if (entry.rule === "app-media") {
+      const anime = state.animes.find(row => row.id === entry.animeId);
+      if (!anime) throw new Error("请从番剧详情重新打开应用片源");
+      return openAppMedia(anime, Number(/第 (\d+) 集/.exec(entry.episode)?.[1]) || 1,
+        entry.sourceId === "sorani" ? entry.episodeId : entry.sourceId);
+    }
     const rule = entry.rule || "xfdmnext";
     const catalogue = await request("catalogue", { rule, anime: entry.providerId });
     const source = catalogue.sources.find(line => line.id === entry.sourceId && line.episodes.some(item => item.id === entry.episodeId))
@@ -1512,6 +1686,14 @@ window.onlinePlayback = (() => {
     $("#detailOnlinePlay")?.classList.remove("hidden");
     $("#detailOnlinePlay")?.addEventListener("click", event => {
       playDetailEpisode("", event.currentTarget);
+    });
+    $("#openAppMedia")?.addEventListener("click", () => {
+      if ($("#modernDetailMenu")) $("#modernDetailMenu").open = false;
+      const anime = state.progressAnime;
+      if (anime) openAppMedia(anime, mainPlaybackEpisode(anime, "", {download:true}).number);
+    });
+    $("#pickerAppMedia")?.addEventListener("click", () => {
+      if (selection) openAppMedia(selection.anime, selection.target.number);
     });
     // 详情页「⋯ → 从网站下载」：先选站点/线路，再选集，最后批量入队。
     $("#openSiteDownload")?.addEventListener("click", event => {

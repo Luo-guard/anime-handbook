@@ -26,7 +26,15 @@ class PostRoutes:
                 if path == "/api/offline/screenshot" else self.read_json()
             )
             validate_command_body(path, body)
-            if path == playback_rules.PREFIX + "rules":
+            if path == "/api/app-media/cast":
+                from . import app_cast
+                xifan_preview.require_local(self)
+                if self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
+                    self.send_error_json(403, "仅允许从手账开启投屏")
+                    return
+                self.send_json(app_cast.exchange(body))
+                return
+            elif path == playback_rules.PREFIX + "rules":
                 xifan_preview.require_local(self)
                 origin = self.headers.get("Origin")
                 if origin and origin != f"http://{self.headers.get('Host')}":
