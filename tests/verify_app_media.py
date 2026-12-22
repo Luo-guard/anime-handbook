@@ -1,12 +1,10 @@
 """Isolated browser regression. Requires Edge, Playwright and FFmpeg."""
 import json
-import os
 import subprocess
 import tempfile
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
@@ -15,7 +13,7 @@ from handbook.http_post import PostRoutes
 
 
 class Handler(SimpleHTTPRequestHandler):
-    _serve_local_file = ReadRoutes._serve_local_file
+    sample = None
 
     def __init__(self, *args):
         super().__init__(*args, directory="static")
@@ -38,15 +36,18 @@ class Handler(SimpleHTTPRequestHandler):
         return json.loads(self.rfile.read(int(self.headers["Content-Length"])))
 
     def do_POST(self):
-        if self.path == "/api/app-media/cast":
+        if self.path in ("/api/app-media/cast", "/api/app-media/online"):
             PostRoutes.do_POST(self)
         else:
             self.send_json({"ok": True})
 
     def do_GET(self):
         path = urlsplit(self.path).path
-        if path.startswith("/api/app-media/"):
-            return ReadRoutes.do_GET(self)
+        if path in ("/sample.m3u8", "/sample0.ts"):
+            mime = "application/vnd.apple.mpegurl" if path.endswith(".m3u8") else "video/mp2t"
+            return ReadRoutes._serve_local_file(self, self.sample.with_name(path[1:]), mime)
+        if path == "/sample.mp4":
+            return ReadRoutes._serve_local_file(self, self.sample, "video/mp4")
         if path.startswith("/api/"):
             return self.send_json(dict(settings={"kazumi_read_only": True}, profiles=[], animes=[], items=[],
                                        custom_collections=[], ranking_boards=[], ranking_templates=[],
@@ -61,9 +62,8 @@ def check_cast(page, url):
 
     page.evaluate("document.getElementById('openAppMedia').click()")
     panel = page.locator("dialog.app-media[open]")
-    panel.locator("nav button").nth(3).click()
-    panel.locator("section button").click()
-    panel.get_by_text("请在同一台电脑", exact=False).wait_for()
+    panel.locator("footer button").click()
+    panel.get_by_text("等待投屏", exact=False).wait_for()
     receiver = app_cast._receiver
     ip = next(iter(receiver.addresses))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -95,29 +95,18 @@ def check_cast(page, url):
         raise AssertionError("No playback acknowledgement")
     invoke("Pause")
     page.wait_for_function("offlineVideo.paused")
+    invoke("Seek", "<Target>00:00:04</Target>")
+    page.wait_for_function("Math.abs(offlineVideo.currentTime-4)<0.5")
     invoke("Stop")
     page.wait_for_function("!onlinePlayback.current")
 
 
 def check(root):
-    index = root / "sorani-desktop/downloads/index.json"
-    index.parent.mkdir(parents=True)
-    tasks = []
-    for n in range(1, 4):
-        folder = root / str(100000000000 + n)
-        folder.mkdir()
-        file = folder / ("index.m3u8" if n == 2 else "video.mp4")
-        args = []
-        if n == 2:
-            (folder / "segments").mkdir()
-            args = ["-f", "hls", "-hls_segment_filename", str(folder / "segments/segment_%05d.ts")]
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10",
-                        "-t", "7", "-c:v", "libx264", "-g", "20", *args, str(file)], check=True)
-        if args:
-            file.write_text(file.read_text().replace("segment_", "segments/segment_"))
-        tasks.append(dict(title="Sample", videoId="1", episodeTitle=f"EP{n}", storageRoot=str(root),
-                          relativePath=str(file.relative_to(root)), status="completed" if n < 3 else "paused"))
-    index.write_text(json.dumps({"tasks": tasks}))
+    Handler.sample = root / "sample.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10",
+                    "-t", "12", "-c:v", "libx264", "-g", "20", str(Handler.sample)], check=True)
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(Handler.sample), "-c", "copy", "-hls_time", "20",
+                    "-hls_segment_filename", str(root / "sample%d.ts"), str(root / "sample.m3u8")], check=True)
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, sync_playwright() as pw:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{server.server_port}"
@@ -128,34 +117,47 @@ def check(root):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(base)
         page.wait_for_function("typeof state !== 'undefined' && state.settings?.kazumi_read_only")
-        rows = page.request.get(base + "/api/app-media/sorani").json()["items"]
-        assert len(rows) == 2
-        url = base + "/api/app-media/" + rows[0]["id"] + "/video.mp4"
-        assert page.request.get(url, headers={"Range": "bytes=1-5"}).status == 206
-        assert page.request.get(url + ".json").status == 404
-        for mode in range(3):
+        url = base + "/sample.mp4"
+        route = base + "/api/app-media/online"
+        assert page.request.post(route, data={"url":url}).status == 403
+        public = page.request.post(route, headers={"Origin":base}, data={"url":"https://example.org/test.m3u8"}).json()
+        assert public["format"] == "hls" and public["url"].startswith("/api/playback/stream/")
+        page.evaluate("""() => {
+          navigator.mediaDevices.getDisplayMedia = async () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 320; canvas.height = 180;
+            const stream = canvas.captureStream(20);
+            const track = window.testTrack = stream.getVideoTracks()[0];
+            track.getSettings = () => ({displaySurface:'window'});
+            const tick = setInterval(() => {
+              if (track.readyState==='ended') clearInterval(tick);
+              canvas.getContext('2d').fillRect(0,0,320,180);
+            }, 50);
+            return stream;
+          };
+        }""")
+        for mode, video_url in [(1, None), (2, url), (2, base + "/sample.m3u8"), (3, None)]:
             page.evaluate("""() => {
               state.progressAnime={id:123,name_cn:"Sample",episode_count:2,episodes:[]};
               document.getElementById("openAppMedia").click();
             }""")
             dialog = page.locator("dialog.app-media[open]")
             dialog.locator("nav button").nth(mode).click()
-            if mode == 1:
-                dialog.locator("input[type=file]").set_input_files(root / tasks[0]["relativePath"])
+            if mode == 3:
+                dialog.locator("input[type=file]").set_input_files(Handler.sample)
             if mode == 2:
-                dialog.locator("input[type=url]").fill(url)
+                dialog.locator("input[type=url]").fill(video_url)
             dialog.locator("footer button").click()
             page.wait_for_function("onlinePlayback.current?.ready && document.querySelector('video#offlineVideo').videoWidth===320")
             assert page.evaluate("danmakuView.episodeContext.file.episode_key") == "0:1"
-            if mode == 0:
+            if mode == 1 or video_url == url:
                 page.evaluate("""document.querySelector('[data-upscale="fast"]').click()""")
                 page.wait_for_function("!pcUpscaleStatus.textContent.includes('启动内置超分…')")
                 print(page.locator("#pcUpscaleStatus").text_content())
                 page.evaluate("""document.querySelector('[data-upscale="off"]').click()""")
-                page.evaluate("document.getElementById('pcNext').click()")
-                page.wait_for_function("onlinePlayback.current?.ready && onlinePlayback.current.episode.number===2")
-                assert page.evaluate("danmakuView.episodeContext.file.episode_key") == "0:2"
             page.evaluate("closeOfflinePlayer({reopenPicker:false})")
+            if mode == 1:
+                assert page.evaluate("testTrack.readyState==='ended' && !offlineVideo.srcObject")
         check_cast(page, url)
         assert not errors, errors
         browser.close()
@@ -163,6 +165,6 @@ def check(root):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, APPDATA=temp):
-        check(Path(temp))
-    print("App media playback OK")
+    with tempfile.TemporaryDirectory() as folder:
+        check(Path(folder))
+    print("App media OK")

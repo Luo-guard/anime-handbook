@@ -1,4 +1,5 @@
-"""Opt-in local DLNA handoff. No media proxy, outbound requests or persistent URLs."""
+"""Opt-in local DLNA handoff. Public streams reuse the protected player relay."""
+import ipaddress
 import secrets
 import socket
 import threading
@@ -12,6 +13,26 @@ DEVICE = "urn:schemas-upnp-org:device:MediaRenderer:1"
 GROUP = "239.255.255.250"
 LOCK = threading.Lock()
 _receiver = None
+
+
+def online_source(url):
+    """公网源复用播放器的受限转发。本机投屏中继只允许浏览器直接播放。"""
+    from . import playback_stream
+    from .playback_network import public_url
+    if not isinstance(url, str) or len(url) > 16384:
+        raise ValueError("请提供有效的视频直链")
+    parsed, _ = public_url(url)
+    kind = playback_stream.media_format(url) or "file"
+    try:
+        ip = ipaddress.ip_address(parsed.hostname)
+    except ValueError:
+        ip = None
+    if parsed.hostname == "localhost" or (ip and (ip.is_loopback or
+            str(ip) in socket.gethostbyname_ex(socket.gethostname())[2])):
+        return {"url": url, "format": kind}
+    if ip and not ip.is_global:
+        raise ValueError("仅支持本机投屏或公网视频直链")
+    return playback_stream.issue(url, kind)
 
 
 def clock(seconds):
@@ -35,8 +56,12 @@ class Transport(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != self.server.prefix + "/device.xml":
             return self.send_error(404)
-        self.xml(f'<root xmlns="urn:schemas-upnp-org:device-1-0"><device><deviceType>{DEVICE}</deviceType>'
+        self.xml('<root xmlns="urn:schemas-upnp-org:device-1-0">'
+                 '<specVersion><major>1</major><minor>0</minor></specVersion>'
+                 f'<device><deviceType>{DEVICE}</deviceType>'
+                 f'<manufacturer>Anime Handbook</manufacturer><modelName>Desktop</modelName><UDN>uuid:{self.server.prefix[1:]}</UDN>'
                  '<friendlyName>动漫手账 · 本机</friendlyName><serviceList><service>'
+                 '<serviceId>urn:upnp-org:serviceId:AVTransport</serviceId>'
                  f'<serviceType>{SERVICE}</serviceType><controlURL>{self.server.prefix}/control</controlURL>'
                  '</service></serviceList></device></root>')
 
@@ -88,7 +113,7 @@ class Receiver(ThreadingHTTPServer):
             super().__init__(("", 0), Transport)
         except OSError:
             self.udp.close()
-            raise ValueError("本机无法开启投屏发现，请检查网络或改用缓存播放") from None
+            raise ValueError("本机无法开启投屏发现，请检查网络或改用窗口模式") from None
 
     def verify_request(self, request, client_address):
         return client_address[0] in self.addresses and time.monotonic() < self.expires
@@ -103,8 +128,11 @@ class Receiver(ThreadingHTTPServer):
                 if peer[0] not in self.addresses or not data.startswith(b"M-SEARCH "):
                     continue
                 location = f"http://{peer[0]}:{self.server_port}{self.prefix}/device.xml"
-                reply = (f"HTTP/1.1 200 OK\r\nST: {DEVICE}\r\nLOCATION: {location}\r\n"
-                         f"USN: uuid:{self.prefix[1:]}::{DEVICE}\r\nCACHE-CONTROL: max-age=5\r\n\r\n")
+                st = next((line.partition(b":")[2].strip().decode("ascii", "ignore")
+                           for line in data.splitlines() if line.lower().startswith(b"st:")), "")
+                target = st if st in (SERVICE, "upnp:rootdevice") else DEVICE
+                reply = (f"HTTP/1.1 200 OK\r\nEXT:\r\nSERVER: Windows/10 UPnP/1.0 AnimeHandbook/1.0\r\nST: {target}\r\nLOCATION: {location}\r\n"
+                         f"USN: uuid:{self.prefix[1:]}::{target}\r\nCACHE-CONTROL: max-age=5\r\n\r\n")
                 self.udp.sendto(reply.encode(), peer)
         finally:
             self.udp.close()
@@ -115,7 +143,10 @@ class Receiver(ThreadingHTTPServer):
 
     def command(self, action, fields):
         if action == "GetTransportInfo":
-            return f"<CurrentTransportState>{self.state}</CurrentTransportState>"
+            return (f"<CurrentTransportState>{self.state}</CurrentTransportState>"
+                    "<CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>")
+        if action == "GetCurrentTransportActions":
+            return "<Actions>Play,Pause,Stop,Seek</Actions>"
         if action == "GetPositionInfo":
             return f"<RelTime>{clock(self.position)}</RelTime><TrackDuration>{clock(self.duration)}</TrackDuration>"
         if len(self.commands) >= 16:
@@ -123,14 +154,18 @@ class Receiver(ThreadingHTTPServer):
         if action == "SetAVTransportURI":
             url = fields["CurrentURI"]
             parsed = urlsplit(url)
-            if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or self.url:
+            if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None or (self.url and url != self.url):
                 raise ValueError
             self.url = url
         elif action == "Play" and self.url:
             self.commands.append(["play", self.url])
         elif action == "Seek":
-            h, m, s = map(int, fields["Target"].split(":"))
+            h, m, s = map(int, fields["Target"].split(".")[0].split(":"))
+            if min(h, m, s) < 0 or m >= 60 or s >= 60 or h > 999:
+                raise ValueError
             self.commands.append(["seek", h*3600 + m*60 + s])
+        elif action == "Stop" and not self.url:
+            return ""
         elif action in ("Pause", "Stop"):
             self.commands.append([action.lower()])
         else:

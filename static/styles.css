@@ -8524,10 +8524,15 @@ dialog.schedule-sub-menu { width: min(380px, 92vw); padding: 22px; }
 #settingsFollowPreferences, #libFollowPreferences { white-space: nowrap; }
 
 dialog.app-media { width: min(500px, 94vw); }
-.app-media nav { display:flex; padding:4px; background:var(--green-50); border-radius:14px; }
+.app-media nav { margin-top:16px; display:flex; padding:4px; background:var(--green-50); border-radius:14px; }
 .app-media nav button { flex:1; border:0; padding:10px 2px; background:transparent; color:var(--muted); border-radius:11px; cursor:pointer; font-weight:600; }
 .app-media nav button[aria-pressed=true] { background:var(--surface); color:var(--green-800); box-shadow:0 1px 4px #0001; }
-.app-media section { margin:20px 0; }
+.app-media section { margin:16px 0; padding:16px; background:var(--green-50); border-radius:14px; }
+.app-media section p { font-size:14px; line-height:1.7; color:var(--muted); margin:8px 0 0; }
+.app-media footer { justify-content:space-between; }
+.app-media output:not(:empty) { display:block; margin-top:12px; }
+#offlinePlayer.app-window-live :is(#pcProgress,#pcSpeed,#pcTime,#pcPlaylist,#pcPrev,#pcNext,#pcPlay,#pcVolume,#pcMute,#pcSkipForward) { display:none; }
+#offlinePlayer.app-window-live #pcStageTitle::after { content:" · 窗口画面 · 请在原软件控制播放"; }
 .app-media section :is(select,input) { width:100%; max-width:100%; }
 .app-media footer { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
 .app-media footer input[type=number] { width:84px; }
