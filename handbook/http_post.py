@@ -369,7 +369,9 @@ class PostRoutes:
                 status = body.get("status")
                 if type(status) is not int or status not in range(1, 6):
                     raise ValueError("收藏状态无效")
-                anime = self.database.change_collection_status(anime_id, status)
+                anime, cleanup = OfflineService(self.database).collection_change(
+                    anime_id, lambda: self.database.change_collection_status(anime_id, status)
+                )
                 if anime is None:
                     subject = self.sync.fetch_bgm(anime_id)
                     if int(subject.get("id") or 0) != anime_id:
@@ -379,7 +381,7 @@ class PostRoutes:
                         if anime.get("episode_count") is None:
                             rating=subject.get("rating") or {}
                             self.database.update_bgm_metadata(anime_id, episode_count=int(subject.get("total_episodes") or subject.get("eps") or 0), rating_score=rating.get("score"), rating_rank=rating.get("rank"), rating_total=rating.get("total"), rating_synced=True)
-                self.send_json({"ok": True, "anime": self.database.get_anime(anime_id), "animes": self.database.list_anime(), "stats": self.database.stats()})
+                self.send_json({"ok": True, "media_cleanup": cleanup, "anime": self.database.get_anime(anime_id), "animes": self.database.list_anime(), "stats": self.database.stats()})
             elif path == "/api/profiles/activate":
                 profile = _desktop().activate_profile(str(body.get("profile_id") or ""))
                 self._profile_snapshot = _desktop().service_snapshot()
@@ -523,10 +525,12 @@ class PostRoutes:
             ):
                 collection_id = int(path.split("/")[3])
                 anime_id = int(body.get("anime_id") or 0)
-                anime = self.database.add_to_custom_collection(collection_id, anime_id)
+                anime, cleanup = OfflineService(self.database).collection_change(
+                    anime_id, lambda: self.database.add_to_custom_collection(collection_id, anime_id)
+                )
                 self.send_json(
                     {
-                        "ok": True,
+                        "ok": True, "media_cleanup": cleanup,
                         "anime": anime,
                         "custom_collections": self.database.list_custom_collections(),
                         "stats": self.database.stats(),

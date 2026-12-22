@@ -44,6 +44,61 @@ class LibraryTest(unittest.TestCase):
         if resume:
             self.service.store.set_resume(anime_id, key, resume)
 
+    def _move(self, status):
+        return self.service.collection_change(7, lambda: self.db.change_collection_status(7, status))[1]
+
+    def test_cleanup_opt_in_and_exact_pairs(self):
+        self._make_anime(7, "甲", watched=["0:1"])
+        self._make_file(7, "0:1", "a.mp4")
+        self.assertIsNone(self._move(4))
+        for invalid in ({"cleanup_enabled": True}, {"cleanup_enabled": "false", "cleanup_moves": "1>4"},
+                        {"cleanup_enabled": True, "cleanup_moves": "1>4,3>3"}):
+            self.assertFalse(offline_config.normalize(invalid)["cleanup_enabled"])
+        offline_config.save_settings(self.root, {"cleanup_enabled": True, "cleanup_moves": "1>3,3>4"})
+        self.assertIsNone(self._move(4))
+        self.assertIsNone(self._move(3))
+        self.assertTrue((self.media / "a.mp4").exists())
+        self.assertEqual(self._move(4)["deleted"], 1)
+        self.assertFalse((self.media / "a.mp4").exists())
+        self.assertEqual(self.service.store.follow_excluded(7), {"0:1"})
+        self.assertEqual(self.db.get_anime(7)["watched_episodes"], ["0:1"])
+
+    def test_cleanup_mapped_folder_and_protected_files(self):
+        for id_ in (7, 8):
+            self._make_anime(id_, "番", watched=[])
+        for n, name in enumerate(["shared.mp4", "../outside.mp4", "keep.srt", "video.mkv"], 1):
+            self._make_file(7, f"0:{n}", name)
+        self._make_file(8, "0:1", "shared.mp4")
+        self._make_file(8, "0:2", "other.mp4")
+        offline_config.save_settings(self.root, {"cleanup_enabled": True, "cleanup_moves": "1>4"})
+        folder = self.db.create_custom_collection("已完结", 4)
+        _, result = self.service.collection_change(7, lambda: self.db.add_to_custom_collection(folder["id"], 7))
+        self.assertEqual(result, {"deleted": 1, "skipped": 3, "failed": 0})
+        self.assertTrue((self.root / "outside.mp4").exists())
+        self.assertEqual({p.name for p in self.media.iterdir()}, {"keep.srt", "shared.mp4", "other.mp4"})
+
+    def test_cleanup_leaves_active_jobs_and_settles_ready(self):
+        self._make_anime(7, "甲", watched=[])
+        store = self.service.store
+        for n, status in enumerate(("downloading", "ready"), 1):
+            job = store.create_job(anime_id=7, episode_key=f"0:{n}", status=status)
+            self._make_file(7, f"0:{n}", f"{n}.mp4", media_id=job["id"])
+        offline_config.save_settings(self.root, {"cleanup_enabled": True, "cleanup_moves": "1>4"})
+        self.assertEqual(self._move(4), {"deleted": 1, "skipped": 1, "failed": 0})
+        self.assertEqual([item["status"] for item in store.jobs_for_anime(7)], ["downloading"])
+        self.assertTrue((self.media / "1.mp4").exists())
+
+    def test_cleanup_locked_video_keeps_record(self):
+        from unittest.mock import patch
+        self._make_anime(7, "甲", watched=[])
+        self._make_file(7, "0:1", "locked.mp4")
+        offline_config.save_settings(self.root, {"cleanup_enabled": True, "cleanup_moves": "1>4"})
+        with patch.object(Path, "unlink", side_effect=PermissionError()):
+            self.assertEqual(self._move(4)["failed"], 1)
+        self.assertTrue(self.service.store.file_for(7, "0:1"))
+        self.assertEqual(self.service.store.follow_excluded(7), set())
+        self.assertEqual(self.db.get_anime(7)["collection_type"], 4)
+
     def test_groups_files_and_counts(self):
         self._make_anime(1, "测试番A", watched=["0:1"])
         self._make_file(1, "0:1", "a1.mp4", resume=60_000, duration=100_000)

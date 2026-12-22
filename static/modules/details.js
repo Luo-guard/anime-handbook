@@ -1007,7 +1007,7 @@ async function updateCustomMembership(collectionId, checked) {
     const mapped = Number(result.anime?.mapped_category) || 0;
     if (checked && mapped) {
       toast(
-        `已加入自定义收藏夹，并同步到 Kazumi「${typeof customCollectionCategoryName === "function" ? customCollectionCategoryName(mapped) : "收藏夹"}」`,
+        `已加入自定义收藏夹，并同步到 Kazumi「${typeof customCollectionCategoryName === "function" ? customCollectionCategoryName(mapped) : "收藏夹"}」` + collectionCleanupNotice(result),
       );
     } else if (checked) {
       toast("已加入自定义收藏夹");

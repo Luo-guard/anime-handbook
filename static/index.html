@@ -12,7 +12,7 @@
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261220-app" />
+    <link rel="stylesheet" href="/styles.css?v=20261222-cleanup" />
   </head>
   <body>
     <div class="app-shell">
@@ -1795,6 +1795,20 @@
               <span class="switch-row compact"><input type="checkbox" id="offlineSeedAfter" /><span class="switch"></span></span>
             </label>
 
+            <h3 class="settings-subsection-title">自动清理</h3>
+            <div class="offline-field-row offline-cleanup">
+              <label class="offline-switch">
+                <span><strong>移动收藏时删除本番视频</strong><small>仅在本机手动切换到指定分类时，永久删除这部番已入库的视频。保留字幕、观看记录和订阅。保存设置和云端同步不会清理。</small></span>
+                <span class="switch-row compact"><input type="checkbox" id="offlineCleanupEnabled" aria-controls="offlineCleanupRules" /><span class="switch"></span></span>
+              </label>
+              <input type="hidden" id="offlineCleanupMoves" value="1&gt;4" />
+              <div id="offlineCleanupRules" hidden>
+                <p>左侧选原分类，上方选目标分类。勾选交叉处，可多选。</p>
+                <table aria-label="触发视频清理的收藏移动方式"></table>
+                <output aria-live="polite"></output>
+              </div>
+            </div>
+
             <h3 class="settings-subsection-title">订阅</h3>
             <div class="offline-field offline-choice">
               <span><strong>单番下载设置</strong><small>按订阅分别设置字幕组、画质、下载器、换源和通知。每部番的偏好单独保存。</small></span>
@@ -2320,7 +2334,7 @@
     <script src="/modules/video-links.js?v=20261111-playback-history" defer></script>
     <script src="/modules/rules-menu.js?v=20261111-playback-history" defer></script>
     <script src="/modules/episode-gesture.js?v=20261218-order" defer></script>
-    <script src="/modules/details.js?v=20261119-date-only-airing" defer></script>
+    <script src="/modules/details.js?v=20261222-cleanup" defer></script>
     <script src="/modules/detail-wallpapers.js?v=20261116-detail-wallpapers" defer></script>
     <script src="/modules/records.js?v=20261120-share-preview" defer></script>
     <script src="/modules/record-share.js?v=20261120-record-share" defer></script>
@@ -2335,11 +2349,11 @@
     <script src="/modules/keyboard.js?v=20261210-quick-record-pin" defer></script>
     <script src="/modules/desktop-control.js?v=20261025-shutdown-settings" defer></script>
     <script src="/modules/toolbar-buttons.js?v=20261111-playback-history" defer></script>
-    <script src="/modules/collection-edit.js?v=20261118-import-resume" defer></script>
+    <script src="/modules/collection-edit.js?v=20261222-cleanup" defer></script>
     <script src="/modules/collection-search-history.js?v=20261118" defer></script>
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
     <script src="/modules/danmaku.js?v=20261218-dm-sources" defer></script>
-    <script src="/modules/offline.js?v=20261220-retry" defer></script>
+    <script src="/modules/offline.js?v=20261222-cleanup" defer></script>
     <script src="/modules/online-playback.js?v=20261220-app" defer></script>
     <script src="/modules/library-view.js?v=20261220-retry" defer></script>
     <script src="/app.js?v=20261212-perf1" defer></script>

@@ -146,6 +146,24 @@ function updateCollectionSearchBadges() {
     cover?.append(node);
   });
 }
+function collectionCleanupNotice(result) {
+  const info = result.media_cleanup;
+  if (!info) return "";
+  if (info.unavailable) return "，未能读取媒体库，请检查视频";
+  if (info.deleted && typeof librarySidebar !== "undefined") {
+    librarySidebar.loadedAt = 0;
+    if (librarySidebar.detail?.animeId === result.anime?.id) refreshLibraryDetail();
+  }
+  if (info.deleted && typeof offlineView !== "undefined" && offlineView.animeId === result.anime.id) {
+    refreshOfflineLocal();
+  } else if (info.deleted && typeof syncEpisodeDownloadMarks === "function") {
+    syncEpisodeDownloadMarks(result.anime.id);
+  }
+  return (info.deleted ? `，已删除 ${info.deleted} 集视频` : "") +
+    (info.skipped ? `，跳过 ${info.skipped} 集，请检查媒体库` : "") +
+    (info.failed ? `，${info.failed} 集清理失败，请检查文件占用或权限` : "");
+}
+
 async function changeCollectionStatus(id, status, source = null) {
   const result = await api("/api/collection-status", { method: "POST", body: JSON.stringify({ anime_id: Number(id), status: Number(status) }) });
   commitAnimes(result.animes, { render: false });
@@ -161,7 +179,7 @@ async function changeCollectionStatus(id, status, source = null) {
   syncCollectControls(id, result.anime?.collection_type ?? status);
   updateCollectionSearchBadges();
   closeCollectMenus();
-  toast(window.handbookOnline ? "收藏已更新" : "收藏已更新，已加入 Kazumi 待写回队列");
+  toast((window.handbookOnline ? "收藏已更新" : "收藏已更新，已加入 Kazumi 待写回队列") + collectionCleanupNotice(result));
   document.dispatchEvent(new CustomEvent("collection-status-changed", { detail: { animeId: Number(id), status: Number(status), source } }));
   maybeAutoOpenOffline(Number(id), Number(status));
   return result.anime;

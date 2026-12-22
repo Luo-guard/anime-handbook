@@ -2146,6 +2146,8 @@ async function savePlaybackTlsSettings() {
 }
 
 const OFFLINE_EDIT_FIELDS = {
+  cleanup_enabled: ["offlineCleanupEnabled", false],
+  cleanup_moves: ["offlineCleanupMoves", "1>4"],
   follow_mode: ["offlineFollowMode", "new"],
   follow_retries: ["offlineFollowRetries", 3],
   // 网站资源下载的并发（设置 › 媒体库）：和目录一起走「保存媒体库设置」。
@@ -2181,9 +2183,37 @@ function offlineScreenshotExample(template) {
   return `示例 ${name.slice(0, 120) || "截图"}.png`;
 }
 
+function renderCleanupRules(draft) {
+  const panel = $("#offlineCleanupRules");
+  panel.hidden = !draft.cleanup_enabled;
+  if (panel.hidden) return;
+  const names = ["在看", "想看", "搁置", "看过", "抛弃"];
+  const table = $("table", panel);
+  if (!table.rows.length) {
+    table.innerHTML = `<thead><tr><th>从 ↓ 到 →</th>${names.map(name => `<th scope="col">${name}</th>`).join("")}</tr></thead>
+      <tbody>${names.map((from, i) => `<tr><th scope="row">${from}</th>${names.map((to, j) =>
+        i === j ? "<td>—</td>" : `<td><label title="${from} → ${to}"><input type="checkbox" aria-label="从${from}移到${to}" value="${i + 1}>${j + 1}"></label></td>`
+      ).join("")}</tr>`).join("")}</tbody>`;
+    table.addEventListener("change", () => {
+      $("#offlineCleanupMoves").value = [...table.querySelectorAll("input:checked")].map(box => box.value).join(",");
+      renderOfflineSettingsDraft();
+    });
+  }
+  const moves = new Set(draft.cleanup_moves.split(",").filter(Boolean));
+  for (const box of table.querySelectorAll("input")) {
+    box.checked = moves.has(box.value);
+    box.disabled = offlineSettingsBusy || $("#offlineCleanupEnabled").disabled;
+  }
+  $("output", panel).textContent = names.map((from, i) => {
+    const targets = names.filter((_, j) => moves.has(`${i + 1}>${j + 1}`));
+    return targets.length ? `${from} → ${targets.join("、")}` : "";
+  }).filter(Boolean).join("　 /　 ") || "请至少勾选一种移动方式";
+}
+
 function renderOfflineSettingsDraft() {
   if (!offlineSavedSettings) return;
   const draft = readOfflineSettingsDraft();
+  renderCleanupRules(draft);
   const changes = Object.keys(draft).filter(key => draft[key] !== offlineSavedSettings[key]);
   $$("[data-offline-value]").forEach(row => {
     const key = row.dataset.offlineValue;
@@ -2260,6 +2290,14 @@ async function loadOfflineSettings() {
 async function saveOfflineSettings() {
   if (offlineSettingsBusy || !offlineSavedSettings) return;
   const draft = readOfflineSettingsDraft();
+  if (draft.cleanup_enabled && !draft.cleanup_moves) {
+    showSettingsSection("offline", "#offlineCleanupRules");
+    toast("请至少勾选一种触发清理的移动方式", "error");
+    return;
+  }
+  if (draft.cleanup_enabled && (!offlineSavedSettings.cleanup_enabled ||
+      draft.cleanup_moves !== offlineSavedSettings.cleanup_moves) &&
+      !confirm(`以下移动会永久删除本番已入库的视频，不进回收站，移动时不再询问。包含映射到这些分类的自定义收藏夹。\n\n${$("#offlineCleanupRules output").textContent}\n\n确认保存？`)) return;
   if (draft.follow_mode === "season" && offlineSavedSettings.follow_mode !== "season" &&
       !confirm("整季补集会对所有启用的订阅补下载历史集，可能占用较多流量和磁盘空间。升级前的删除记录无法识别，确认开启？")) return;
   const invalid = [

@@ -2178,6 +2178,67 @@ class OfflineService:
 
     # ---- 删除 ---------------------------------------------------------
 
+    def collection_change(self, anime_id: int, change):
+        """只由本机手动分类入口调用。先提交收藏，再逐集清理。"""
+        config = self.config()
+        if not config["cleanup_enabled"]:
+            return change(), None
+        with self.db.transaction(), self.db.connect() as db:
+            previous = db.execute(
+                "SELECT collection_type FROM anime WHERE id=? AND active=1", (anime_id,)
+            ).fetchone()
+            anime = change()
+        target = (anime or {}).get("collection_type")
+        if not previous or f"{previous[0]}>{target}" not in config["cleanup_moves"].split(","):
+            return anime, None
+
+        result = {"deleted": 0, "skipped": 0, "failed": 0}
+        try:
+            paths = offline_config.resolved(config)
+            root = Path(paths["media_root"])
+            incoming = Path(paths["download_root"]).resolve()
+            rows = self.store.files_for_anime(anime_id)
+        except Exception:
+            return anime, {"unavailable": True}
+        for row in rows:
+            try:
+                with self.db.transaction(), self.db.connect() as db:
+                    removed = self._cleanup_video(db, row, target, root, incoming)
+                result["deleted" if removed else "skipped"] += 1
+            except Exception:
+                # 文件被占用等情况回滚这一集的库记录，不阻止其他集。
+                result["failed"] += 1
+        return anime, result
+
+    def _cleanup_video(self, db, row, target, root, incoming):
+        anime_id, key = row["anime_id"], row["episode_key"]
+        source = Path(row["file_path"])
+        if (not root.is_absolute() or root == Path(root.anchor)
+                or not source.is_absolute() or source.suffix.lower() not in media_tools.VIDEO_SUFFIXES
+                or not source.is_relative_to(root) or source.is_relative_to(incoming)
+                or source.resolve(strict=True) != source or not source.is_file()):
+            return False
+        if row["file_size"] and source.stat().st_size != row["file_size"]:
+            return False
+        # 清理期间可能已切换分类、重新归档，或其它集共用同一个文件。
+        if not db.execute("SELECT 1 FROM anime WHERE id=? AND active=1 AND collection_type=?",
+                          (anime_id, target)).fetchone():
+            return False
+        if self.store.file_for(anime_id, key) != row:
+            return False
+        if db.execute("SELECT 1 FROM local_files WHERE file_path=? COLLATE NOCASE "
+                      "AND (anime_id<>? OR episode_key<>?)",
+                      (row["file_path"], anime_id, key)).fetchone():
+            return False
+        media_id = int(row.get("media_id") or 0)
+        job = self.store.job(media_id) if media_id else None
+        if job and job["status"] != "ready":
+            return False
+        self.store.delete_file(anime_id, key, exclude=True)
+        self._settle_job_after_removal(media_id)
+        source.unlink()
+        return True
+
     def delete_episode_file(self, anime_id: int, episode_key: str) -> dict[str, Any]:
         """直接删掉硬盘上的文件并清记录（不进回收站，删了就没了）。"""
         row = self.store.file_for(int(anime_id), str(episode_key or ""))

@@ -33,6 +33,8 @@ DEFAULTS: dict[str, Any] = {
     "qb_category": DEFAULT_CATEGORY,
     "seed_after_done": True,
     "auto_follow": False,
+    "cleanup_enabled": False,
+    "cleanup_moves": "1>4",
     "follow_mode": "new",
     "follow_retries": 3,
     "playback_tls": "sites",
@@ -137,6 +139,13 @@ def normalize(document: Any) -> dict[str, Any]:
         except (TypeError, ValueError):
             number = int(DEFAULTS[key])
         result[key] = max(low, min(high, number))
+    # 自动删除必须明确开启，损坏或缺失的规则不能退回默认规则执行。
+    raw = source.get("cleanup_moves")
+    moves = set(raw.split(",")) if isinstance(raw, str) and raw else set()
+    allowed = {f"{a}>{b}" for a in range(1, 6) for b in range(1, 6) if a != b}
+    valid = bool(moves) and moves <= allowed
+    result["cleanup_enabled"] = source.get("cleanup_enabled") is True and valid
+    result["cleanup_moves"] = ",".join(sorted(moves)) if valid else DEFAULTS["cleanup_moves"]
     if not result["qb_host"]:
         result["qb_host"] = DEFAULT_QB_HOST
     if not result["qb_category"]:
@@ -222,6 +231,8 @@ def save_settings(asset_root: Path, document: Any) -> dict[str, Any]:
         for key in submitted:
             if key in DEFAULTS:
                 config[key] = submitted[key]
+        if config["cleanup_enabled"] and not normalize(config)["cleanup_enabled"]:
+            raise ValueError("请至少选择一条有效的自动清理规则")
         return save(asset_root, config)
 
 

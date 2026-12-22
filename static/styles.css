@@ -4983,6 +4983,29 @@ dialog.modal.collect-search-modal { width: min(880px, calc(100vw - 28px)); max-h
   gap: 12px;
 }
 #settingsModal .offline-choice select { width: auto; max-width: 100%; }
+#settingsModal .offline-field-row.offline-cleanup { display: block; padding: 0; }
+#settingsModal .offline-cleanup .offline-switch { border-top: 0; }
+#offlineCleanupRules {
+  margin: 0 16px 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+#offlineCleanupRules p { margin: 0 0 10px; }
+#offlineCleanupRules table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  text-align: center;
+}
+#offlineCleanupRules th { padding: 8px 0; background: var(--accent-soft); color: var(--accent-deep); }
+#offlineCleanupRules td { padding: 0; border-top: 1px solid var(--line); }
+#offlineCleanupRules label { display: grid; place-items: center; min-height: 36px; cursor: pointer; }
+#offlineCleanupRules label:hover, #offlineCleanupRules label:has(:checked) { background: var(--accent-soft); }
+#offlineCleanupRules input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+#offlineCleanupRules output { display: block; margin-top: 10px; color: var(--accent-deep); font-weight: 600; }
 #settingsModal .offline-switch { cursor: pointer; }
 #settingsModal .settings-subsection-title + .offline-switch { border-top: 0; }
 #settingsModal .offline-field-row {
