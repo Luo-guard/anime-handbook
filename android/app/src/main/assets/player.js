@@ -796,7 +796,11 @@
     signal?.addEventListener("abort",abort,{once:true});
     pending.set(id,(text,error) => {
       signal?.removeEventListener("abort",abort);
-      resolve({ok:!error,json:async () => ({text,error})});
+      resolve({ok:!error,json:async () => {
+        if (error || !JSON.parse(options.body).video_url) return {text,error};
+        const provider = text.startsWith("[") ? "巴哈姆特动画疯" : "哔哩哔哩";
+        return {ok:true, provider, items:dmParseText(text)};
+      }});
     });
     host.requestDanmaku(id,options.body);
   });

@@ -309,6 +309,7 @@ final class MobilePlayerHost extends WebChromeClient {
 
   private String danmaku(String raw) throws Exception {
     JSONObject query = new JSONObject(raw);
+    if (query.has("video_url")) return VideoDanmaku.fetch(query.getString("video_url"), VideoDanmaku::request);
     URI base = https(query.getString("base"));
     String path = query.getString("path");
     if (!path.matches("/api/v2/(search/episodes|bangumi/(bgmtv/)?\\d+|comment/[^/?#]+)(\\?[^#]*)?")

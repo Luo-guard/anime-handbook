@@ -497,6 +497,8 @@ async function dmLoadFor(file, animeName, animeId, onlineKey = "") {
   document.getElementById("dmLinkForm")?.reset();
   const supplement = document.getElementById("dmSupplement");
   if (supplement) supplement.open = false;
+  const linkStatus = document.getElementById("dmLinkStatus");
+  if (linkStatus) linkStatus.textContent = "";
   document.getElementById("dmQuery").value = danmakuView.animeName;
   document.getElementById("dmMatchRow").classList.add("hidden");
   document.getElementById("dmMatch").replaceChildren();
@@ -784,11 +786,16 @@ async function dmAddVideoSource() {
   const input = document.getElementById("dmLink");
   const video_url = input.value.trim();
   if (!video_url || document.getElementById("dmAddLink").disabled) return;
+  const status = document.getElementById("dmLinkStatus");
+  const report = message => {
+    if (status) status.textContent = message;
+    dmSetNote(message);
+  };
   const version = dmLoadVersion;
   dmSetOnlineBusy(true);
-  dmSetNote("正在读取单集弹幕…");
+  report("正在读取单集弹幕…");
   try {
-    const response = await fetch("/api/danmaku/proxy", {
+    const response = await (window.handbookDanmakuRequest || fetch)("/api/danmaku/proxy", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ video_url }), signal: dmEpisodeLoad?.signal,
     });
@@ -805,15 +812,15 @@ async function dmAddVideoSource() {
       seen.add(key);
       return true;
     });
-    if (!additions.length) return dmSetNote(result.provider + " 没有可新增的弹幕，已保留原有内容。");
+    if (!additions.length) return report(result.provider + " 没有可新增的弹幕，已保留原有内容。");
     danmakuView.items = danmakuView.items.concat(additions).sort((a, b) => a.time - b.time);
     danmakuView.extraSources.add(result.provider);
     if (!danmakuView.source) danmakuView.source = "supplement";
     dmAssignLanes();
     input.value = "";
-    dmSetNote(result.provider + " 已补充 " + additions.length + " 条弹幕。");
+    report(result.provider + " 已补充 " + additions.length + " 条弹幕。");
   } catch (error) {
-    if (version === dmLoadVersion) dmSetNote("补充失败，原有弹幕已保留。" + error.message);
+    if (version === dmLoadVersion) report("补充失败，原有弹幕已保留。" + error.message);
   } finally {
     if (version === dmLoadVersion) dmSetOnlineBusy(false);
   }
@@ -861,8 +868,6 @@ function initDanmaku() {
     dmImportFile(event.target.files?.[0]);
     event.target.value = "";
   });
-  const supplement = document.getElementById("dmSupplement");
-  if (supplement && window.handbookDanmakuRequest) supplement.hidden = true;
   document.getElementById("dmLinkForm")?.addEventListener("submit", event => {
     event.preventDefault();
     dmAddVideoSource();
