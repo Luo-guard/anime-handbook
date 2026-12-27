@@ -231,6 +231,9 @@
     e.preventDefault();
     list(matches);
   });
-  window.handbookScenes = {prepare,configure,fromImage,get enabled(){return mode !== "off";},get separate(){return mode === "separate";}};
+  window.handbookScenes = {
+    episodeItems: id => items.filter(s => s.anime_id === Number(id)),
+    showEpisode: (id,key) => list(s => s.anime_id === Number(id) && s.episode_key === key),
+    prepare,configure,fromImage,get enabled(){return mode !== "off";},get separate(){return mode === "separate";}};
   // The existing media settings request supplies the initial mode.
 })();

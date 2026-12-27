@@ -668,6 +668,7 @@ function switchDetailTab(tab) {
     document.getElementById(button.getAttribute("aria-controls")).classList.toggle("hidden", !active);
   });
   if (tab === "records") loadDetailRecords();
+  if (tab === "feelings") window.feelings?.open();
 }
 
 function renderCharacters(characters, animeId) {
@@ -1313,6 +1314,7 @@ function renderEpisodeGrid() {
   updateDetailRecordActions();
   refreshDetailHeader();
   // 标注气泡仍按格子绑定；所有点击/长按/右键交给 episode-gesture.js 的委托，
+  window.feelings?.paint();
   // 扇区格数与绑定表都由设置驱动，这里不再散着写事件。
   $$(".episode-cell", $("#progressModal")).forEach((button) => {
     const annotations = visibleEpisodeAnnotations(String(button.dataset.episodeKey));
@@ -1473,6 +1475,7 @@ async function createEpisodeQuickRecord(episode, action) {
       </footer>
     </form>`;
   const field = dialog.querySelector("#episodeRecordContent");
+  if (action === "score") window.feelings?.attach(field);
   const error = dialog.querySelector(".episode-record-error");
   const form = dialog.querySelector("form");
   const submit = form.querySelector('button[type="submit"]');
@@ -1561,9 +1564,11 @@ async function createEpisodeQuickRecord(episode, action) {
     try {
       await renderTimeline();
       await refreshEpisodeRecordAnnotations(anime.id);
+      if (state.progressAnime?.id === anime.id && state.settings.detail_records_tab !== false) loadDetailRecords(true);
       if (state.progressAnime?.id === anime.id && detailCommentTypes().includes(definition.id === "oped" ? "other" : definition.id)) {
         await renderAnimeComments(anime.id);
       }
+      if (state.progressAnime?.id === anime.id && $("#feelingsTab")?.classList.contains("active")) window.feelings?.open();
       toast(`${definition.label}已写入时间线`);
     } catch (refreshError) {
       toast(`记录已保存，刷新显示失败：${refreshError.message}`, "error");

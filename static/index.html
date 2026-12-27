@@ -13,6 +13,7 @@
       }
     </script>
     <link rel="stylesheet" href="/styles.css?v=20261227-scenes" />
+    <link rel="stylesheet" href="/feelings.css?v=1" />
   </head>
   <body>
     <div class="app-shell">
@@ -648,6 +649,7 @@
                 </span>
               </span>
               <button type="button" class="pc-btn" id="pcSkipForward" title="快进 80 秒（长按修改秒数）" aria-label="快进 80 秒（长按修改秒数）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/><text id="pcSkipGlyphText" x="11.3" y="16.4" text-anchor="middle" font-size="7" font-weight="700" fill="currentColor" stroke="none">80</text></svg></button>
+              <button type="button" class="pc-btn" id="pcFeel" title="本集评分（R）" aria-label="本集评分"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2 15 8.5 22 10 17 15 18 22 12 18.5 6 22 7 15 2 10 9 8.5Z"/></svg></button>
               <button type="button" class="pc-btn" id="pcScene" hidden title="收藏名场面 · 长按写感想 · 右键查看本集" aria-label="收藏名场面"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
               <button type="button" class="pc-btn" id="pcScreenshot" aria-label="截图" title="截图（S）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
             </span>
@@ -906,6 +908,7 @@
           <button type="button" class="detail-tab" id="sceneAnime" hidden>名场面</button>
           <button type="button" class="detail-tab active" data-detail-tab="overview" id="overviewDetailTab" role="tab" aria-selected="true" aria-controls="overviewDetailPanel">概览</button>
           <button type="button" class="detail-tab" data-detail-tab="characters" id="charactersDetailTab" role="tab" aria-selected="false" aria-controls="charactersDetailPanel">人物</button>
+          <button type="button" class="detail-tab" data-detail-tab="feelings" id="feelingsTab" role="tab" aria-selected="false" aria-controls="feelingsPanel" tabindex="-1">观感</button>
           <button type="button" class="detail-tab" data-detail-tab="records" id="recordsDetailTab" role="tab" aria-selected="false" aria-controls="recordsDetailPanel" tabindex="-1">记录<span class="detail-tab-count hidden" id="recordsDetailCount"></span></button>
           <button type="button" class="detail-tab hidden" data-detail-tab="comments" id="commentsDetailTab" role="tab" aria-selected="false" aria-controls="commentsDetailPanel" tabindex="-1">评论</button>
         </div>
@@ -940,6 +943,7 @@
           <div class="character-grid" id="characterGrid"></div>
           <div class="empty-state hidden" id="charactersEmpty"><p>点击人物分栏后加载角色资料。</p></div>
         </section>
+        <section class="detail-panel hidden feel" id="feelingsPanel" role="tabpanel" aria-labelledby="feelingsTab"></section>
         <section class="detail-panel hidden" id="recordsDetailPanel" role="tabpanel" aria-labelledby="recordsDetailTab"></section>
         <section class="detail-panel hidden" id="commentsDetailPanel" role="tabpanel" aria-labelledby="commentsDetailTab"></section>
         <div class="modal-actions" id="detailRecordFooter">
@@ -1328,6 +1332,14 @@
                 </div>
                 <p class="eg-layout-status" id="episodeGestureLayoutStatus" role="status"></p>
               </div>
+            </div>
+          </div>
+          <div class="setting-row stacked">
+            <span><strong>单集观感</strong><small>偏好在本机浏览器立即生效。详情页「观感」可补评分和自定义五档名称。</small></span>
+            <div class="eg-entry-grid">
+              <label>评分方式 <select id="feelScale"><option value="five">五档观感</option><option value="ten">十分制</option><option value="stars">五星制</option><option value="custom">自定义五档</option></select></label>
+              <label class="switch-row compact"><input type="checkbox" id="feelPrompt"><span class="switch"></span><span>片尾 30 秒提示评分</span></label>
+              <label class="switch-row compact"><input type="checkbox" id="feelColors"><span class="switch"></span><span>集数格显示观感颜色</span></label>
             </div>
           </div>
           <div class="setting-row stacked">
@@ -2342,7 +2354,8 @@
     <script src="/modules/video-links.js?v=20261111-playback-history" defer></script>
     <script src="/modules/rules-menu.js?v=20261111-playback-history" defer></script>
     <script src="/modules/episode-gesture.js?v=20261218-order" defer></script>
-    <script src="/modules/details.js?v=20261222-cleanup" defer></script>
+    <script src="/modules/feelings.js?v=1" defer></script>
+    <script src="/modules/details.js?v=20261227-feel" defer></script>
     <script src="/modules/detail-wallpapers.js?v=20261116-detail-wallpapers" defer></script>
     <script src="/modules/records.js?v=20261120-share-preview" defer></script>
     <script src="/modules/record-share.js?v=20261120-record-share" defer></script>
@@ -2362,7 +2375,7 @@
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
     <script src="/modules/danmaku.js?v=20261218-dm-sources" defer></script>
     <script src="/modules/offline.js?v=20261222-scenes" defer></script>
-    <script src="/modules/scenes.js?v=2" defer></script>
+    <script src="/modules/scenes.js?v=3" defer></script>
     <script src="/modules/online-playback.js?v=20261222-scenes" defer></script>
     <script src="/modules/library-view.js?v=20261227-scenes" defer></script>
     <script src="/app.js?v=20261212-perf1" defer></script>

@@ -1,0 +1,40 @@
+.detail-tabs:has(#feelingsTab) {flex-wrap:wrap;row-gap:0}
+.feel {min-width:0;color:var(--ink);text-align:left;font-size:14px}
+.feel-bar,.feel-options,.feel-band {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.feel-bar strong,.feel-bar b {margin-right:auto}
+.feel-bar span {flex:1 1 110px;overflow-wrap:anywhere}
+.feel :is(select,button,textarea) {border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);padding:7px 10px;font:inherit}
+.feel :is(button,select,summary,[data-go]) {cursor:pointer}
+.feel button:hover {border-color:var(--tone,var(--accent));color:var(--tone,var(--accent))}
+.feel-stats {display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));background:var(--accent-soft);border-radius:16px;margin:16px 0 6px;padding:14px;gap:12px}
+.feel-stats strong {display:block;color:var(--accent-deep);font-size:20px;overflow-wrap:anywhere}
+.feel small,.feel-tip,.feel details {color:var(--muted);font-size:13px}
+.feel-chart {overflow:auto;max-width:100%;background:var(--surface);border-radius:12px}
+.feel-chart svg {display:block;margin:auto;max-width:none}
+.feel-chart text {fill:var(--ink);text-anchor:middle;font-size:12px}
+.feel-chart g:hover rect {fill:var(--accent);opacity:.09}
+.feel-band {padding:14px}
+.feel-band button,.feel-options button {border-color:color-mix(in srgb,var(--tone) 34%,transparent);background:color-mix(in srgb,var(--tone) 9%,var(--surface));font-weight:600}
+.feel-band button {box-shadow:inset 0 -5px var(--tone);min-width:40px}
+.feel-options {margin:10px 0}
+.feel-options button {flex:1 0 auto}
+.feel-options button[aria-pressed=true] {background:color-mix(in srgb,var(--tone) 82%,black);color:white}
+.feel-list article {border-top:1px solid var(--line);margin-top:12px;padding-top:12px;overflow-wrap:anywhere}
+.feel-list p {white-space:pre-wrap;margin:8px 0}
+.feel-pop {position:absolute;z-index:500;right:16px;top:64px;width:min(420px,calc(100% - 32px));max-height:70%;overflow:auto;background:var(--surface);border-radius:18px;box-shadow:0 12px 40px #0004;padding:18px;pointer-events:auto}
+.feel-pop textarea {width:100%;margin:6px 0}
+.feel-pop [hidden]{display:none!important}
+
+.episode-cell[style*="--feel-tone"] {background-image:linear-gradient(var(--feel-tone),var(--feel-tone));background-size:60% 3px;background-position:center bottom;background-repeat:no-repeat}
+.feel [data-go]:focus-visible {outline:2px solid var(--accent)}
+
+#feelingsPanel {container-type:inline-size;padding-top:8px}
+.feel-chart svg {stroke:none}
+.feel-chart circle {stroke:var(--surface);stroke-width:1.5}
+.feel-chart g[stroke-dasharray] {stroke:var(--accent)}
+.feel-chart g[pointer-events] circle {stroke:var(--accent)}
+@media(max-height:800px){
+  #progressModal.is-height-fixed:has(#feelingsTab.active) {height:min(94vh,850px)!important}
+  #feelingsPanel .feel-stats {margin:6px 0;padding:7px 12px}
+  #feelingsPanel .feel-chart svg {height:162px}
+}
