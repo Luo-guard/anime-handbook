@@ -8557,4 +8557,5 @@ dialog.app-media { width: min(500px, 94vw); }
 .scene-dialog small {display:block;color:var(--muted)}
 .scene-dialog button,#sceneLibrary {background:var(--accent-soft);color:var(--accent-deep);border:none;padding:8px 14px;border-radius:12px;margin:3px;cursor:pointer}
 .scene-dialog button:hover,.scene-dialog .primary-button {background:var(--accent);color:white}
-.scene-dialog :is(input,textarea) {width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+#libSceneAdd[hidden] {display:none!important}
+.scene-dialog :is(input,textarea,select) {width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}

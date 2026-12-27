@@ -78,7 +78,7 @@
   async function save(data) {
     const response = await api(url, {method:"POST",body:JSON.stringify(data)});
     items = items.filter(s => s.id !== data.id);
-    if (response.item) items.unshift(response.item);
+    if (mode !== "off" && response.item) items.unshift(response.item);
     if (loop && loop.id === data.id) loop = null;
     markers();
     return response.item;
@@ -87,12 +87,12 @@
     if (mode === "off" || (!bookmark && mode !== "auto")) return;
     const data = {...current(), anime, episode, ms:Math.round(seconds * 1000)};
     return async image => {
-      if (mode === "off" || !bookmark && mode !== "auto") return;
+      if (mode === "off" || (!bookmark && mode !== "auto")) return;
       try {
         const item = await save({...data, image});
         if (mode === "off") return;
         toast(image ? "已收藏名场面 · " + time(item.ms) : "图片未入库，已保留时间点");
-        if (edit) editor(item);
+        if (edit && el("offlinePlayer").open && matches(item)) editor(item);
       } catch (e) { toast("名场面未保存 · " + e.message, "error"); }
     };
   }
@@ -105,6 +105,44 @@
   }
   function picture(s) {
     return s.image ? '<img loading="lazy" alt="截图已移走或删除" src="/api/offline/screenshot-file?path=' + encodeURIComponent(s.image) + '&amp;thumb=1">' : "";
+  }
+  function fromImage(image, folder) {
+    if (mode === "off") return;
+    const existing = items.find(s => s.image === image.relative);
+    if (existing) return editor(existing);
+    const episode = /第\s*(\d+)\s*集/.exec(image.name);
+    const stamp = /_(?:(\d{2})-)?(\d{2})-(\d{2})(?:-\d+)?\.png$/i.exec(image.name);
+    const seconds = stamp ? Number(stamp[1] || 0)*3600 + Number(stamp[2])*60 + Number(stamp[3]) : "";
+    show("收藏为名场面", '<form>' + picture({image:image.relative}) +
+      '<label>关联番剧<select required name="anime"><option value="">选择收藏中的番剧</option></select></label>' +
+      '<div><label>类型<select name="type"><option value="0">正片</option><option value="1">特别篇</option></select></label>' +
+      '<label>集数<input name="episode" required type="number" min="1" value="' + (episode?.[1] || "") + '"></label>' +
+      '<label>时间（秒）<input name="seconds" required type="number" step=".001" min="0" value="' + seconds +
+      '"></label></div><small>已尝试从文件名识别，请核对集数和时间。原图留在图片库。</small>' +
+      '<label>感想<textarea rows="3" name="note" maxlength="4000"></textarea></label><button class="primary-button">收藏</button></form>');
+    const form = dialog.querySelector("form");
+    const selector = form.elements.anime;
+    for (const a of state.animes) {
+      const name = a.display_name || a.name_cn || a.name;
+      selector.add(new Option(name, a.id));
+      if (name === folder) selector.value = String(a.id);
+    }
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const data = new FormData(form);
+      const key = data.get("type") + ":" + Number(data.get("episode"));
+      form.querySelector("button").disabled = true;
+      try {
+        await save({anime_id:Number(selector.value),anime:selector.selectedOptions[0].text,
+          episode_key:key,episode:episodeLabelOf(key),ms:Math.round(data.get("seconds")*1000),
+          image:image.relative,note:data.get("note")});
+        dialog.close();
+        toast("已收藏名场面");
+      } catch (error) {
+        form.querySelector("button").disabled = false;
+        toast(error.message,"error");
+      }
+    };
   }
   function editor(s, back = () => dialog.close()) {
     show("编辑名场面", '<form>' + picture(s) + '<strong>' + esc(s.anime + " · " + s.episode) +
@@ -143,6 +181,16 @@
       window.onlinePlayback.openAnime(anime,s.episode_key,null,{choose:true,scene:s});
     } else toast("本地视频不可用，截图和感想仍保留");
   }
+  async function exportClip(item, button) {
+    button.disabled = true;
+    button.textContent = "导出中…";
+    try {
+      const result = await api(url, {method:"POST", timeoutMs:340000,
+        body:JSON.stringify({id:item.id, export:true})});
+      toast("已导出到 " + result.path);
+    } catch (error) { toast(error.message, "error"); }
+    finally { button.disabled = false; button.textContent = "导出 MP4"; }
+  }
   function list(filter = () => true, query = "") {
     const subset = items.filter(filter);
     show("名场面 · " + subset.length, '<input type="search" placeholder="搜索番名、标签或感想"><section></section>');
@@ -158,6 +206,13 @@
         '</div></article>').join("") || "<p>暂无名场面。播放时可用书签或自动收藏截图。</p>";
       area.querySelectorAll("article").forEach((row,i) => {
         const s = shown[i], [play,edit,repeat] = row.querySelectorAll("button");
+        if (s.end_ms) {
+          const button = document.createElement("button");
+          button.textContent = "导出 MP4";
+          button.title = "从本地视频导出到截图目录下的名场面片段文件夹";
+          button.onclick = () => exportClip(s,button);
+          edit.parentElement.append(button);
+        }
         play.onclick = () => jump(s).catch(e => toast(e.message,"error"));
         edit.onclick = () => editor(s, () => list(filter, search.value));
         if (repeat) repeat.onclick = () => { dialog.close(); if (loop?.id === s.id) loop = null; else seek(s,true); };
@@ -176,6 +231,6 @@
     e.preventDefault();
     list(matches);
   });
-  window.handbookScenes = {prepare,configure,get separate(){return mode === "separate";}};
+  window.handbookScenes = {prepare,configure,fromImage,get enabled(){return mode !== "off";},get separate(){return mode === "separate";}};
   // The existing media settings request supplies the initial mode.
 })();

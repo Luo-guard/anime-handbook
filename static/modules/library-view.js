@@ -1455,6 +1455,8 @@ async function openLibraryImage(index) {
   status.textContent = "正在加载图片…";
   $("#libImagePrev").disabled = total <= 1;
   $("#libImageNext").disabled = total <= 1;
+  const sceneAdd = $("#libSceneAdd");
+  if (sceneAdd) sceneAdd.hidden = true;
   deleteButton.hidden = Boolean(recordImageGallery);
   deleteButton.disabled = true;
   const dialog = $("#libImageViewer");
@@ -1474,6 +1476,10 @@ async function openLibraryImage(index) {
     if (request !== imagePreviewRequest || !dialog.open) return;
     $("#libImageView").replaceWith(preview);
     visibleLibraryImage = image;
+    if (sceneAdd && !recordImageGallery && window.handbookScenes?.enabled) {
+      sceneAdd.hidden = false;
+      sceneAdd.onclick = () => window.handbookScenes.fromImage(image, folder);
+    }
     caption.textContent = `${folder} / ${image.name}　（${current + 1} / ${total}）`;
     status.hidden = true;
     deleteButton.disabled = false;

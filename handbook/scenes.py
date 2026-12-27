@@ -1,8 +1,12 @@
 """Local per-profile playback bookmarks. Screenshots remain owned by the gallery."""
+import subprocess
+import threading
+from pathlib import Path
 import sqlite3
 import uuid
 from contextlib import closing
-from . import offline_config, screenshots
+from . import media, offline_config, screenshots
+from .offline import OfflineStore
 
 
 def path(db):
@@ -37,6 +41,17 @@ def handle(db, body=None):
     if mode == "off":
         raise ValueError("名场面已关闭")
     uid = str(body.get("id") or "")
+    if body.get("export") is True:
+        with closing(connect(db)) as con:
+            scene = con.execute("SELECT * FROM scenes WHERE id=?", (uid,)).fetchone()
+        if not scene or scene["end_ms"] <= scene["ms"]:
+            raise ValueError("请先保存片段的起止时间")
+        if not _export_lock.acquire(blocking=False):
+            raise ValueError("已有片段正在导出，请稍后重试")
+        try:
+            return export_clip(db, scene)
+        finally:
+            _export_lock.release()
     with closing(connect(db)) as con, con:
         if uid and not con.execute("SELECT 1 FROM scenes WHERE id=?", (uid,)).fetchone():
             raise ValueError("名场面已移除，请刷新")
@@ -61,3 +76,57 @@ def handle(db, body=None):
                          str(body["episode_key"])[:200], str(body["episode"])[:200],
                          start, end, image, fields[2], fields[3]))
         return dict(ok=True, item=dict(con.execute("SELECT * FROM scenes WHERE id=?", (uid,)).fetchone()))
+
+
+_export_lock = threading.Lock()
+
+
+def export_clip(db, scene):
+    """Export only a registered local episode. Never accept a path from the browser."""
+    row = OfflineStore(db).file_for(scene["anime_id"], scene["episode_key"])
+    if not row:
+        raise ValueError("本集没有本地视频，请先下载入库")
+    paths = offline_config.resolved(offline_config.load(db.asset_root))
+    root = Path(paths["media_root"]).resolve()
+    video = Path(row["file_path"])
+    if (root == Path(root.anchor) or not video.is_absolute() or video.resolve() != video
+            or not video.is_relative_to(root) or video.suffix.lower() not in media.VIDEO_SUFFIXES
+            or not video.is_file() or row["file_size"] and video.stat().st_size != row["file_size"]):
+        raise ValueError("原视频不可用或已变更，请检查媒体库")
+    binary = media.tool_path("ffmpeg")
+    if not binary:
+        raise ValueError("找不到 FFmpeg，请安装并加入 PATH")
+    base = Path(paths["screenshot_root"]).resolve()
+    folder = base / "名场面片段"
+    if folder.resolve() != folder:
+        raise ValueError("导出目录不能是链接")
+    start, end = scene["ms"], scene["end_ms"]
+    try:
+        duration = media.probe(video)["duration_ms"]
+    except media.MediaError as error:
+        raise ValueError(str(error)) from error
+    if not duration or end > duration:
+        raise ValueError("片段超出视频时长，请修改结束时间")
+    name = media.safe_name(scene["anime"] + " " + scene["episode"])[:80]
+    target = folder / f"{name}_{start}-{end}_{uuid.uuid4().hex[:8]}.mp4"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as output:
+            try:
+                result = subprocess.run([
+                    binary, "-nostdin", "-loglevel", "error", "-protocol_whitelist", "file",
+                    "-ss", str(start / 1000), "-i", str(video), "-t", str((end-start) / 1000),
+                    "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "veryfast",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mp4", "-movflags",
+                    "frag_keyframe+empty_moov", "pipe:1"],
+                    stdout=output, stderr=subprocess.DEVNULL, timeout=300,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                if result.returncode or not output.tell():
+                    raise ValueError("导出失败，请检查视频和 FFmpeg 编码支持")
+            except BaseException:
+                output.close()
+                target.unlink(missing_ok=True)
+                raise
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError("无法完成导出，请检查目录权限、空间或缩短片段") from error
+    return dict(ok=True, path=str(target))

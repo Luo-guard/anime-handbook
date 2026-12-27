@@ -107,6 +107,8 @@ class PostRoutes:
             elif path == "/api/offline/scenes":
                 from . import scenes
                 xifan_preview.require_local(self)
+                if self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
+                    raise PermissionError("请从本机手账管理名场面")
                 self.send_json(scenes.handle(self.database, body))
             elif path == "/api/offline/screenshot":
                 self.send_json(screenshot_tools.save_png(
