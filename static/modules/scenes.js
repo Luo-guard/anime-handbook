@@ -106,41 +106,76 @@
   function picture(s) {
     return s.image ? '<img loading="lazy" alt="截图已移走或删除" src="/api/offline/screenshot-file?path=' + encodeURIComponent(s.image) + '&amp;thumb=1">' : "";
   }
+  function imageAction(relative) {
+    return items.some(s => s.image === relative) ? "已收藏 · 编辑" : "收藏为名场面";
+  }
   function fromImage(image, folder) {
     if (mode === "off") return;
     const existing = items.find(s => s.image === image.relative);
-    if (existing) return editor(existing);
-    const episode = /第\s*(\d+)\s*集/.exec(image.name);
-    const stamp = /_(?:(\d{2})-)?(\d{2})-(\d{2})(?:-\d+)?\.png$/i.exec(image.name);
-    const seconds = stamp ? Number(stamp[1] || 0)*3600 + Number(stamp[2])*60 + Number(stamp[3]) : "";
-    show("收藏为名场面", '<form>' + picture({image:image.relative}) +
-      '<label>关联番剧<select required name="anime"><option value="">选择收藏中的番剧</option></select></label>' +
-      '<div><label>类型<select name="type"><option value="0">正片</option><option value="1">特别篇</option></select></label>' +
-      '<label>集数<input name="episode" required type="number" min="1" value="' + (episode?.[1] || "") + '"></label>' +
-      '<label>时间（秒）<input name="seconds" required type="number" step=".001" min="0" value="' + seconds +
-      '"></label></div><small>已尝试从文件名识别，请核对集数和时间。原图留在图片库。</small>' +
-      '<label>感想<textarea rows="3" name="note" maxlength="4000"></textarea></label><button class="primary-button">收藏</button></form>');
+    const updateAction = () => {
+      if (el("libSceneAdd")) el("libSceneAdd").textContent = imageAction(image.relative);
+    };
+    if (existing) return editor(existing, () => { dialog.close(); updateAction(); });
+    const episode = /(?:第\s*(\d+)\s*[集话話]|(特别篇|SP|OP|ED|预告|MAD|其它|本篇|EP)\s*(\d+))/i.exec(image.name);
+    const type = ({特别篇:1,SP:1,OP:2,ED:3,预告:4,MAD:5,其它:6})[episode?.[2]?.toUpperCase()] || 0;
+    const number = Number(episode?.[1] || episode?.[3]) || "";
+    const types = ["正片","特别篇","OP","ED","预告","MAD","其它"];
+    show("收藏为名场面", '<form class="scene-import">' + picture({image:image.relative}) +
+      '<small>'+esc(image.name)+'</small><label>关联番剧<input type="search" placeholder="输入中文名或原名筛选"></label>' +
+      '<select aria-label="选择番剧" required name="anime"></select>' +
+      '<div><label>类型<select name="type">' + types.map((name,i) =>
+        '<option value="'+i+'"'+(i===type?' selected':'')+'>'+name+'</option>').join("") +
+      '</select></label><label>集数<input name="episode" required type="number" min="1" value="'+number+'"></label>' +
+      '<label>时间点<input name="stamp" required placeholder="03:25" value="'+esc(image.captureTime || "")+'"></label></div>' +
+      '<small>请核对集数和时间。支持分:秒、时:分:秒或纯秒数。原图保留在图片库。</small>' +
+      '<label>标签<input name="tags" maxlength="120" placeholder="台词、风景、人物…"></label>' +
+      '<label>感想<textarea rows="2" name="note" maxlength="4000"></textarea></label>' +
+      '<small role="alert"></small><button class="primary-button">收藏</button></form>');
     const form = dialog.querySelector("form");
     const selector = form.elements.anime;
-    for (const a of state.animes) {
-      const name = a.display_name || a.name_cn || a.name;
-      selector.add(new Option(name, a.id));
-      if (name === folder) selector.value = String(a.id);
-    }
+    const search = form.querySelector("[type=search]");
+    const fill = () => {
+      const query = search.value.trim().toLowerCase();
+      const matches = state.animes.filter(a => [a.display_name,a.name_cn,a.name]
+        .some(v => v && v.toLowerCase().includes(query)));
+      selector.replaceChildren(new Option(matches.length ? "选择收藏中的番剧" : "未找到番剧",""));
+      const exact = [];
+      for (const a of matches) {
+        const name = a.display_name || a.name_cn || a.name;
+        selector.add(new Option(name + (a.air_date ? " · "+a.air_date.slice(0,4) : ""),a.id));
+        if (!query && [name,a.name_cn,a.name].includes(folder)) exact.push(a.id);
+      }
+      if (exact.length===1) selector.value=String(exact[0]);
+      else if (query && matches.length===1) selector.selectedIndex=1;
+    };
+    search.oninput=fill;
+    search.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); selector.focus(); } };
+    fill();
     form.onsubmit = async e => {
       e.preventDefault();
       const data = new FormData(form);
+      const parts = String(data.get("stamp")).trim().replaceAll("：",":").split(":");
+      const errorBox = form.querySelector("[role=alert]");
+      if (parts.length>3 || parts.some((v,i) =>
+          !(i===parts.length-1 ? /^\d+(?:\.\d{1,3})?$/ : /^\d+$/).test(v) || (i>0 && Number(v)>=60))) {
+        errorBox.textContent = "时间格式有误，请填写如 03:25 或 205。";
+        return;
+      }
+      const seconds = parts.reduce((sum,v) => sum*60+Number(v),0);
+      const anime = state.animes.find(a => String(a.id)===selector.value);
+      if (!anime) { errorBox.textContent="请重新选择番剧"; return; }
       const key = data.get("type") + ":" + Number(data.get("episode"));
       form.querySelector("button").disabled = true;
       try {
-        await save({anime_id:Number(selector.value),anime:selector.selectedOptions[0].text,
-          episode_key:key,episode:episodeLabelOf(key),ms:Math.round(data.get("seconds")*1000),
+        await save({anime_id:Number(selector.value),anime:anime.display_name || anime.name_cn || anime.name,
+          episode_key:key,episode:episodeLabelOf(key),ms:Math.round(seconds*1000),tags:data.get("tags"),
           image:image.relative,note:data.get("note")});
-        dialog.close();
+        updateAction();
+        if (form.isConnected) dialog.close();
         toast("已收藏名场面");
       } catch (error) {
         form.querySelector("button").disabled = false;
-        toast(error.message,"error");
+        errorBox.textContent=error.message;
       }
     };
   }
@@ -234,6 +269,6 @@
   window.handbookScenes = {
     episodeItems: id => items.filter(s => s.anime_id === Number(id)),
     showEpisode: (id,key) => list(s => s.anime_id === Number(id) && s.episode_key === key),
-    prepare,configure,fromImage,get enabled(){return mode !== "off";},get separate(){return mode === "separate";}};
+    prepare,configure,fromImage,imageAction,get enabled(){return mode !== "off";},get separate(){return mode === "separate";}};
   // The existing media settings request supplies the initial mode.
 })();

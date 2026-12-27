@@ -1253,7 +1253,7 @@ function libImageUrl(relative) {
 }
 
 function libImageTime(name, filenames) {
-  const found = name.match(/^(.*?[^\d-])?(\d{2,})-(\d{2})(?:-(\d+))?(?:-(\d+))?(\.png)$/i);
+  const found = name.match(/^(.*?[^\d-])?(\d{2,})-(\d{2})(?:-(\d+))?(?:-(\d+))?(\.(?:png|jpe?g|webp))$/i);
   if (!found) return "";
   const [, prefix = "", first, second, third, copy, extension] = found;
   // 三段数字可能是时:分:秒，也可能是分:秒加重名序号。
@@ -1324,6 +1324,7 @@ function renderLibraryImages() {
     const thumbs = group.images.map((image) => {
       const index = nextIndex++;
       const time = libImageTime(image.name, group.filenames);
+      flat[index].captureTime = time;
       const selected = librarySidebar.imageSelected.has(image.relative);
       // 勾选泡用 <i>：<span> 被下面的时间码样式占着，会被一起改位置。
       return `<button type="button" class="lib-image-thumb${selected ? " is-selected" : ""}" data-image-index="${index}"
@@ -1478,6 +1479,7 @@ async function openLibraryImage(index) {
     visibleLibraryImage = image;
     if (sceneAdd && !recordImageGallery && window.handbookScenes?.enabled) {
       sceneAdd.hidden = false;
+      sceneAdd.textContent = window.handbookScenes.imageAction(image.relative);
       sceneAdd.onclick = () => window.handbookScenes.fromImage(image, folder);
     }
     caption.textContent = `${folder} / ${image.name}　（${current + 1} / ${total}）`;
@@ -1648,6 +1650,7 @@ function initLibraryView() {
     if (document.fullscreenElement === imageFrame) document.exitFullscreen().catch(() => {});
   });
   imageViewer.addEventListener("keydown", (event) => {
+    if (event.target.closest(".scene-dialog")) return;
     revealImageControls();
     if (event.key === "ArrowLeft") { event.preventDefault(); stepImage(-1); }
     else if (event.key === "ArrowRight") { event.preventDefault(); stepImage(1); }

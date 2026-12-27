@@ -8559,3 +8559,10 @@ dialog.app-media { width: min(500px, 94vw); }
 .scene-dialog button:hover,.scene-dialog .primary-button {background:var(--accent);color:white}
 #libSceneAdd[hidden] {display:none!important}
 .scene-dialog :is(input,textarea,select) {width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+
+.scene-import img {max-height:18vh}
+.scene-import small {overflow-wrap:anywhere}
+.scene-import [role=alert]:empty {display:none}
+.scene-import [role=alert] {color:#b44336}
+.scene-import div label {flex:1;min-width:0}
+.scene-import div label:last-child {flex:1.5}
