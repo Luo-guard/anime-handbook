@@ -29,6 +29,8 @@ const SHORTCUT_ACTIONS = [
   {id:"player_danmaku",name:"弹幕开关",key:"d",enabled:true,scope:"player"},
   {id:"player_screenshot",name:"截图",key:"s",enabled:true,scope:"player"},
   {id:"player_screenshot_copy",name:"截图并复制到剪贴板",key:"Shift+s",enabled:true,scope:"player"},
+  {id:"player_scene",name:"独立书签 · 收藏名场面",key:"b",enabled:true,scope:"player"},
+  {id:"player_scene_edit",name:"独立书签 · 收藏并写感想",key:"Shift+b",enabled:true,scope:"player"},
   {id:"player_prev",name:"上一集",key:"p",enabled:true,scope:"player"},
   {id:"player_next",name:"下一集",key:"n",enabled:true,scope:"player"},
   {id:"player_skip",name:"跳过（按设定的秒数快进）",key:"k",enabled:true,scope:"player"},
@@ -52,7 +54,12 @@ function keyboardPreferences(value=state.settings.keyboard_shortcuts) {
     id !== "quick_record" && binding.enabled && binding.keys.includes(bindings.quick_record.keys[0]))) {
     bindings.quick_record.enabled = false;
   }
-  // Leave an existing Shift+S player binding in place on upgrade.
+  // Preserve pre-existing player bindings on upgrade.
+  for (const id of ["player_scene","player_scene_edit"]) {
+    if (!value?.bindings?.[id] && SHORTCUT_ACTIONS.some(a => a.id !== id &&
+        (a.scope === "player" || a.id === "quick_record") && bindings[a.id].enabled &&
+        bindings[a.id].keys.some(k => bindings[id].keys.includes(k)))) bindings[id].enabled = false;
+  }
   const copy = bindings.player_screenshot_copy;
   if (!value?.bindings?.player_screenshot_copy && SHORTCUT_ACTIONS.some(({ id, scope }) =>
     id !== "player_screenshot_copy" && (scope === "player" || id === "quick_record") &&
@@ -81,6 +88,7 @@ function validateKeyboardPreferences(value) {
   const used = { app: new Map(), player: new Map() };
   for (const action of SHORTCUT_ACTIONS) {
     const item = value.bindings[action.id];
+    if (action.id.startsWith("player_scene") && !window.handbookScenes?.separate) continue;
     if (!item || !item.enabled || (action.desktop && window.handbookOnline)) continue;
     const bucket = used[shortcutScope(action)];
     for (const key of item.keys) {
@@ -92,6 +100,14 @@ function validateKeyboardPreferences(value) {
   if (value.bindings.quick_record?.enabled) {
     for (const key of value.bindings.quick_record.keys) {
       if (used.player.has(key)) throw Error(`快捷键「${shortcutLabel(key)}」重复：快速写记录、${used.player.get(key)}`);
+    }
+  }
+  // A disabled scene feature must not reserve shortcuts on the backend, either.
+  if (!window.handbookScenes?.separate) {
+    for (const id of ["player_scene","player_scene_edit"]) {
+      const binding = value.bindings[id];
+      if (binding?.keys.some(k => used.player.has(k) || (value.bindings.quick_record?.enabled &&
+          value.bindings.quick_record.keys.includes(k)))) binding.enabled = false;
     }
   }
   return value;
@@ -107,7 +123,7 @@ const SHORTCUT_GROUPS = [
   },
   {
     title: "播放器 · 字幕与截图",
-    actions: ["player_danmaku", "player_screenshot", "player_screenshot_copy"],
+    actions: ["player_danmaku", "player_screenshot", "player_screenshot_copy", "player_scene", "player_scene_edit"],
   },
   {
     title: "播放器 · 倍速",
@@ -126,6 +142,7 @@ function readKeyboardSettings() {
     enabled: $("#keyboardEnabledInput").checked,
     bindings: Object.fromEntries(SHORTCUT_ACTIONS.map((action) => {
       const row = $(`[data-shortcut-action="${action.id}"]`);
+      if (!row && action.id.startsWith("player_scene")) return [action.id, keyboardPreferences().bindings[action.id]];
       return [action.id, {
         enabled: row.querySelector("[data-shortcut-enabled]").checked,
         keys: shortcutRowKeys(row),
@@ -461,7 +478,8 @@ function renderKeyboardSettings(value = keyboardPreferences()) {
   SHORTCUT_GROUPS.forEach((group) => {
     const actions = group.actions
       .map((id) => SHORTCUT_ACTIONS.find((action) => action.id === id))
-      .filter((action) => action && !(action.desktop && window.handbookOnline));
+      .filter((action) => action && !(action.desktop && window.handbookOnline)
+        && (!action.id.startsWith("player_scene") || window.handbookScenes?.separate));
     if (!actions.length) return;
     const section = document.createElement("section");
     section.className = "keyboard-group";

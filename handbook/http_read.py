@@ -264,6 +264,10 @@ class ReadRoutes:
                     self.send_json(service.subscriptions(anime_id))
             elif path == "/api/offline/library":
                 self.send_json(OfflineService(self.database).library())
+            elif path == "/api/offline/scenes":
+                from . import scenes
+                xifan_preview.require_local(self)
+                self.send_json(scenes.handle(self.database))
             elif path == "/api/offline/screenshots":
                 names = None
                 if "anime_id" in query:

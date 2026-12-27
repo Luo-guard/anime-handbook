@@ -8538,3 +8538,23 @@ dialog.app-media { width: min(500px, 94vw); }
 .app-media footer input[type=number] { width:84px; }
 .app-media output { color:#bd4640; font-size:14px; }
 .app-media [hidden], #onlinePlayerOptions [hidden], #pickerAppMedia[hidden] { display:none; }
+
+/* Playback bookmarks */
+#pcScene[hidden], #sceneLibrary[hidden], #sceneAnime[hidden] { display:none!important }
+.scene-mark { position:absolute; top:50%; transform:translate(-50%,-50%); z-index:4; padding:0; width:10px; height:14px; border:1px solid white; background:var(--accent); border-radius:4px; cursor:pointer }
+.scene-mark:hover { background:white }
+.scene-dialog { width:min(640px,94vw); max-height:85vh; overflow:auto; border:0; border-radius:22px; background:var(--surface); color:var(--ink); padding:24px; margin:auto }
+.scene-dialog::backdrop { background:#10141888 }
+.scene-dialog header,.scene-dialog form div,.scene-dialog article {display:flex;gap:14px;align-items:center;justify-content:space-between}
+.scene-dialog h2,.scene-dialog p {margin:0}
+.scene-dialog form,.scene-dialog label,.scene-dialog section {display:grid;gap:12px;min-width:0}
+.scene-dialog header {margin-bottom:18px}
+.scene-dialog article {padding:14px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.scene-dialog article div {flex:1;min-width:0}
+.scene-dialog article img {width:34%;aspect-ratio:16/9;object-fit:cover;border-radius:12px}
+.scene-dialog form img {max-width:100%;max-height:24vh;justify-self:center;border-radius:12px}
+.scene-dialog p {white-space:pre-wrap;margin:6px 0}
+.scene-dialog small {display:block;color:var(--muted)}
+.scene-dialog button,#sceneLibrary {background:var(--accent-soft);color:var(--accent-deep);border:none;padding:8px 14px;border-radius:12px;margin:3px;cursor:pointer}
+.scene-dialog button:hover,.scene-dialog .primary-button {background:var(--accent);color:white}
+.scene-dialog :is(input,textarea) {width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}

@@ -606,8 +606,7 @@ function renderOfflineLocal() {
 // 详情页的单集「播放」手势会在从没打开过离线面板时触发：缓存要么是空的、
 // 要么还挂着上一部番的身份。这里自己按当前番拉一份最新的再找文件，
 // 既不吃面板缓存的亏，也不受轮询「过期响应直接丢弃」的影响。
-async function localFileForEpisode(key) {
-  const anime = state.progressAnime || {};
+async function localFileForEpisode(key, anime = state.progressAnime || {}) {
   const animeId = Number(anime.id || 0);
   const name = anime.display_name || anime.name_cn || anime.name || "";
   if (offlineView.animeId !== animeId || offlineView.animeName !== name) {
@@ -670,7 +669,7 @@ function restoreOfflineReturnDialogs() {
   if (ids.includes("offlineModal") && $("#offlineModal")?.open) setOfflinePolling(true);
 }
 
-function playLocalFile(fileId) {
+function playLocalFile(fileId, startAt = null) {
   const file = offlineView.local.files.find((item) => Number(item.id) === Number(fileId));
   if (!file) return;
   if (file.exists === false) {
@@ -695,7 +694,7 @@ function playLocalFile(fileId) {
     : "这一集没有内封字幕。";
   pcSetPlaybackState("loading", "正在读取本地视频…");
   const reportFailure = () => pcSetPlaybackState("error", "本地视频无法播放。", () => playLocalFile(file.id));
-  const loading = pcLoadVideo(`/api/offline/stream/${file.id}.mp4`, file.resume_ms / 1000);
+  const loading = pcLoadVideo(`/api/offline/stream/${file.id}.mp4`, startAt == null ? file.resume_ms / 1000 : { sceneSeconds: startAt });
   const signal = pcMediaLoad.signal;
   video.addEventListener("error", reportFailure, { once: true, signal });
   loading.catch(error => {
@@ -771,7 +770,10 @@ function pcPrepareVideo(resumeSeconds) {
     () => {
       // 浏览器换 src 后会重置倍速/音量，这里把记忆值贴回去。
       const prefs = pcLoadPrefs();
-      if (prefs.resume && resumeSeconds > 3 && resumeSeconds < video.duration) video.currentTime = resumeSeconds;
+      // An explicit bookmark jump is independent of automatic resume preferences.
+      if (Number.isFinite(resumeSeconds?.sceneSeconds)) {
+        if (resumeSeconds.sceneSeconds < video.duration) video.currentTime = resumeSeconds.sceneSeconds;
+      } else if (prefs.resume && resumeSeconds > 3 && resumeSeconds < video.duration) video.currentTime = resumeSeconds;
       video.playbackRate = prefs.speed;
       video.volume = prefs.volume;
       video.muted = prefs.muted;
@@ -1638,7 +1640,7 @@ async function pcCopyScreenshot(shot) {
   }
 }
 
-async function pcScreenshot({ copy = false } = {}) {
+async function pcScreenshot({ copy = false, bookmark = false, edit = false } = {}) {
   const video = $("#offlineVideo");
   if (!video || !video.videoWidth || video.readyState < 2 || video.seeking) {
     toast("视频还没准备好，先等画面出来再截图", "error");
@@ -1648,15 +1650,18 @@ async function pcScreenshot({ copy = false } = {}) {
   const anime = online?.catalogue.title || offlineView.animeName || "动漫";
   const episode = online ? onlineEpisodeLabel(online) : episodeLabelOf(offlineView.playing?.episode_key) || "第0集";
   const seconds = video.currentTime;
+  const scene = window.handbookScenes?.prepare({ anime, episode, seconds, bookmark, edit });
   const capture = pcCaptureScreenshot(video, seconds);
   const clipboard = copy ? pcCopyScreenshot(capture) : "";
   let shot;
   try {
     shot = await capture;
   } catch (error) {
+    if (scene) return scene("");
     toast(`截图失败：${error.message || error}`, "error");
     return;
   }
+  let relative = "";
   const { blob, width, height, upscaled, usedOriginal } = shot;
   const sizeTag = upscaled ? `超分 ${width}×${height} · ` : "";
   const shotNote = usedOriginal ? "（未取得超分帧，已保存原画）" : "";
@@ -1672,6 +1677,7 @@ async function pcScreenshot({ copy = false } = {}) {
       method: "POST",
       body: JSON.stringify({ anime, episode, seconds, data }),
     });
+    relative = result.relative;
     toast(`已存入媒体库 · ${sizeTag}图片：「${result.folder}」/ ${result.name}${shotNote}${await clipboard}`);
   } catch (error) {
     const url = URL.createObjectURL(blob);
@@ -1683,6 +1689,7 @@ async function pcScreenshot({ copy = false } = {}) {
     window.setTimeout(() => URL.revokeObjectURL(url), 5000);
     toast(`入库失败（${error.message || error}），已改为下载到浏览器${shotNote}${await clipboard}`, "error");
   }
+  if (scene) await scene(relative);
 }
 
 function pcSendDanmaku() {
@@ -1708,6 +1715,8 @@ const PC_SHORTCUT_RUNNERS = {
   player_mute: () => pcToggleMute(),
   player_fullscreen: () => pcToggleFullscreen(),
   player_danmaku: () => $("#offlineDanmakuToggle")?.click(),
+  player_scene: () => pcScreenshot({bookmark:true}),
+  player_scene_edit: () => pcScreenshot({bookmark:true,edit:true}),
   player_screenshot: () => pcScreenshot(),
   player_screenshot_copy: () => pcScreenshot({ copy: true }),
   player_speed_up: () => pcStepSpeed(1),
@@ -1731,7 +1740,7 @@ function pcRenderShortcutHelp() {
     ["player_play_pause", "player_rewind", "player_forward", "player_skip"],
     ["player_volume_up", "player_volume_down", "player_mute", "player_fullscreen"],
     ["player_prev", "player_next", "player_danmaku"],
-    ["player_screenshot", "player_screenshot_copy"],
+    ["player_screenshot", "player_screenshot_copy", ...(window.handbookScenes?.separate ? ["player_scene","player_scene_edit"] : [])],
     ["player_speed_down", "player_speed_up", "player_speed_1", "player_speed_2", "player_speed_3"],
   ];
   list.innerHTML = lines.map((ids) => {
@@ -1767,6 +1776,7 @@ function pcShortcutActionFor(event) {
   const key = shortcutKey(event);
   if (!key) return "";
   const match = SHORTCUT_ACTIONS.find((action) => action.scope === "player"
+    && (!action.id.startsWith("player_scene") || window.handbookScenes?.separate)
     && preferences.bindings[action.id]?.enabled
     && preferences.bindings[action.id].keys.includes(key));
   return match?.id || "";
@@ -1971,6 +1981,7 @@ function pcInit() {
     if (!$("#offlinePlayer")?.open || document.querySelector("dialog:modal") || pcSeeking) return;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (event.target.closest?.("input, textarea, select, [contenteditable]")) return;
+    if (document.querySelector(".scene-dialog[open]")) return;
     const actionId = pcShortcutActionFor(event);
     if (!actionId) return;
     // 快进键要分辨「轻点」和「按住」，单独走一套，其余动作仍然一次一下。
@@ -2146,6 +2157,7 @@ async function savePlaybackTlsSettings() {
 }
 
 const OFFLINE_EDIT_FIELDS = {
+  scene_mode: ["offlineSceneMode", "off"],
   cleanup_enabled: ["offlineCleanupEnabled", false],
   cleanup_moves: ["offlineCleanupMoves", "1>4"],
   follow_mode: ["offlineFollowMode", "new"],
@@ -2248,6 +2260,7 @@ function applyOfflineSavedSettings(data, submitted = null) {
     }
     return [key, value];
   }));
+  window.handbookScenes?.configure(config.scene_mode);
   renderOfflineDirectoryHints(data.paths, config);
   const format = config.screenshot_name_format;
   $("#offlineScreenshotNameCurrent").textContent = format || "{episode}_{time}";

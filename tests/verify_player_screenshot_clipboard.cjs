@@ -91,6 +91,51 @@ const { chromium } = require("C:/Users/han/.cache/codex-runtimes/codex-primary-r
     assert.equal(legacy.player_skip.enabled, true);
     assert.equal(legacy.player_screenshot_copy.enabled, false);
     assert.deepEqual(errors, []);
+    await page.evaluate(() => {
+      window.sceneMode = "off";
+      window.bookmarks = [];
+      const original = api;
+      api = async (path, options) => {
+        if (path !== "/api/offline/scenes") return {...await original(path, options), relative:"test.png"};
+        if (!options) return {items:bookmarks, mode:sceneMode};
+        const item = {...JSON.parse(options.body), id:String(bookmarks.length+1)};
+        bookmarks.push(item);
+        return {item};
+      };
+      offlineView.playingAnimeId = 12;
+      offlineView.playing = {episode_key:"0:2"};
+      Object.defineProperty($("#offlineVideo"), "duration", {value:120});
+    });
+    await page.addScriptTag({path:"static/modules/scenes.js"});
+    const mode = value => page.evaluate(v => handbookScenes.configure(window.sceneMode = v), value);
+    await page.keyboard.press("b");
+    assert.equal(await page.evaluate(() => captures.length),5);
+    await mode("separate");
+    await page.keyboard.press("s");
+    await release(5,"red");
+    await waitForSaves(6);
+    assert.equal(await page.evaluate(() => bookmarks.length),0);
+    await page.keyboard.press("b");
+    await page.evaluate(() => {offlineView.playing.episode_key="0:3";});
+    await release(6,"red");
+    await page.waitForFunction(() => bookmarks.length===1);
+    assert.equal(await page.evaluate(() => bookmarks[0].episode_key),"0:2");
+    assert.equal(await page.locator(".scene-mark").count(),0);
+    await mode("auto");
+    await page.keyboard.press("Shift+s");
+    await release(7,"green");
+    await page.waitForSelector(".scene-mark",{state:"attached",timeout:2000});
+    assert.equal(await page.evaluate(() => bookmarks[1].image),"test.png");
+    await page.evaluate(async () => {
+      pcCaptureScreenshot = async () => {throw Error("capture");};
+      await pcScreenshot();
+    });
+    assert.equal(await page.evaluate(() => bookmarks[2].image),"");
+    await mode("off");
+    assert.equal(await page.locator(".scene-mark").count(),0);
+    await mode("separate");
+    assert.equal(await page.locator(".scene-mark").count(),2);
+    assert.deepEqual(errors, []);
     console.log("Player screenshot clipboard: shortcut activation, identical PNG, save-only, denial and newest image verified.");
   } finally {
     await browser.close();

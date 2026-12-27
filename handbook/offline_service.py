@@ -2212,6 +2212,10 @@ class OfflineService:
 
     def _cleanup_video(self, db, row, target, root, incoming):
         anime_id, key = row["anime_id"], row["episode_key"]
+        if self.config().get("scene_mode", "off") != "off":
+            from . import scenes
+            if scenes.protects(self.db, anime_id, key):
+                return False
         source = Path(row["file_path"])
         if (not root.is_absolute() or root == Path(root.anchor)
                 or not source.is_absolute() or source.suffix.lower() not in media_tools.VIDEO_SUFFIXES

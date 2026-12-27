@@ -104,6 +104,10 @@ class PostRoutes:
                     "links": data.get("links") or [],
                     "message": "",
                 })
+            elif path == "/api/offline/scenes":
+                from . import scenes
+                xifan_preview.require_local(self)
+                self.send_json(scenes.handle(self.database, body))
             elif path == "/api/offline/screenshot":
                 self.send_json(screenshot_tools.save_png(
                     self.database.asset_root,

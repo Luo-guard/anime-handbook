@@ -183,6 +183,12 @@ window.onlinePlayback = (() => {
   }
 
   function readResume(session) {
+    const scene = session.context?.scene;
+    if (scene && scene.anime_id === Number(session.animeId) &&
+        scene.episode_key === "0:" + onlineLocalEpisodeNumber(session.episode, session.source, session.context.target.first)) {
+      session.context.scene = null;
+      return { sceneSeconds: Math.max(0, scene.ms / 1000 - 3) };
+    }
     try { return Number(localStorage.getItem(resumeKey(session))) || 0; }
     catch { return 0; }
   }
@@ -1476,13 +1482,13 @@ window.onlinePlayback = (() => {
     return true;
   }
 
-  async function openAnime(anime, key, _button, { choose = false, mode = "play", focusRule = "" } = {}) {
+  async function openAnime(anime, key, _button, { choose = false, mode = "play", focusRule = "", scene = null } = {}) {
     let target;
     try { target = mainPlaybackEpisode(anime, key, { download: mode === "download" }); }
     catch (error) { toast(error.message, "error"); return; }
     abortLookup();
     clearSourceSearches();
-    const context = { anime, target, mode };
+    const context = { anime, target, mode, scene };
     selection = context;
     const dialog = $("#onlinePlaybackPicker");
     const status = $("#onlineRuleStatus");

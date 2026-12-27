@@ -12,7 +12,7 @@
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261222-cast" />
+    <link rel="stylesheet" href="/styles.css?v=20261222-scenes" />
   </head>
   <body>
     <div class="app-shell">
@@ -381,6 +381,7 @@
                 <div class="category-tabs lib-filter-tabs" id="libImageFolders" role="tablist" aria-label="按截图分组筛选"></div>
                 <p class="lib-count-hint" id="libImageCountHint"></p>
               </div>
+              <button type="button" id="sceneLibrary" class="secondary" hidden>名场面</button>
               <p class="library-image-hint" id="libImageHint"></p>
               <div id="libImageGroups" class="lib-image-groups"></div>
               <div class="lib-image-actionbar hidden" id="libImageActionBar" role="region" aria-label="批量删除截图">
@@ -647,6 +648,7 @@
                 </span>
               </span>
               <button type="button" class="pc-btn" id="pcSkipForward" title="快进 80 秒（长按修改秒数）" aria-label="快进 80 秒（长按修改秒数）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/><text id="pcSkipGlyphText" x="11.3" y="16.4" text-anchor="middle" font-size="7" font-weight="700" fill="currentColor" stroke="none">80</text></svg></button>
+              <button type="button" class="pc-btn" id="pcScene" hidden title="收藏名场面 · 长按写感想 · 右键查看本集" aria-label="收藏名场面"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
               <button type="button" class="pc-btn" id="pcScreenshot" aria-label="截图" title="截图（S）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
             </span>
           </div>
@@ -900,6 +902,7 @@
           </div>
         </div>
         <div class="detail-tabs" role="tablist" aria-label="番剧详情分栏">
+          <button type="button" class="detail-tab" id="sceneAnime" hidden>名场面</button>
           <button type="button" class="detail-tab active" data-detail-tab="overview" id="overviewDetailTab" role="tab" aria-selected="true" aria-controls="overviewDetailPanel">概览</button>
           <button type="button" class="detail-tab" data-detail-tab="characters" id="charactersDetailTab" role="tab" aria-selected="false" aria-controls="charactersDetailPanel">人物</button>
           <button type="button" class="detail-tab" data-detail-tab="records" id="recordsDetailTab" role="tab" aria-selected="false" aria-controls="recordsDetailPanel" tabindex="-1">记录<span class="detail-tab-count hidden" id="recordsDetailCount"></span></button>
@@ -1747,6 +1750,10 @@
               <p class="offline-status" id="offlineMigrationStatus" role="status"></p>
             </div>
 
+            <h3 class="settings-subsection-title">名场面</h3>
+            <label class="offline-field"><span><strong>收藏方式</strong><small>独立模式用书签收藏。自动模式下每次播放器截图都收藏。长按可写感想，右键查看本集。关闭后保留已有数据，仅本机可用。</small></span>
+              <select id="offlineSceneMode"><option value="off">关闭</option><option value="separate">截图与书签分开</option><option value="auto">所有截图自动收藏</option></select>
+            </label>
             <h3 class="settings-subsection-title">播放器截图</h3>
             <div class="offline-field offline-value-field" data-offline-value="screenshot_root">
               <span><strong>截图保存目录</strong><small>使用默认目录时，截图保存在媒体库下的「截图」文件夹。</small></span>
@@ -2346,15 +2353,16 @@
     <script src="/modules/settings-help.js?v=20261116-library-settings" defer></script>
     <script src="/modules/settings-save.js?v=20261212-layout" defer></script>
     <script src="/modules/events.js?v=20261212-back-top" defer></script>
-    <script src="/modules/keyboard.js?v=20261210-quick-record-pin" defer></script>
+    <script src="/modules/keyboard.js?v=20261222-scenes" defer></script>
     <script src="/modules/desktop-control.js?v=20261025-shutdown-settings" defer></script>
     <script src="/modules/toolbar-buttons.js?v=20261111-playback-history" defer></script>
     <script src="/modules/collection-edit.js?v=20261222-cleanup" defer></script>
     <script src="/modules/collection-search-history.js?v=20261118" defer></script>
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
     <script src="/modules/danmaku.js?v=20261218-dm-sources" defer></script>
-    <script src="/modules/offline.js?v=20261222-cleanup" defer></script>
-    <script src="/modules/online-playback.js?v=20261222-cast" defer></script>
+    <script src="/modules/offline.js?v=20261222-scenes" defer></script>
+    <script src="/modules/scenes.js?v=1" defer></script>
+    <script src="/modules/online-playback.js?v=20261222-scenes" defer></script>
     <script src="/modules/library-view.js?v=20261220-retry" defer></script>
     <script src="/app.js?v=20261212-perf1" defer></script>
   </body>

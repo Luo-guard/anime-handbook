@@ -33,6 +33,7 @@ DEFAULTS: dict[str, Any] = {
     "qb_category": DEFAULT_CATEGORY,
     "seed_after_done": True,
     "auto_follow": False,
+    "scene_mode": "off",
     "cleanup_enabled": False,
     "cleanup_moves": "1>4",
     "follow_mode": "new",
@@ -121,7 +122,7 @@ def normalize(document: Any) -> dict[str, Any]:
     """把任意输入收敛成合法配置；不认识的多余键直接丢弃。"""
     source = document if isinstance(document, dict) else {}
     result: dict[str, Any] = {}
-    for field, choices in (("follow_mode", ("latest", "new", "season")), ("playback_tls", ("strict", "sites", "compat"))):
+    for field, choices in (("scene_mode", ("off", "separate", "auto")), ("follow_mode", ("latest", "new", "season")), ("playback_tls", ("strict", "sites", "compat"))):
         value = source.get(field)
         result[field] = value if value in choices else DEFAULTS[field]
     try:
