@@ -545,6 +545,9 @@ class PostRoutes:
                         "stats": self.database.stats(),
                     }
                 )
+            elif path == "/api/episode-scores":
+                from . import episode_scores
+                self.send_json({"ok": True, "count": episode_scores.assign(self.database, body.get("changes"))})
             elif path == "/api/notes":
                 anime_id = body.get("anime_id")
                 event_id = self.database.add_note(
@@ -555,6 +558,7 @@ class PostRoutes:
                     if isinstance(body.get("themes"), list)
                     else None,
                     episode_keys=list(body.get("episode_keys") or []),
+                    rating=body.get("rating"),
                     raw_directives=str(body.get("raw_directives") or ""),
                 )
                 self.send_json({"ok": True, "event_id": event_id}, 201)

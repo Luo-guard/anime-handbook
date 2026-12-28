@@ -38,3 +38,21 @@
   #feelingsPanel .feel-stats {margin:6px 0;padding:7px 12px}
   #feelingsPanel .feel-chart svg {height:162px}
 }
+
+.feel-config {width:min(620px,94vw);max-height:86vh;overflow:auto;margin:auto;padding:22px;border:none;border-radius:20px;background:var(--surface)}
+.feel-config::backdrop {background:#12202065}
+.feel-config :is(header,footer) {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.feel-config header h2 {margin:0;font-size:22px}
+.feel-config footer {position:sticky;bottom:-22px;padding:14px 0 22px;background:var(--surface);border-top:1px solid var(--line)}
+.feel-config footer button {background:var(--accent-deep);color:white}
+.feel-config button:disabled {opacity:.45;cursor:default}
+.feel-config input {width:100%;min-width:0;padding:8px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink)}
+.feel-config input[type=color] {height:38px;padding:3px;cursor:pointer}
+.feel-config input[type=search] {flex:1 1 140px}
+.feel-config [role=alert] {color:#b44336}
+.feel-level {display:grid;align-items:center;grid-template-columns:15% 1fr 20% 12% 34px;gap:6px;margin:8px 0}
+.feel-old {display:grid;grid-template-columns:1fr 90px;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:12px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.feel-old small {display:block;margin:3px 0}
+.feel-config section {margin-bottom:12px}
+.feel-options button {max-width:100%;overflow-wrap:anywhere}
+.feel-options button[aria-pressed=true] {background:color-mix(in srgb,var(--tone) 45%,black)}

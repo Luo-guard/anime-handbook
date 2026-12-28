@@ -13,7 +13,7 @@
       }
     </script>
     <link rel="stylesheet" href="/styles.css?v=20261227-import" />
-    <link rel="stylesheet" href="/feelings.css?v=1" />
+    <link rel="stylesheet" href="/feelings.css?v=2" />
   </head>
   <body>
     <div class="app-shell">
@@ -1335,9 +1335,11 @@
             </div>
           </div>
           <div class="setting-row stacked">
-            <span><strong>单集观感</strong><small>偏好在本机浏览器立即生效。详情页「观感」可补评分和自定义五档名称。</small></span>
+            <span><strong>单集观感</strong><small>偏好在本机浏览器立即生效。详情页「观感」可补评分和自定义评分档位。</small></span>
             <div class="eg-entry-grid">
-              <label>评分方式 <select id="feelScale"><option value="five">五档观感</option><option value="ten">十分制</option><option value="stars">五星制</option><option value="custom">自定义五档</option></select></label>
+              <label>评分方式 <select id="feelScale"><option value="five">五档观感</option><option value="ten">十分制</option><option value="stars">五星制</option><option value="custom">自定义</option></select></label>
+              <button type="button" class="secondary-button" id="feelCustomize">编辑评分档位</button>
+              <button type="button" class="secondary-button" id="feelOrganize">整理历史评分</button>
               <label class="switch-row compact"><input type="checkbox" id="feelPrompt"><span class="switch"></span><span>片尾 30 秒提示评分</span></label>
               <label class="switch-row compact"><input type="checkbox" id="feelColors"><span class="switch"></span><span>集数格显示观感颜色</span></label>
             </div>
@@ -2354,7 +2356,7 @@
     <script src="/modules/video-links.js?v=20261111-playback-history" defer></script>
     <script src="/modules/rules-menu.js?v=20261111-playback-history" defer></script>
     <script src="/modules/episode-gesture.js?v=20261218-order" defer></script>
-    <script src="/modules/feelings.js?v=1" defer></script>
+    <script src="/modules/feelings.js?v=2" defer></script>
     <script src="/modules/details.js?v=20261227-feel" defer></script>
     <script src="/modules/detail-wallpapers.js?v=20261116-detail-wallpapers" defer></script>
     <script src="/modules/records.js?v=20261120-share-preview" defer></script>

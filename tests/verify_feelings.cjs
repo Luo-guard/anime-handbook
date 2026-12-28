@@ -22,4 +22,7 @@ assert.deepEqual([...values(data,"trend")],[null,null,7,null]);
 assert.deepEqual([...values(data,"avg")],[6,7.5,7,null]);
 data[1].value=null;
 assert.deepEqual([...values(data,"trend")],[null,null,null,null]);
+const manual = rows(anime,[{...rec("0:1","当时很喜欢"),rating:9.25},rec("0:1","5")],0);
+assert.equal(manual[0].value,9.25);
+assert.match(manual[0].history[0],/9.25/);
 console.log("Episode feelings: history, gaps, aliases, SP, independent watch state and aggregates passed.");

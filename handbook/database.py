@@ -14,6 +14,7 @@ import tempfile
 import threading
 import uuid
 from datetime import timedelta
+from . import episode_scores
 from .concurrency import database_state
 from .record_identity import read_aliases, store_aliases, collapse_repaired
 from .common import (BGM_OFFICIAL_SOURCE, CATEGORY_NAMES, DATA_ROOT, DB_PATH, episode_groups, episode_groups_summary, generated_episodes, json_dumps, json_list, normalize_bgm_sources, normalize_episodes, normalize_theme_ids, normalize_watched_keys, now_iso,
@@ -2024,6 +2025,7 @@ class HandbookDB:
         *,
         themes: list[str] | None = None,
         episode_keys: list[Any] | None = None,
+        rating: float | None = None,
         raw_directives: str = "",
     ) -> int:
         content = content.strip()
@@ -2033,14 +2035,18 @@ class HandbookDB:
             raise KeyError("关联的动漫不存在")
         theme_ids = normalize_theme_ids(themes if themes is not None else theme, theme)
         primary_theme = theme_ids[0] if theme_ids else "other"
+        if "episode_rating" in theme_ids:
+            rating = episode_scores.parse(content) if rating is None else episode_scores.numeric(rating)
+        else:
+            rating = None
         episode_json = json_dumps([str(item) for item in (episode_keys or [])])
         stamp = now_iso()
         with self._write_lock, self.connect() as db:
             cursor = db.execute(
                 """
                 INSERT INTO events(
-                    event_type, anime_id, episodes, content, theme, themes, raw_directives, created_at, updated_at
-                ) VALUES ('note', ?, ?, ?, ?, ?, ?, ?, ?)
+                    event_type, anime_id, episodes, content, theme, themes, rating, raw_directives, created_at, updated_at
+                ) VALUES ('note', ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     anime_id,
@@ -2048,6 +2054,7 @@ class HandbookDB:
                     content,
                     primary_theme,
                     json_dumps(theme_ids),
+                    rating,
                     raw_directives,
                     stamp,
                     stamp,
@@ -2137,7 +2144,7 @@ class HandbookDB:
         with self.connect() as db:
             rows = db.execute(
                 """
-                SELECT id, event_type, content, created_at, theme, themes, episodes, raw_directives
+                SELECT id, event_type, content, created_at, theme, themes, episodes, raw_directives, rating
                 FROM events
                 WHERE anime_id = ? AND event_type IN ('note', 'anime_comment') AND trim(content) <> ''
                 ORDER BY julianday(created_at) DESC, id DESC
@@ -2184,6 +2191,13 @@ class HandbookDB:
             original = db.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
             if original is None:
                 return False
+            if "episode_rating" in theme_ids:
+                if rating is not None:
+                    rating = episode_scores.numeric(rating)
+                elif original["content"] == content and original["rating"] is not None:
+                    rating = original["rating"]
+                else:
+                    rating = episode_scores.parse(content)
             stamp = now_iso()
             if time_mode == "copy":
                 # A retry of the same save must not insert a second copy.
@@ -2725,7 +2739,7 @@ class HandbookDB:
         with self.connect() as db:
             rows = db.execute(
                 """
-                SELECT id, content, created_at, theme, themes, episodes
+                SELECT id, content, created_at, theme, themes, episodes, rating
                 FROM events
                 WHERE anime_id = ? AND event_type = 'note'
                 ORDER BY julianday(created_at) DESC, id DESC
@@ -2747,6 +2761,7 @@ class HandbookDB:
                     {
                         "id": event["id"],
                         "themes": matched_themes,
+                        "rating": event["rating"],
                         "content": str(event.get("content") or ""),
                         "created_at": event["created_at"],
                     }

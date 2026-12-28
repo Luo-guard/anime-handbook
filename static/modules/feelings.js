@@ -10,17 +10,18 @@ window.feelings = (() => {
     try { return JSON.parse(localStorage.getItem(prefKey())) || {}; } catch { return {}; }
   }
   function setPref(changes) {
-    try { localStorage.setItem(prefKey(),JSON.stringify({...prefs(),...changes})); }
+    try { localStorage.setItem(prefKey(),JSON.stringify({...prefs(),...changes})); return true; }
     catch { toast("浏览器无法保存观感偏好","error"); }
   }
   function paint() {
+    const tone=palette();
     const enabled=prefs().colors && state.settings.show_episode_review_rating_marks!==false;
     for(const cell of document.querySelectorAll("#episodeGrid [data-episode-key]")){
       cell.style.removeProperty("--feel-tone");
       if(!enabled)continue;
       const list=state.episodeRecordAnnotations?.[cell.dataset.episodeKey] || [];
-      const value=list.filter(a=>a.themes.includes("episode_rating")).map(a=>score(a.content)).find(Boolean);
-      if(value)cell.style.setProperty("--feel-tone",colors[Math.ceil(value/2)-1]);
+      const value=list.filter(a=>a.themes.includes("episode_rating")).map(ratingOf).find(Boolean);
+      if(value)cell.style.setProperty("--feel-tone",tone(value));
     }
   }
   function syncPrefs(){
@@ -29,22 +30,165 @@ window.feelings = (() => {
     $("#feelPrompt").checked=Boolean(p.prompt);
     $("#feelColors").checked=Boolean(p.colors);
   }
-  function scaleChange(t){
-    if(t.value==="custom"){
-      const input=prompt("按 2、4、6、8、10 分依次填写五档名称，用逗号分隔",(prefs().labels||names).join("，"));
-      const labels=input?.split(/[,，]/).map(s=>s.trim());
-      if(labels?.length!==5 || labels.some(s=>!s || s.length>12)){
-        t.value=prefs().scale||"five";
-        if(input!=null) toast("请填写五个名称，每项不超过 12 字","error");
-        return;
+  function levels(p=prefs()) {
+    if(Array.isArray(p.levels) && p.levels.length>=2 && p.levels.length<=10 &&
+        p.levels.every((l,i)=>l && typeof l.name==="string" && typeof l.value==="number" &&
+          l.value>(p.levels[i-1]?.value||0) && l.value<=10 && /^#[0-9a-f]{6}$/i.test(l.color))) return p.levels;
+    return names.map((name,i)=>({name:p.labels?.[i]||name,value:2*i+2,color:colors[i],emoji:""}));
+  }
+  function palette(){
+    const p=prefs();
+    const custom=p.scale==="custom"?levels(p):null;
+    return v=>custom ? custom.reduce((a,b)=>Math.abs(v-b.value)<Math.abs(v-a.value)?b:a).color : colors[Math.ceil(v/2)-1];
+  }
+  function ratingOf(r){
+    return r.rating>0 && r.rating<=10 ? Number(r.rating) : score(r.content);
+  }
+  function modal(title,markup){
+    const d=document.createElement("dialog");
+    d.className="feel feel-config";
+    d.setAttribute("aria-label",title);
+    d.innerHTML='<header><h2>'+title+'</h2>'+button('aria-label="关闭"','×')+'</header>'+markup;
+    document.body.append(d);
+    d.querySelector("header button").onclick=()=>d.close();
+    d.onclose=()=>d.remove();
+    d.showModal();
+    return d;
+  }
+  function refresh(){
+    syncPrefs();
+    paint();
+    if($("#feelingsTab")?.classList.contains("active") && $("#progressModal").open)open();
+  }
+  function editScale(){
+    const d=modal("自定义评分",'<p>设置 2 至 10 档，分值从低到高排列。调整档位不会改写过去的分数。</p>'+
+      '<form><div class="feel-level"><small>表情</small><small>名称</small><small>分值</small><small>颜色</small></div>'+
+      '<section></section><div class="feel-bar">'+button("data-add","＋ 添加一档")+button("data-reset","恢复默认五档")+'</div>'+
+      '<p role="alert"></p><footer><small>分值范围 0.01–10，最多两位小数</small><button type="submit">保存并使用</button></footer></form>');
+    const form=d.querySelector("form"), list=form.querySelector("section");
+    function controls(){
+      form.querySelector("[data-add]").disabled=list.children.length>=10;
+      for(const b of list.querySelectorAll("button"))b.disabled=list.children.length<=2;
+    }
+    function add(l){
+      const row=document.createElement("div");
+      row.className="feel-level";
+      row.innerHTML='<input aria-label="表情" maxlength="16" placeholder="可选"><input aria-label="名称" required maxlength="12">'+
+        '<input aria-label="分值" type="number" min="0.01" max="10" step="0.01" required><input aria-label="颜色" type="color">'+button('aria-label="移除档位"',"−");
+      const [emoji,name,value,color]=row.querySelectorAll("input");
+      emoji.value=l.emoji||"";name.value=l.name;value.value=l.value;color.value=l.color;
+      row.querySelector("button").onclick=()=>{row.remove();controls();};
+      list.append(row);controls();
+    }
+    levels().forEach(add);
+    form.querySelector("[data-reset]").onclick=()=>{list.replaceChildren();levels({}).forEach(add);};
+    form.querySelector("[data-add]").onclick=()=>{
+      const last=list.lastElementChild;
+      const max=last.querySelector('[type=number]').valueAsNumber;
+      if(max===10){
+        const prev=last.previousElementSibling.querySelector('[type=number]').valueAsNumber;
+        add({name:"",color:"#586ca0",value:prev<9.99?Math.round((prev+max)*50)/100:""});
+        list.insertBefore(list.lastElementChild,last);
+      }else add({name:"",color:"#586ca0",value:10});
+      Array.from(list.querySelectorAll('[aria-label="名称"]')).find(input=>!input.value)?.focus();
+    };
+    form.onsubmit=e=>{
+      e.preventDefault();
+      const draft=Array.from(list.children,row=>{
+        const [emoji,name,value,color]=row.querySelectorAll("input");
+        return {emoji:emoji.value.trim(),name:name.value.trim(),value:value.valueAsNumber,color:color.value};
+      });
+      if(draft.some((l,i)=>!l.name || l.value<=(draft[i-1]?.value||0)) || new Set(draft.map(l=>l.name)).size!==draft.length){
+        form.querySelector("[role=alert]").textContent="请填写不同的档位名称，分值需逐档递增。";return;
       }
-      setPref({labels});
+      if(setPref({scale:"custom",levels:draft})){d.close();refresh();}
+    };
+  }
+  function scaleChange(t){
+    if(t.value==="custom" && !prefs().levels){
+      t.value=prefs().scale||"five";editScale();return;
     }
     setPref({scale:t.value});
-    syncPrefs();
+    syncPrefs();paint();
+  }
+  async function organize(){
+    const d=modal("整理历史评分",'<p>正在读取本档案的单集评分…</p>');
+    try{
+      const {items}=await api("/api/episode-scores");
+      if(!d.open)return;
+      d.querySelector("p").textContent="只补充分值，保留原文与记录时间。没有把握的可以留空。";
+      const body=document.createElement("div");
+      d.append(body);
+      body.innerHTML='<div class="feel-bar"><select aria-label="识别状态"><option value="manual">待确认</option><option value="known">已识别</option><option value="all">全部未整理</option></select>'+
+        '<input type="search" placeholder="搜索番名或原文">'+button("data-fill","采用本页识别结果")+'</div><section></section>'+
+        '<div class="feel-bar">'+button("data-prev","上一页")+'<small></small>'+button("data-next","下一页")+'</div>'+
+        '<p role="alert"></p><footer><span></span>'+button("data-write","保存分值")+'</footer>';
+      const q=s=>body.querySelector(s), chosen=new Map();
+      let page=0, visible=[];
+      const status=q("select"),search=q("input"),write=q("[data-write]");
+      const animeById=new Map(state.animes.map(a=>[a.id,a]));
+      if(!items.some(x=>x.suggested==null))status.value="known";
+      function summary(){
+        q("footer span").textContent="已填写 "+chosen.size+" 条 · 最多 500 条";
+        write.disabled=!chosen.size || chosen.size>500;
+      }
+      function render(){
+        const term=search.value.trim().toLowerCase();
+        const filtered=items.filter(x=>(status.value==="all" || (x.suggested==null)===(status.value==="manual")) &&
+          (x.title+" "+x.content).toLowerCase().includes(term));
+        const pages=Math.max(1,Math.ceil(filtered.length/20));
+        page=Math.min(page,pages-1);
+        visible=filtered.slice(page*20,page*20+20);
+        q("small").textContent=filtered.length+" 条 · "+(page+1)+" / "+pages;
+        q("[data-prev]").disabled=!page;q("[data-next]").disabled=page+1===pages;
+        q("[data-fill]").disabled=!visible.some(x=>x.suggested!=null);
+        q("section").innerHTML=visible.map(x=>{
+          const anime=animeById.get(x.anime_id);
+          const refs=x.episodes.map(key=>episodeLabelOf(episodeStorageKey(key,anime))).join("、");
+          return '<label class="feel-old"><span><b>'+esc(x.title||"未关联番剧")+' · '+esc(refs||"未关联集数，仅补分不会加入曲线")+'</b><small>'+esc(x.created_at.slice(0,10))+'</small>'+esc(x.content)+'</span>'+
+            '<input type="number" min="0.01" max="10" step="0.01" aria-label="补充分值" placeholder="'+(x.suggested??"分值")+'"></label>';
+        }).join("") || "<p>没有符合条件的记录。</p>";
+        q("section").querySelectorAll("input").forEach((input,i)=>{
+          const x=visible[i];
+          input.value=chosen.get(x.id)??"";
+          input.oninput=()=>{
+            if(!input.value)chosen.delete(x.id);
+            else chosen.set(x.id,input.valueAsNumber);
+            summary();
+          };
+        });
+        summary();
+      }
+      search.oninput=status.onchange=()=>{page=0;render();};
+      q("[data-prev]").onclick=()=>{page--;render();};
+      q("[data-next]").onclick=()=>{page++;render();};
+      q("[data-fill]").onclick=()=>{
+        for(const x of visible)if(x.suggested!=null && !chosen.has(x.id))chosen.set(x.id,x.suggested);
+        render();
+      };
+      write.onclick=async()=>{
+        const changes=items.filter(x=>chosen.has(x.id)).map(({id,record_uid,updated_at,content})=>
+          ({id,record_uid,updated_at,content,value:chosen.get(id)}));
+        if(changes.some(x=>!(x.value>0 && x.value<=10) || Number(x.value.toFixed(2))!==x.value)){
+          q("[role=alert]").textContent="请输入 0.01 到 10 的分值，最多两位小数。";return;
+        }
+        if(!confirm("确认给 "+changes.length+" 条历史记录补充分值？包括其他页已填写的项目，原文保持不变。"))return;
+        body.inert=true;
+        try{
+          await api("/api/episode-scores",{method:"POST",body:JSON.stringify({changes})});
+          d.close();toast("已整理 "+changes.length+" 条单集评分");
+          if(state.progressAnime)refreshEpisodeRecordAnnotations(state.progressAnime.id);
+          refresh();
+        }catch(err){q("[role=alert]").textContent=err.message;}
+        finally{body.inert=false;}
+      };
+      render();
+    }catch(err){d.querySelector("p").textContent=err.message;}
   }
   document.addEventListener("DOMContentLoaded",()=>{
     syncPrefs();
+    $("#feelCustomize").onclick=editScale;
+    $("#feelOrganize").onclick=organize;
     $("#feelScale").onchange=e=>scaleChange(e.target);
     $("#feelPrompt").onchange=e=>setPref({prompt:e.target.checked});
     $("#feelColors").onchange=e=>{setPref({colors:e.target.checked});paint();};
@@ -58,12 +202,13 @@ window.feelings = (() => {
     return m && +m[1]>0 && +m[1]<=10 ? +m[1] : null;
   }
   function options() {
-    const {scale,labels} = prefs();
+    const p=prefs(),scale=p.scale;
+    if(scale==="custom")return levels(p).map(l=>[l.value,[l.emoji,l.name].filter(Boolean).join(" ")]);
     if (scale==="ten" || scale==="stars") return Array.from({length:10},(_,i)=>[i+1,scale==="ten"?String(i+1):((i+1)/2)+"★"]);
-    return names.map((n,i)=>[2*i+2,scale==="custom" && labels?.[i] || n]);
+    return names.map((n,i)=>[2*i+2,n]);
   }
-  function choices(value) {
-    return '<span class="feel-options">'+options().map(([v,label])=>button('data-v="'+v+'" aria-pressed="'+(v===value)+'" style="--tone:'+colors[Math.ceil(v/2)-1]+'" title="'+v+' 分"',esc(label))).join("")+'</span>';
+  function choices(value,available=options(),tone=palette()) {
+    return '<span class="feel-options">'+available.map(([v,label])=>button('data-v="'+v+'" aria-pressed="'+(v===value)+'" style="--tone:'+tone(v)+'" title="'+v+' 分"',esc(label))).join("")+'</span>';
   }
   function attach(field) {
     const box = document.createElement("div");
@@ -83,7 +228,7 @@ window.feelings = (() => {
     try {
       const content = kind==="episode_rating" ? value+" 分" : value.trim();
       const result=await api("/api/notes",{method:"POST",body:JSON.stringify({
-        anime_id:anime.id,episode_keys:[String(ep.key)],theme:kind,themes:[kind],content,
+        rating:kind==="episode_rating"?Number(value):null,anime_id:anime.id,episode_keys:[String(ep.key)],theme:kind,themes:[kind],content,
         raw_directives:recordTextFormat({themes:[kind==="episode_rating"?"单集评分":"单集评价"],
           anime:anime.display_name,episodes:ep.display_label || ep.label,content})
       })});
@@ -93,7 +238,7 @@ window.feelings = (() => {
         if (state.settings.detail_records_tab !== false) loadDetailRecords(true);
       }
       if (state.activeView==="timeline") renderTimeline().catch(console.warn);
-      return {id:result.event_id,content,kinds:[kind],episodes:[String(ep.key)]};
+      return {id:result.event_id,content,rating:kind==="episode_rating"?Number(value):null,kinds:[kind],episodes:[String(ep.key)]};
     } finally { pending.delete(key); }
   }
   function episodes(anime) {
@@ -117,8 +262,8 @@ window.feelings = (() => {
         const row=map.get(k);
         if (!row) continue;
         if (r.kinds.includes("episode_rating")) {
-          row.value ??= score(r.content);
-          row.history.push(r.content);
+          row.value ??= ratingOf(r);
+          row.history.push(r.rating!=null && score(r.content)!==r.rating ? r.content+"（"+r.rating+" 分）" : r.content);
         }
         if (r.kinds.includes("episode_review")) row.notes.push(r.content);
       }
@@ -143,6 +288,7 @@ window.feelings = (() => {
     });
   }
   function plot(data,view,preview) {
+    const tone=palette();
     const points=values(data,view);
     const x=i=>i*49+26, y=v=>175-v*15;
     const width=Math.max(data.length*49+4,60);
@@ -150,11 +296,11 @@ window.feelings = (() => {
     const dots=data.map((r,i)=>{
       const v=points[i], a=x(i);
       const tip=esc("第 "+r.label+" 集 "+r.title+" · "+(v==null?"暂无分值":+v.toFixed(2)+" 分")+" "+(r.notes[0]||""));
-      if (view==="band") return button('data-go="'+i+'" title="'+tip+'" style="--tone:'+(v?colors[Math.ceil(v/2)-1]:"var(--line)")+'"',esc(r.label));
+      if (view==="band") return button('data-go="'+i+'" title="'+tip+'" style="--tone:'+(v?tone(v):"var(--line)")+'"',esc(r.label));
       let path="";
       if (v!=null && points[i-1]!=null) path='<path d="M'+x(i-1)+' '+y(points[i-1])+' L'+a+' '+y(v)+'" stroke="var(--accent)" stroke-width="2.5"/>';
       return path+'<g data-go="'+i+'" tabindex="0" role="button" aria-label="'+tip+'"><title>'+tip+'</title><rect x="'+(a-23)+'" width="46" height="208" fill="transparent"/>'+
-        (v==null?"":'<circle cx="'+a+'" cy="'+y(v)+'" r="5" fill="'+colors[Math.ceil(v/2)-1]+'"/><text x="'+a+'" y="'+(y(v)-10)+'">'+(+v.toFixed(1))+'</text>')+
+        (v==null?"":'<circle cx="'+a+'" cy="'+y(v)+'" r="5" fill="'+tone(v)+'"/><text x="'+a+'" y="'+(y(v)-10)+'">'+(+v.toFixed(2))+'</text>')+
         '<text x="'+a+'" y="197">'+esc(r.label)+'</text></g>';
     }).join("");
     if (view==="band") return '<div class="feel-band">'+dots+'</div>';
@@ -183,7 +329,7 @@ window.feelings = (() => {
     const select=(id,labels,active)=>'<select aria-label="'+id+'" data-select="'+id+'">'+Object.entries(labels).map(([k,v])=>'<option value="'+k+'" '+(k===active?"selected":"")+'>'+v+'</option>').join("")+'</select>';
     panel.innerHTML='<div class="feel-bar"><strong>单集观感</strong>'+
       select("类型",{"0":"正片","1":"特别篇"},"0")+select("图表",{raw:"单集评分",trend:"连续三集均分",avg:"累计均分",band:"观感色带"},view)+
-      select("评分方式",{five:"五档观感",ten:"十分制",stars:"五星制",custom:"自定义五档"},prefs().scale||"five")+'</div>'+
+      select("评分方式",{five:"五档观感",ten:"十分制",stars:"五星制",custom:"自定义"},prefs().scale||"five")+button("data-custom","编辑档位")+'</div>'+
       '<div class="feel-stats"></div><div class="feel-chart"></div><p class="feel-tip"></p>'+
       '<div class="feel-bar"><strong>逐集评分</strong><small>点选即保存，不修改已看状态</small>'+select("筛选",{all:"全部集数",missing:"已看未评分",notes:"有评价未评分",scenes:"有名场面"},"all")+
       '<label><input type="checkbox" '+(prefs().prompt?"checked":"")+'> 片尾提醒评分</label></div><div class="feel-list"></div>';
@@ -197,11 +343,13 @@ window.feelings = (() => {
     function render() {
       data=rows(anime,records,type);
       const rated=data.filter(r=>r.value!=null);
+      const available=options(),tone=palette();
+      const highest=available.at(-1)[0];
       const avg=rated.length?(rated.reduce((n,r)=>n+r.value,0)/rated.length).toFixed(2):"—";
       const sorted=[...rated].sort((a,b)=>b.value-a.value);
       const stat=(title,value)=>'<div><small>'+title+'</small><strong>'+esc(value)+'</strong></div>';
       q(".feel-stats").innerHTML=stat("单集均分",avg)+stat("已评分",rated.length+" / "+data.length)+
-        stat("神回",rated.filter(r=>r.value===10).length)+stat("我的总评",anime.personal_rating_text || anime.personal_score || "—")+stat("Bangumi",anime.bgm_score || "—");
+        stat(prefs().scale==="custom"?"最高档":"神回",rated.filter(r=>r.value===highest).length)+stat("我的总评",anime.personal_rating_text || anime.personal_score || "—")+stat("Bangumi",anime.bgm_score || "—");
       const high=sorted[0],low=sorted.at(-1);
       const best=values(data,"trend").reduce((top,v,i)=>v!=null && (!top || v>top.v)?{v,i}:top,null);
       q(".feel-tip").textContent=!rated.length?"点下方任意分值即可记录，未评分集数留空。":
@@ -215,7 +363,7 @@ window.feelings = (() => {
       q(".feel-list").innerHTML=filtered.map(r=>'<article data-row="'+r.i+'"><div class="feel-bar"><b>第 '+esc(r.label)+' 集</b><span>'+esc(r.title)+'</span><small>'+
         (r.watched?"已看":"未看")+' · '+(r.value?r.value+" 分":"未评分")+'</small>'+
         (r.count?button("data-scenes",r.count+" 个名场面"):"")+(showEpisodeReviewRecord()?button("data-review","写评价"):"")+button("data-play","播放")+'</div>'+
-        (showEpisodeRatingRecord()?choices(r.value):"")+(r.history.length?'<details><summary>评分记录 · '+r.history.length+'</summary>'+r.history.map(esc).join("　/　")+'</details>':"")+
+        (showEpisodeRatingRecord()?choices(r.value,available,tone):"")+(r.history.length?'<details><summary>评分记录 · '+r.history.length+'</summary>'+r.history.map(esc).join("　/　")+'</details>':"")+
         r.notes.map(n=>'<p>'+esc(n)+'</p>').join("")+'</article>').join("") || "<p>当前没有符合条件的集数。</p>";
     }
     panel.onchange=e=>{
@@ -241,6 +389,7 @@ window.feelings = (() => {
     panel.onpointerout=e=>{if(e.target.closest("[data-v]") && view==="raw")draw();};
     panel.onkeydown=e=>{if(e.target.matches("g[data-go]") && ["Enter"," "].includes(e.key)){e.preventDefault();e.target.dispatchEvent(new MouseEvent("click",{bubbles:true}));}};
     panel.onclick=async e=>{
+      if(e.target.closest("[data-custom]"))return editScale();
       const go=e.target.closest("[data-go]");
       if(go){
         if(filter!=="all"){q('[data-select="筛选"]').value=filter="all";render();}
