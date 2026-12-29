@@ -31,6 +31,9 @@ const SHORTCUT_ACTIONS = [
   {id:"player_screenshot_copy",name:"截图并复制到剪贴板",key:"Shift+s",enabled:true,scope:"player"},
   {id:"player_scene",name:"独立书签 · 收藏名场面",key:"b",enabled:true,scope:"player"},
   {id:"player_scene_edit",name:"独立书签 · 收藏并写感想",key:"Shift+b",enabled:true,scope:"player"},
+  {id:"player_rating",name:"本集评分",key:"r",enabled:true,scope:"player"},
+  {id:"player_review",name:"写本集评价",key:"Shift+r",enabled:true,scope:"player"},
+  {id:"player_rate_previous",name:"补评连播上一集",key:"Alt+r",enabled:true,scope:"player"},
   {id:"player_prev",name:"上一集",key:"p",enabled:true,scope:"player"},
   {id:"player_next",name:"下一集",key:"n",enabled:true,scope:"player"},
   {id:"player_skip",name:"跳过（按设定的秒数快进）",key:"k",enabled:true,scope:"player"},
@@ -55,7 +58,7 @@ function keyboardPreferences(value=state.settings.keyboard_shortcuts) {
     bindings.quick_record.enabled = false;
   }
   // Preserve pre-existing player bindings on upgrade.
-  for (const id of ["player_scene","player_scene_edit"]) {
+  for (const id of ["player_scene","player_scene_edit","player_rating","player_review","player_rate_previous"]) {
     if (!value?.bindings?.[id] && SHORTCUT_ACTIONS.some(a => a.id !== id &&
         (a.scope === "player" || a.id === "quick_record") && bindings[a.id].enabled &&
         bindings[a.id].keys.some(k => bindings[id].keys.includes(k)))) bindings[id].enabled = false;
@@ -124,6 +127,11 @@ const SHORTCUT_GROUPS = [
   {
     title: "播放器 · 字幕与截图",
     actions: ["player_danmaku", "player_screenshot", "player_screenshot_copy", "player_scene", "player_scene_edit"],
+  },
+  {
+    title: "播放器 · 单集观感",
+    hint: "评分卡内按 1–9 选档，0 选第十档",
+    actions: ["player_rating", "player_review", "player_rate_previous"],
   },
   {
     title: "播放器 · 倍速",
@@ -609,6 +617,20 @@ function handleShortcutMouse(event) {
   }
   const prefs=keyboardPreferences();if(!prefs.enabled)return;
   const key=shortcutKey(event);
+  if (document.querySelector("#offlinePlayer[open]") && !document.querySelector("dialog:modal") &&
+      typeof pcShortcutActionFor === "function") {
+    const id = pcShortcutActionFor(event);
+    if (id && PC_SHORTCUT_RUNNERS[id]) {
+      claimedShortcutMouseButtons.add(event.button);
+      event.preventDefault();
+      event.stopPropagation();
+      if (!shortcutIsEditing(event, {id})) {
+        PC_SHORTCUT_RUNNERS[id]($("#offlineVideo"));
+        pcWake();
+      }
+      return;
+    }
+  }
   const matches=SHORTCUT_ACTIONS.filter(action=>shortcutScope(action)==="app"&&prefs.bindings[action.id].enabled&&prefs.bindings[action.id].keys.includes(key));
   if(matches.length!==1)return;
   claimedShortcutMouseButtons.add(event.button);

@@ -28,6 +28,11 @@ window.feelings = (() => {
     const p=prefs();
     $("#feelScale").value=p.scale || "five";
     $("#feelPrompt").checked=Boolean(p.prompt);
+    $("#feelTiming").hidden=!p.prompt;
+    $("#feelLead").value=seconds(p.lead,30,600);
+    $("#feelStay").value=seconds(p.stay,8,120);
+    $("#feelPause").checked=Boolean(p.pause);
+    $("#feelNext").checked=Boolean(p.next);
     $("#feelColors").checked=Boolean(p.colors);
   }
   function levels(p=prefs()) {
@@ -190,8 +195,19 @@ window.feelings = (() => {
     $("#feelCustomize").onclick=editScale;
     $("#feelOrganize").onclick=organize;
     $("#feelScale").onchange=e=>scaleChange(e.target);
-    $("#feelPrompt").onchange=e=>setPref({prompt:e.target.checked});
+    for (const key of ["prompt","pause","next","lead","stay"]) {
+      const control=$("#feel"+key[0].toUpperCase()+key.slice(1));
+      control.onchange=()=>{
+        if (control.type==="checkbox") setPref({[key]:control.checked});
+        else if (control.value && control.validity.valid) setPref({[key]:control.valueAsNumber});
+        else toast("请输入 "+control.min+" 到 "+control.max+" 之间的整数秒","error");
+        syncPrefs();
+      };
+    }
+    $("#feelPlaybackLink").onclick=()=>showSettingsSection("detail","#feelPlaybackSettings");
+    $("#feelKeys").onclick=()=>showSettingsSection("keyboard",'[data-shortcut-action="player_rating"]');
     $("#feelColors").onchange=e=>{setPref({colors:e.target.checked});paint();};
+    $("#settingsModal")?.addEventListener("beforetoggle",e=>{if(e.newState==="open")syncPrefs();});
     $("#settingsButton")?.addEventListener("click",syncPrefs);
   });
   function score(text) {
@@ -429,86 +445,232 @@ window.feelings = (() => {
     if(!anime)return;
     const key=o?"0:"+onlineLocalEpisodeNumber(o.episode,o.source,o.context?.target?.first):offlineView.playing?.episode_key;
     const list=episodes(anime);
-    const ep=list.find(e=>episodeStorageKey(e.key,anime)===key || String(e.key)===key);
+    const ep=list.find(e=>String(e.key)===String(key)) ||
+      list.find(e=>episodeStorageKey(e.key,anime)===key);
     if(ep)return {anime,ep};
   }
-  let popup, request=0;
-  function dismiss(){request++;popup?.remove();popup=null;}
-  async function quick(auto=false) {
-    dismiss();
-    const token=request, target=playing();
-    if (!showEpisodeRatingRecord()) return;
-    if(!target){if(!auto)toast("请从收藏番剧打开对应集数后评分");return;}
-    const {anime,ep}=target;
-    try{
+  const seconds = (value, fallback, max) =>
+    Number.isInteger(value) && value >= 1 && value <= max ? value : fallback;
+  let session, previous, advancing, popup, loading, hold;
+  function sameEpisode(a,b) {
+    return a && b && a.anime.id===b.anime.id &&
+      episodeStorageKey(a.ep.key,a.anime)===episodeStorageKey(b.ep.key,b.anime);
+  }
+  function resetCard() {
+    clearTimeout(hold);
+    loading=null;
+    clearTimeout(popup?.timer);
+    popup?.box.remove();
+    popup=null;
+  }
+  function active(s) {
+    if (!s || session!==s || !player.open || s.profile!==prefKey() || s.signal?.aborted) return false;
+    const current=playing();
+    s.target ??= current; // Metadata can arrive before the collection has finished loading.
+    return sameEpisode(s.target,current);
+  }
+  function dismiss(afterRating=false) {
+    const card=popup;
+    resetCard();
+    if (!card || !active(card.session)) return;
+    if (afterRating && pcAutoAdvance({afterRating:true})) return;
+    if (card.deferred && video.ended && pcAutoAdvance()) return;
+    if (card.resume && video.paused && !video.ended) video.play().catch(()=>{});
+  }
+  function willAdvance() {
+    advancing=active(session) ? session.target : null;
+  }
+  function deferEnd() {
+    // Keep the original episode bound until an in-flight save or review finishes.
+    if (!popup || !active(popup.session) || (popup.field.hidden && !popup.box.inert)) return false;
+    popup.deferred=true;
+    return true;
+  }
+  function startSession() {
+    resetCard();
+    const target=playing();
+    if (advancing && session?.profile===prefKey()) previous=advancing;
+    else if (!sameEpisode(session?.target,target)) previous=null;
+    advancing=null;
+    if (!target || previous?.anime.id!==target.anime.id || sameEpisode(previous,target)) previous=null;
+    const signal=pcMediaLoad?.signal;
+    session={target,profile:prefKey(),signal,asked:false,settings:prefs()};
+    signal?.addEventListener("abort",resetCard,{once:true});
+    const rating=showEpisodeRatingRecord(), review=showEpisodeReviewRecord();
+    star.hidden=!rating && !review;
+    star.style.display=star.hidden?"none":"";
+    const keys=keyboardPreferences(), binding=keys.bindings[rating?"player_rating":"player_review"];
+    const shortcut=keys.enabled && binding?.enabled ? binding.keys.map(shortcutLabel).join(" / ") : "";
+    const label=rating ? "本集评分" : "写本集评价";
+    star.title=label+(shortcut?"（"+shortcut+"）":"")+(rating && review?" · 长按写评价":"");
+    star.setAttribute("aria-label",label);
+  }
+  function showNote(card) {
+    if (!showEpisodeReviewRecord()) return;
+    clearTimeout(card.timer);
+    card.field.hidden=card.box.querySelector("[data-save]").hidden=false;
+    card.box.querySelector("[data-note]").hidden=true;
+    card.field.focus();
+  }
+  function canSwitch(card) {
+    if (card.box.inert) return false;
+    if (card.field.value.trim()) {
+      toast("请先保存正在写的评价");
+      card.field.focus();
+      return false;
+    }
+    return true;
+  }
+  function renderCard(card,back,note=false) {
+    const {box,records}=card;
+    const {anime,ep}=back ? previous : card.session.target;
+    const row=rows(anime,records,Number(ep.type||0)).find(x=>x.ep.key===ep.key);
+    if (!row) return dismiss();
+    const label=ep.display_label || "第 "+row.label+" 集";
+    const rating=showEpisodeRatingRecord();
+    const autoNext=!back && rating && card.settings.next===true && !!pcNextPlayable();
+    card.back=back;
+    card.advance=false;
+    box.innerHTML=(previous ? '<div class="feel-targets">'+
+      button('data-current aria-pressed="'+!back+'"',"本集")+
+      button('data-previous aria-pressed="'+back+'"',"补评上一集")+'</div>' : "")+
+      '<div class="feel-bar"><strong>'+esc(label)+' · '+(row.value?row.value+" 分":"这一集怎么样？")+'</strong>'+
+      button("data-close","关闭")+'</div>'+
+      (rating?choices(row.value):"")+button("data-note","写评价")+
+      '<textarea hidden rows="3" aria-label="单集评价" placeholder="写下这一集的感想"></textarea>'+
+      button("data-save hidden","保存评价")+
+      (autoNext ? '<small class="feel-tip">保存新评分后将播放下一集</small>' : "");
+    const field=card.field=box.querySelector("textarea");
+    field.onkeydown=e=>e.stopPropagation();
+    box.querySelector("[data-note]").hidden=!showEpisodeReviewRecord();
+    if (note || !rating) showNote(card);
+    box.onclick=async e=>{
+      e.stopPropagation();
+      const b=e.target.closest("button");
+      if (!b || box.inert || !active(card.session)) return;
+      clearTimeout(card.timer);
+      if (b.hasAttribute("data-close")) return dismiss();
+      if (b.hasAttribute("data-note")) return showNote(card);
+      if (b.matches("[data-current],[data-previous]")) {
+        const toPrevious=b.hasAttribute("data-previous");
+        if (back!==toPrevious && canSwitch(card)) renderCard(card,toPrevious);
+        return;
+      }
+      const value=Number(b.dataset.v);
+      if (!value && !field.value.trim()) { field.focus(); return; }
+      box.inert=true;
+      try {
+        if (value && value!==row.value) {
+          const saved=await save(anime,ep,value);
+          records.unshift(saved);
+          row.value=value;
+          card.advance=autoNext;
+          box.querySelectorAll("[data-v]").forEach(x=>x.setAttribute("aria-pressed",x===b));
+          box.querySelector("strong").textContent=label+" · "+value+" 分";
+          if (card.advance && !field.hidden) box.querySelector(".feel-tip").textContent="保存评价后将播放下一集";
+        }
+        if (!value) records.unshift(await save(anime,ep,field.value,"episode_review"));
+        if (popup===card && active(card.session) && (!value || field.hidden)) dismiss(card.advance);
+        if (state.progressAnime?.id===anime.id && $("#feelingsTab").classList.contains("active")) open();
+        toast(value?"已评分":"已保存评价");
+      } catch(err) { toast(err.message,"error"); }
+      finally { box.inert=false; }
+    };
+  }
+  async function quick({auto=false,back=false,note=false}={}) {
+    if (!showEpisodeRatingRecord() && (auto || !showEpisodeReviewRecord())) return;
+    const s=session;
+    if (!active(s)) { if(!auto) toast("请从收藏番剧打开对应集数后评分"); return; }
+    if (back && !previous) {toast("自动连播后可补评刚看完的上一集");return;}
+    if (popup) {
+      clearTimeout(popup.timer);
+      if (popup.back!==back && canSwitch(popup)) renderCard(popup,back,note);
+      else if (popup.back===back && note && !popup.box.inert) showNote(popup);
+      return;
+    }
+    const token=loading={};
+    const {anime,ep}=s.target;
+    try {
       const {records}=await api("/api/animes/"+anime.id+"/comments?related=1");
-      if(token!==request || !player.open || playing()?.ep.key!==ep.key || playing()?.anime.id!==anime.id)return;
-      const r=rows(anime,records,Number(ep.type||0)).find(x=>x.ep.key===ep.key);
-      if(!r || (auto && r.value))return;
-      const box=popup=document.createElement("div");
+      if (loading!==token || !active(s)) return;
+      if (auto && records.some(r=>r.kinds.includes("episode_rating") && ratingOf(r) &&
+          r.episodes.some(k=>episodeStorageKey(k,anime)===episodeStorageKey(ep.key,anime)))) return;
+      const box=document.createElement("div");
+      const card=popup={session:s,box,records,settings:prefs()};
       box.className="feel feel-pop";
-      box.innerHTML='<div class="feel-bar"><strong>'+esc(ep.display_label||"第 "+r.label+" 集")+' · '+(r.value?r.value+" 分":"这一集怎么样？")+'</strong>'+button("data-close","关闭")+'</div>'+
-        choices(r.value)+button("data-note","写评价")+'<textarea hidden rows="3" placeholder="写下这一集的感想"></textarea>'+button("data-save hidden","保存评价");
+      box.setAttribute("role","group");
+      box.setAttribute("aria-label","单集观感");
       (document.fullscreenElement||document.getElementById("offlinePlayerVideoWrap")).append(box);
       box.onpointerdown=e=>e.stopPropagation();
-      box.querySelector("textarea").onkeydown=e=>e.stopPropagation();
-      if(!showEpisodeReviewRecord())box.querySelector("[data-note]").hidden=true;
-      box.onclick=async e=>{
-        e.stopPropagation();
-        const b=e.target.closest("button");
-        if(!b)return;
-        if(b.hasAttribute("data-close"))return dismiss();
-        const field=box.querySelector("textarea");
-        if(b.hasAttribute("data-note")){
-          field.hidden=box.querySelector("[data-save]").hidden=false;
-          field.focus();return;
-        }
-        const rating=b.dataset.v;
-        if(!rating && !field.value.trim())return;
-        box.inert=true;
-        try {
-          if(rating && +rating!==r.value){
-            await save(anime,ep,+rating);
-            r.value=+rating;
-            box.querySelectorAll("[data-v]").forEach(x=>x.setAttribute("aria-pressed",x===b));
-            box.querySelector("strong").textContent=ep.display_label+" · "+rating+" 分";
-          }
-          if(!rating)await save(anime,ep,field.value,"episode_review");
-          if(popup===box && (!rating || field.hidden))dismiss();
-          if(state.progressAnime?.id===anime.id && $("#feelingsTab").classList.contains("active"))open();
-          toast(rating?"已评分":"已保存评价");
-        }catch(err){toast(err.message,"error");}
-        finally{box.inert=false;}
-      };
-      if(auto) setTimeout(()=>{if(popup===box && box.querySelector("textarea").hidden)dismiss();},8000);
-    }catch(err){if(!auto)toast(err.message,"error");}
+      box.ondblclick=e=>e.stopPropagation();
+      renderCard(card,back,note);
+      if (popup!==card) return;
+      pcWake();
+      if (card.settings.pause && !video.paused && !video.ended) {
+        card.resume=true;
+        video.pause();
+      }
+      if (auto) card.timer=setTimeout(()=>{
+        if (popup===card && card.field.hidden && !box.inert) dismiss();
+      },seconds(card.settings.stay,8,120)*1000);
+    } catch(err) {
+      if (loading===token) { dismiss(); if(!auto) toast(err.message,"error"); }
+    } finally { if (loading===token) loading=null; }
   }
-  if(star && video){
-    star.onclick=()=>popup?dismiss():quick();
-    let asked=false, enabled=false;
-    video.addEventListener("loadedmetadata",()=>{dismiss();asked=false;enabled=prefs().prompt;
-      star.hidden=!showEpisodeRatingRecord();
-      star.style.display=star.hidden?"none":"";});
-    player.addEventListener("close",dismiss);
+  function toggleRating() {
+    if (popup && !canSwitch(popup)) return;
+    if (popup) dismiss();
+    else quick();
+  }
+  function writeReview() {
+    if (showEpisodeReviewRecord()) quick({note:true});
+  }
+  function ratePrevious() { quick({back:true}); }
+  if (star && video) {
+    let held=false;
+    star.onpointerdown=e=>{
+      held=false;
+      clearTimeout(hold);
+      if (e.button!==0 || !e.isPrimary || !showEpisodeReviewRecord()) return;
+      hold=setTimeout(()=>{held=true;writeReview();},500);
+    };
+    for (const event of ["pointerup","pointerleave","pointercancel"]) star.addEventListener(event,()=>clearTimeout(hold));
+    star.oncontextmenu=e=>e.preventDefault();
+    star.onclick=e=>{
+      if (!held || !e.detail) toggleRating();
+      held=false;
+    };
+    video.addEventListener("loadedmetadata",startSession);
+    video.addEventListener("play",()=>{if(popup) popup.resume=false;});
+    player.addEventListener("close",()=>{
+      if (player.open) return;
+      resetCard();
+      session=previous=advancing=null;
+    });
     video.addEventListener("timeupdate",()=>{
-      if(enabled && !asked && !popup && !video.paused && !video.seeking && video.duration>60 &&
-         video.duration-video.currentTime<=30 && video.duration-video.currentTime>28){
-        asked=true;quick(true);
+      const s=session;
+      if (!s || s.asked || !s.settings.prompt || popup || loading || video.paused || video.seeking ||
+          !Number.isFinite(video.duration) || video.duration<=0 || !showEpisodeRatingRecord()) return;
+      const remaining=video.duration-video.currentTime;
+      // Seeking or fast playback can skip the threshold. Never prompt at the very start of a short clip.
+      const lead=seconds(s.settings.lead,30,600);
+      if (remaining>0 && remaining<=(lead>=video.duration ? video.duration/2 : lead) && active(s)) {
+        s.asked=true;
+        quick({auto:true});
       }
     });
     document.addEventListener("keydown",e=>{
-      if(!player.open || e.defaultPrevented || e.isComposing || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
-          document.querySelector("dialog:modal") || e.target.closest("input,textarea,select,[contenteditable]"))return;
+      if (!popup || !player.open || e.defaultPrevented || e.isComposing || e.repeat || e.altKey || e.ctrlKey ||
+          e.metaKey || e.shiftKey || document.querySelector("dialog:modal") ||
+          e.target.closest("input,textarea,select,[contenteditable]")) return;
       const keys=keyboardPreferences();
-      if(!keys.enabled || star.hidden || (keys.bindings.quick_record?.enabled &&
-          keys.bindings.quick_record.keys.includes(shortcutKey(e))))return;
-      if(popup && e.key==="Escape")dismiss();
-      else if(popup && /^[0-9]$/.test(e.key))popup.querySelectorAll("[data-v]")[(+e.key||10)-1]?.click();
-      else if(pcShortcutActionFor(e))return;
-      else if(e.key.toLowerCase()==="r")star.click();
-      else return;
+      if (!keys.enabled || (keys.bindings.quick_record?.enabled && keys.bindings.quick_record.keys.includes(shortcutKey(e)))) return;
+      if (e.key==="Escape") { if(canSwitch(popup)) dismiss(); }
+      else if (showEpisodeRatingRecord() && /^[0-9]$/.test(e.key)) {
+        if (!popup.box.inert) popup.box.querySelectorAll("[data-v]")[(+e.key||10)-1]?.click();
+      } else return;
       e.preventDefault();e.stopImmediatePropagation();
     },true);
   }
-  return {open,attach,score,rows,values,paint};
+  return {open,attach,score,rows,values,paint,toggleRating,writeReview,ratePrevious,willAdvance,deferEnd};
 })();

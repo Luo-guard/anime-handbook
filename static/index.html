@@ -13,7 +13,7 @@
       }
     </script>
     <link rel="stylesheet" href="/styles.css?v=20261227-import" />
-    <link rel="stylesheet" href="/feelings.css?v=2" />
+    <link rel="stylesheet" href="/feelings.css?v=3" />
   </head>
   <body>
     <div class="app-shell">
@@ -649,7 +649,7 @@
                 </span>
               </span>
               <button type="button" class="pc-btn" id="pcSkipForward" title="快进 80 秒（长按修改秒数）" aria-label="快进 80 秒（长按修改秒数）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/><text id="pcSkipGlyphText" x="11.3" y="16.4" text-anchor="middle" font-size="7" font-weight="700" fill="currentColor" stroke="none">80</text></svg></button>
-              <button type="button" class="pc-btn" id="pcFeel" title="本集评分（R）" aria-label="本集评分"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2 15 8.5 22 10 17 15 18 22 12 18.5 6 22 7 15 2 10 9 8.5Z"/></svg></button>
+              <button type="button" class="pc-btn" id="pcFeel" title="本集评分 · 长按写评价" aria-label="本集评分"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2 15 8.5 22 10 17 15 18 22 12 18.5 6 22 7 15 2 10 9 8.5Z"/></svg></button>
               <button type="button" class="pc-btn" id="pcScene" hidden title="收藏名场面 · 长按写感想 · 右键查看本集" aria-label="收藏名场面"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
               <button type="button" class="pc-btn" id="pcScreenshot" aria-label="截图" title="截图（S）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
             </span>
@@ -1340,9 +1340,23 @@
               <label>评分方式 <select id="feelScale"><option value="five">五档观感</option><option value="ten">十分制</option><option value="stars">五星制</option><option value="custom">自定义</option></select></label>
               <button type="button" class="secondary-button" id="feelCustomize">编辑评分档位</button>
               <button type="button" class="secondary-button" id="feelOrganize">整理历史评分</button>
-              <label class="switch-row compact"><input type="checkbox" id="feelPrompt"><span class="switch"></span><span>片尾 30 秒提示评分</span></label>
               <label class="switch-row compact"><input type="checkbox" id="feelColors"><span class="switch"></span><span>集数格显示观感颜色</span></label>
             </div>
+          </div>
+          <div class="setting-row stacked">
+            <span><strong>播放器评分</strong><small>点星星评分，长按写评价。连播后可在评分卡里补评上一集。以下偏好在本机浏览器立即生效。</small></span>
+            <div class="feel-play-settings" id="feelPlaybackSettings" tabindex="-1">
+              <label class="switch-row compact"><input type="checkbox" id="feelPrompt"><span class="switch"></span><span>片尾提醒评分</span></label>
+              <div id="feelTiming">
+                <label>距片尾 <input id="feelLead" type="number" min="1" max="600" step="1" aria-label="距片尾秒数"> 秒</label>
+                <label>停留 <input id="feelStay" type="number" min="1" max="120" step="1" aria-label="评分提醒停留秒数"> 秒</label>
+              </div>
+              <label class="switch-row compact"><input id="feelPause" type="checkbox"><span class="switch"></span><span>评分时暂停播放</span></label>
+              <small>关闭评分卡后继续播放。原本暂停的视频会保持暂停。</small>
+              <label class="switch-row compact"><input id="feelNext" type="checkbox"><span class="switch"></span><span>评分后立即播下一集</span></label>
+              <small>独立于播完自动连播。仅新保存本集评分时跳转，补评不跳集。</small>
+            </div>
+            <button type="button" class="secondary-button compact-button" id="feelKeys">设置评分快捷键 ↗</button>
           </div>
           <div class="setting-row stacked">
             <span><strong>单集记录入口</strong><small>关闭后也会从扇区和鼠标手势中隐藏对应的记录动作。</small></span>
@@ -1434,6 +1448,10 @@
           </label>
           <label class="setting-row"><strong>播放倍速</strong><select id="playbackSpeedInput"></select></label>
           <label class="setting-row"><span><strong>自动连播</strong><small>当前视频播完后自动播放播放列表里的下一集；到最后一集就停下。</small></span><span class="switch-row compact"><input type="checkbox" id="playbackAutoNextInput" /><span class="switch"></span></span></label>
+          <div class="setting-row">
+            <span><strong>播放器评分</strong><small>设置片尾提醒、评分时暂停和评分后连播。</small></span>
+            <button type="button" class="secondary-button compact-button" id="feelPlaybackLink">评分设置 ↗</button>
+          </div>
           <label class="setting-row"><span><strong>快进时长</strong><small>用于播放器顶栏的快进按钮。</small></span><span class="inline-input"><input type="number" id="playbackSkipInput" min="1" max="600" step="1" /><span class="input-unit">秒</span></span></label>
           <h3 class="settings-subsection-title" id="playbackRulesHeading" tabindex="-1">在线片源</h3>
           <label class="setting-row"><span><strong>打开播放来源时检索</strong><small>按下方顺序检索，最多同时查 3 个站点。偏好按本机浏览器和档案立即保存。</small></span>
@@ -2356,7 +2374,7 @@
     <script src="/modules/video-links.js?v=20261111-playback-history" defer></script>
     <script src="/modules/rules-menu.js?v=20261111-playback-history" defer></script>
     <script src="/modules/episode-gesture.js?v=20261218-order" defer></script>
-    <script src="/modules/feelings.js?v=2" defer></script>
+    <script src="/modules/feelings.js?v=3" defer></script>
     <script src="/modules/details.js?v=20261227-feel" defer></script>
     <script src="/modules/detail-wallpapers.js?v=20261116-detail-wallpapers" defer></script>
     <script src="/modules/records.js?v=20261120-share-preview" defer></script>
@@ -2369,14 +2387,14 @@
     <script src="/modules/settings-help.js?v=20261116-library-settings" defer></script>
     <script src="/modules/settings-save.js?v=20261212-layout" defer></script>
     <script src="/modules/events.js?v=20261212-back-top" defer></script>
-    <script src="/modules/keyboard.js?v=20261222-scenes" defer></script>
+    <script src="/modules/keyboard.js?v=20261228-ratings" defer></script>
     <script src="/modules/desktop-control.js?v=20261025-shutdown-settings" defer></script>
     <script src="/modules/toolbar-buttons.js?v=20261111-playback-history" defer></script>
     <script src="/modules/collection-edit.js?v=20261222-cleanup" defer></script>
     <script src="/modules/collection-search-history.js?v=20261118" defer></script>
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
     <script src="/modules/danmaku.js?v=20261218-dm-sources" defer></script>
-    <script src="/modules/offline.js?v=20261222-scenes" defer></script>
+    <script src="/modules/offline.js?v=20261228-ratings" defer></script>
     <script src="/modules/scenes.js?v=4" defer></script>
     <script src="/modules/online-playback.js?v=20261222-scenes" defer></script>
     <script src="/modules/library-view.js?v=20261227-import" defer></script>

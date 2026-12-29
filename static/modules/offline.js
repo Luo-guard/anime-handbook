@@ -1035,7 +1035,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#offlineVideo")?.addEventListener("ended", () => {
     saveOfflineResume();
     // 播完接着播播放列表的下一集（设置里可关）。没有下一集就停在原地。
-    pcAutoAdvance();
+    if (!window.feelings?.deferEnd()) pcAutoAdvance();
   });
 });
 
@@ -1172,7 +1172,7 @@ let pcSuppressWake = 0;
 // 这些情况不能自动藏：面板/菜单开着、正在输弹幕。控件上有键盘焦点（Tab 选中
 // 的按钮）不算——那样焦点停在一个按钮上，进度条就永远不收了。
 function pcHoldControls(wrap) {
-  if ($(".danmaku-panel:not(.hidden)")) return true;
+  if ($(".feel-pop, .danmaku-panel:not(.hidden)")) return true;
   if ($("#pcUpscaleMenu:not(.hidden)")) return true;
   if ($("#pcSpeedMenu") && !$("#pcSpeedMenu").classList.contains("hidden")) return true;
   if ($("#pcPlaylistMenu") && !$("#pcPlaylistMenu").classList.contains("hidden")) return true;
@@ -1383,16 +1383,22 @@ function pcStep(direction) {
 
 // 自动连播：播完一集就顺着播放列表往下走。本地文件缺失的不连贯，
 // 就不硬跳（否则会弹「文件找不到了」）；最后一集自然停住。
-function pcAutoAdvance() {
+function pcAutoAdvance({ afterRating = false } = {}) {
   if (!$("#offlinePlayer")?.open) return false;
-  if (state.settings?.player_autoplay_next === false) return false;
-  const { files, index } = pcPlaylist();
-  if (index < 0) return false;
-  const next = files[index + 1];
+  if (!afterRating && state.settings?.player_autoplay_next === false) return false;
+  const next = pcNextPlayable();
   if (!next) return false;
-  if (!window.onlinePlayback?.current && next.exists === false) return false;
+  window.feelings?.willAdvance();
   pcSelectEpisode(next.id);
   return true;
+}
+
+function pcNextPlayable() {
+  const { files, index } = pcPlaylist();
+  const next = index >= 0 && files[index + 1];
+  if (!next) return null;
+  if (window.onlinePlayback?.current ? (next.playable === false || next.stream) : next.exists === false) return null;
+  return next;
 }
 
 function pcPlaylist() {
@@ -1708,6 +1714,9 @@ const PC_SHORTCUT_RUNNERS = {
   player_rewind: () => pcSeekBy(-5),
   player_forward: () => pcSeekBy(5),
   player_skip: () => pcSeekBy(pcLoadPrefs().skip),
+  player_rating: () => window.feelings?.toggleRating(),
+  player_review: () => window.feelings?.writeReview(),
+  player_rate_previous: () => window.feelings?.ratePrevious(),
   player_prev: () => pcStep(-1),
   player_next: () => pcStep(1),
   player_volume_up: () => pcVolumeBy(0.05),
@@ -1740,6 +1749,7 @@ function pcRenderShortcutHelp() {
     ["player_play_pause", "player_rewind", "player_forward", "player_skip"],
     ["player_volume_up", "player_volume_down", "player_mute", "player_fullscreen"],
     ["player_prev", "player_next", "player_danmaku"],
+    ["player_rating", "player_review", "player_rate_previous"],
     ["player_screenshot", "player_screenshot_copy", ...(window.handbookScenes?.separate ? ["player_scene","player_scene_edit"] : [])],
     ["player_speed_down", "player_speed_up", "player_speed_1", "player_speed_2", "player_speed_3"],
   ];

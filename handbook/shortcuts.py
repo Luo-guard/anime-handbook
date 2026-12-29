@@ -7,6 +7,7 @@ APP_ACTIONS = {"collection", "library", "schedule", "timeline", "statistics", "r
 PLAYER_ACTIONS = {
     "player_play_pause", "player_rewind", "player_forward", "player_volume_up", "player_volume_down",
     "player_mute", "player_fullscreen", "player_danmaku", "player_screenshot", "player_screenshot_copy", "player_scene", "player_scene_edit", "player_prev",
+    "player_rating", "player_review", "player_rate_previous",
     "player_next", "player_skip", "player_speed_down", "player_speed_up",
     "player_speed_1", "player_speed_2", "player_speed_3",
 }
