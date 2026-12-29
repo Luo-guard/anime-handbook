@@ -5,6 +5,8 @@ import org.json.JSONObject;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 
@@ -16,7 +18,7 @@ import java.nio.charset.StandardCharsets;
  */
 final class PcDiscovery {
   private static final int PORT = 43130;
-  private static final long DEADLINE_MS = 3500;
+  private static final long DEADLINE_MS = 4200;
 
   private PcDiscovery() {}
 
@@ -44,25 +46,53 @@ final class PcDiscovery {
     return "";
   }
 
-  private static String parse(String raw, InetAddress from) {
+  // A broadcast can outlive its HTTP listener (DHCP, sleep, VPN changes).
+  // Only accept a valid response from the paired service. Never follow redirects.
+  static boolean reachable(URI base) {
+    HttpURLConnection connection = null;
+    try {
+      connection = (HttpURLConnection) base.resolve("api/sync-status").toURL().openConnection();
+      connection.setInstanceFollowRedirects(false);
+      connection.setUseCaches(false);
+      connection.setConnectTimeout(1100);
+      connection.setReadTimeout(1200);
+      if (connection.getResponseCode() != 200) return false;
+      JSONObject data = new JSONObject(StreamIO.readText(connection.getInputStream(), 65536));
+      return data.optBoolean("ok") && data.optJSONObject("status") != null;
+    } catch (Exception ignored) {
+      return false;
+    } finally {
+      if (connection != null) connection.disconnect();
+    }
+  }
+
+  static String parse(String raw, InetAddress from) {
     try {
       JSONObject data = new JSONObject(raw);
-      if (!"anime-handbook".equals(data.optString("app"))) return "";
+      if (!"anime-handbook".equals(data.optString("app")) || "off".equals(data.optString("mode"))) return "";
       JSONObject urls = data.optJSONObject("urls");
-      if (urls == null) return "";
-      // 同一个局域网优先用 LAN；其次 Tailscale；最后公网。
+      String token = data.optString("token");
+      if (urls == null || from == null || !token.matches("[a-zA-Z0-9_-]+")) return "";
       for (String kind : new String[]{"lan", "tailscale", "funnel"}) {
-        String url = urls.optString(kind, "");
-        if (url.isEmpty()) continue;
-        JSONObject result = new JSONObject();
-        result.put("url", url);
-        result.put("name", data.optString("name", "电脑"));
-        result.put("source", kind);
-        // 广播是从哪台机器来的，一并带上，方便排查「找到的不是我这台」。
-        result.put("from", from == null ? "" : from.getHostAddress());
-        return result.toString();
+        URI base;
+        try { base = URI.create(urls.optString(kind, "")); }
+        catch (IllegalArgumentException invalid) { continue; }
+        String host = base.getHost();
+        if (host == null || base.getUserInfo() != null || base.getRawQuery() != null ||
+            base.getFragment() != null || !("/"+token+"/").equals(base.getRawPath())) continue;
+        if ("funnel".equals(kind)) {
+          if (!"https".equals(base.getScheme()) || !host.endsWith(".ts.net")) continue;
+        } else {
+          if (!"http".equals(base.getScheme()) || base.getPort() <= 0) continue;
+          if ("lan".equals(kind) && !host.equals(from.getHostAddress())) continue;
+          if ("tailscale".equals(kind) && !host.matches("100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.[0-9]+\\.[0-9]+")) continue;
+        }
+        if (!reachable(base)) continue;
+        return new JSONObject().put("url", base.toString())
+            .put("name", data.optString("name", "电脑")).put("source", kind).toString();
       }
     } catch (Exception ignored) {
+      // Ignore malformed or unrelated datagrams.
     }
     return "";
   }

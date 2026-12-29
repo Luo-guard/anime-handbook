@@ -34,7 +34,8 @@ DEFAULT_PORT = 43128
 # 那个端口有可能被别的程序先占（实测 Edge 就监听在上面），Funnel 会转到错的服务。
 LOCAL_PORT = 43129
 _SERVERS: list[ThreadingHTTPServer] = []
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
+_PORT = DEFAULT_PORT
 
 
 # ---------------------------------------------------------------- 配置
@@ -94,27 +95,37 @@ def _beacon_payload(asset_root: Path) -> dict[str, Any]:
     }
 
 
+def _send_beacon(payload: dict[str, Any]) -> None:
+    # A wildcard broadcast can leave via a game accelerator or VPN on Windows.
+    # Bind each datagram to the current LAN interface, not the old DHCP lease.
+    links = payload["urls"]
+    if not links or payload["mode"] == "off":
+        return
+    source = urlparse(links["lan"]).hostname if "lan" in links else lan_ip()
+    if not source or source.startswith("127."):
+        return
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+        sender.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sender.bind((source, 0))
+        sender.sendto(body, ("255.255.255.255", BEACON_PORT))
+
+
 def _beacon_loop(asset_root: Path, stop: threading.Event) -> None:
-    socket_ = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        socket_.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        while not stop.is_set():
-            try:
-                body = json.dumps(_beacon_payload(asset_root), ensure_ascii=False).encode("utf-8")
-                for target in ("255.255.255.255", "127.0.0.1"):
-                    socket_.sendto(body, (target, BEACON_PORT))
-            except OSError:
-                pass
-            stop.wait(3.0)
-    finally:
-        socket_.close()
+    while not stop.is_set():
+        try:
+            _refresh_listeners()
+            if running() and not stop.is_set():
+                _send_beacon(_beacon_payload(asset_root))
+        except OSError:
+            pass
+        stop.wait(3.0)
 
 
 def start_beacon(asset_root_provider: Callable[[], str]) -> None:
     """每 3 秒在局域网喊一声「我在这儿」，手机打开 App 时自己就能找到电脑。
 
-    只广播地址和口令，不含任何内容；关掉手机查看（off）时也照发，
-    但 urls 为空，手机端自然连不上。
+    手机查看关闭时不广播。网卡地址变化后先更新监听，再公布新链接。
     """
     global _BEACON_STOP
     if _BEACON_STOP is not None:
@@ -520,7 +531,7 @@ class _Handler(BaseHTTPRequestHandler):
         tail = parts[1:]
         try:
             if not tail:
-                self._send(HTTPStatus.OK, PAGE.encode("utf-8"), "text/html; charset=utf-8")
+                self._send(HTTPStatus.OK, PAGE.encode("utf-8"), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
                 return
             route = "/".join(tail)
             if route == "api/groups":
@@ -565,7 +576,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._file(target, attachment=True, name=target.name)
                 return
             if route == "v":
-                self._send(HTTPStatus.OK, VIDEO_PAGE.encode("utf-8"), "text/html; charset=utf-8")
+                self._send(HTTPStatus.OK, VIDEO_PAGE.encode("utf-8"), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
                 return
             if route == "api/rules/index":
                 try:
@@ -649,24 +660,6 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"ok": False, "message": str(error) or "出错了"}, 500)
 
 
-def start(asset_root_provider: Callable[[], str], port: int = DEFAULT_PORT) -> ThreadingHTTPServer | None:
-    """启动（或复用）手机看图服务；端口被占或没有局域网时不报错，只是没有链接。"""
-    global _SERVER, _THREAD
-    with _LOCK:
-        if _SERVER is not None:
-            return _SERVER
-        try:
-            server = ThreadingHTTPServer(("0.0.0.0", int(port)), _Handler)
-        except OSError:
-            return None
-        server.daemon_threads = True
-        server.asset_root_provider = asset_root_provider  # type: ignore[attr-defined]
-        thread = threading.Thread(target=server.serve_forever, name="handbook-mobile", daemon=True)
-        thread.start()
-        _SERVER, _THREAD = server, thread
-        return server
-
-
 MODES = ("off", "lan", "tailscale", "both")
 MODE_LABELS = {"off": "关闭", "lan": "局域网", "tailscale": "Tailscale", "both": "局域网 + Tailscale"}
 
@@ -688,7 +681,11 @@ def _ipv4_addresses() -> list[tuple[str, str]]:
     except ImportError:  # pragma: no cover - 桌面端一定有
         return []
     found: list[tuple[str, str]] = []
-    for name, addrs in psutil.net_if_addrs().items():
+    try:
+        interfaces = psutil.net_if_addrs()
+    except OSError:
+        return []
+    for name, addrs in interfaces.items():
         for addr in addrs:
             if addr.family == socket.AF_INET and addr.address:
                 found.append((name, addr.address))
@@ -731,18 +728,59 @@ def _bind(host: str, port: int, kind: str, warnings: list[str], *, visible: bool
 _PROVIDER: Callable[[], str] | None = None
 
 
+def _close_listener(index: int) -> None:
+    server = _SERVERS.pop(index)
+    _BOUND.pop(index)
+    try:
+        server.shutdown()
+    finally:
+        server.server_close()
+
+
 def stop() -> None:
-    """停掉所有监听；换模式、退出程序都走这里。"""
-    global _BOUND
+    """关停后即使广播线程还在运行也不能再次监听。"""
+    global _MODE, _WARNINGS
     with _LOCK:
-        servers, _BOUND = list(_SERVERS), []
-    for server in servers:
-        try:
-            server.shutdown()
-            server.server_close()
-        except OSError:
-            pass
-    _SERVERS.clear()
+        _MODE = "off"
+        _WARNINGS = []
+        while _SERVERS:
+            _close_listener(-1)
+
+
+def _refresh_listeners() -> None:
+    """Reconcile addresses on each beacon without interrupting unaffected services."""
+    global _WARNINGS
+    with _LOCK:
+        if _MODE == "off":
+            return
+        warnings: list[str] = []
+        wanted = {}
+        if _MODE in ("lan", "both"):
+            host = lan_ip()
+            if host:
+                wanted["lan"] = (host, _PORT)
+            if not host or host.startswith("127."):
+                warnings.append("未连接局域网，检查 Wi-Fi 或网线")
+        wanted["local"] = ("127.0.0.1", LOCAL_PORT)
+        if _MODE in ("tailscale", "both"):
+            host = tailscale_ip()
+            if host:
+                if wanted.get("lan") == (host, _PORT):
+                    del wanted["lan"]
+                    warnings.append("默认网络为 Tailscale，暂未获取独立局域网地址")
+                wanted["tailscale"] = (host, _PORT)
+            else:
+                warnings.append("Tailscale 没在运行，找不到 100.x 地址")
+        for index in reversed(range(len(_BOUND))):
+            kind, host, port, _ = _BOUND[index]
+            address = wanted.get(kind)
+            if address and host == address[0] and address[1] in (0, port):
+                del wanted[kind]
+            else:
+                _close_listener(index)
+        for kind, (host, port) in wanted.items():
+            _bind(host, port, kind, warnings, visible=kind != "local")
+        _WARNINGS = warnings
 
 
 def apply(
@@ -759,43 +797,26 @@ def apply(
 ) -> dict[str, Any]:
     """按模式起停：off 全关；lan 只绑局域网地址；tailscale 只绑 100.x；
     both 两个都绑（同一端口、不同网卡，互不冲突）。"""
-    global _MODE, _PROVIDER, _WARNINGS, _VIDEO_PROVIDER, _VIDEO_FILE, _SYNC, _SYNC_STATUS, _SET_STATUS, _SCHEDULE_WEEK
-    mode = mode if mode in MODES else "off"
-    _PROVIDER = asset_root_provider
-    # 切模式时前端只会传模式，别把已经接好的视频数据源清掉。
-    if video_provider is not None:
-        _VIDEO_PROVIDER = video_provider
-    if video_file is not None:
-        _VIDEO_FILE = video_file
-    if sync_provider is not None:
-        _SYNC = sync_provider
-    if sync_status is not None:
-        _SYNC_STATUS = sync_status
-    if set_status is not None:
-        _SET_STATUS = set_status
-    if schedule_week is not None:
-        _SCHEDULE_WEEK = schedule_week
-    stop()
-    _MODE = mode
-    warnings: list[str] = []
-    if mode in ("lan", "both"):
-        host = lan_ip()
-        if host:
-            _bind(host, port, "lan", warnings)
-            if host.startswith("127."):
-                warnings.append("没连上网络，只能本机访问")
-        else:
-            warnings.append("没找到局域网地址，检查一下是不是没连 Wi-Fi")
-    if mode != "off":
-        # 回环给本机和 Funnel 用，不当作手机链接显示。
-        _bind("127.0.0.1", LOCAL_PORT, "local", warnings, visible=False)
-    if mode in ("tailscale", "both"):
-        host = tailscale_ip()
-        if host:
-            _bind(host, port, "tailscale", warnings)
-        else:
-            warnings.append("Tailscale 没在运行，找不到 100.x 地址")
-    _WARNINGS = warnings
+    global _MODE, _PORT, _PROVIDER, _VIDEO_PROVIDER, _VIDEO_FILE, _SYNC, _SYNC_STATUS, _SET_STATUS, _SCHEDULE_WEEK
+    with _LOCK:
+        mode = mode if mode in MODES else "off"
+        _PROVIDER = asset_root_provider
+        # 切模式时前端只会传模式，别把已经接好的视频数据源清掉。
+        if video_provider is not None:
+            _VIDEO_PROVIDER = video_provider
+        if video_file is not None:
+            _VIDEO_FILE = video_file
+        if sync_provider is not None:
+            _SYNC = sync_provider
+        if sync_status is not None:
+            _SYNC_STATUS = sync_status
+        if set_status is not None:
+            _SET_STATUS = set_status
+        if schedule_week is not None:
+            _SCHEDULE_WEEK = schedule_week
+        stop()
+        _MODE, _PORT = mode, port
+        _refresh_listeners()
     return status(asset_root_provider())
 
 
@@ -844,26 +865,54 @@ def funnel_url(port: int | None = None) -> str:
 def status(asset_root: str | Path) -> dict[str, Any]:
     """给界面用：当前模式、可用链接、出错原因。"""
     token_value = token(Path(asset_root))
+    with _LOCK:
+        mode, bound, warnings = _MODE, list(_BOUND), list(_WARNINGS)
     links = [
         {
             "kind": kind,
             "label": MODE_LABELS.get(kind, kind),
             "url": f"http://{host}:{port}/{token_value}/",
         }
-        for kind, host, port, visible in _BOUND
+        for kind, host, port, visible in bound
         if visible
     ]
     # 关掉手机查看时，Funnel 那条也不该出现（它转发的是本机回环）。
-    public = funnel_url() if _MODE != "off" and any(kind == "local" for kind, _h, _p, _v in _BOUND) else ""
+    public = funnel_url() if mode != "off" and any(kind == "local" for kind, _h, _p, _v in bound) else ""
     if public:
         links.append({"kind": "funnel", "label": "公网", "url": f"{public}{token_value}/"})
-    return {"mode": _MODE, "links": links, "warnings": list(_WARNINGS), "port": DEFAULT_PORT}
+    return {"mode": mode, "links": links, "warnings": warnings, "port": next((p for _, _, p, visible in bound if visible), DEFAULT_PORT)}
 
 
 def start(asset_root_provider: Callable[[], str], port: int = DEFAULT_PORT) -> ThreadingHTTPServer | None:
     """兼容旧调用：默认按「局域网」起。"""
     apply("lan", asset_root_provider, port)
     return _SERVERS[0] if _SERVERS else None
+
+
+_LIST_LOADER = """async function refresh() {
+  const summary = document.getElementById("summary");
+  const button = document.querySelector("header button");
+  if (button.disabled) return;
+  button.disabled = true;
+  summary.textContent = "正在读取…";
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(base + "api/__route__", {signal: controller.signal, cache: "no-store"});
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw Error(data.message || "读取失败");
+    render(data.groups || [], data);
+  } catch (error) {
+    summary.textContent = controller.signal.aborted ? "加载超时，请刷新或返回设置重新查找电脑" : "读取失败，" + error.message;
+  } finally {
+    clearTimeout(timer);
+    button.disabled = false;
+  }
+}
+document.querySelector("header button").addEventListener("click", refresh);
+refresh();
+"""
+
 PAGE = """<!DOCTYPE html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8" />
@@ -900,7 +949,7 @@ PAGE = """<!DOCTYPE html>
   .viewer img { max-width: 100%; max-height: 100%; }
 </style></head>
 <body>
-<header><h1>图片库</h1><small id="summary">读取中…</small></header>
+<header><h1>图片库</h1><small id="summary">读取中…</small><button type="button" id="refreshImages">刷新</button></header>
 <div id="groups"></div>
 <div class="viewer" id="viewer">
   <div class="bar"><b id="viewerName"></b><a id="viewerDownload" href="#">下载</a><button type="button" id="viewerClose">关闭</button></div>
@@ -923,10 +972,8 @@ document.getElementById("viewerClose").addEventListener("click", () => {
   document.getElementById("viewerImage").src = "";
 });
 
-async function load() {
-  const response = await fetch(base + "api/groups");
-  const data = await response.json();
-  const groups = data.groups || [];
+function render(groups, data) {
+  document.getElementById("groups").replaceChildren();
   document.getElementById("summary").textContent = groups.length ? groups.length + " 组 · " + data.total + " 张" : "还没有截图";
   if (!groups.length) {
     document.getElementById("groups").innerHTML = '<p class="empty">电脑上还没截过图</p>';
@@ -949,16 +996,7 @@ async function load() {
     document.getElementById("groups").append(section);
   }
 }
-loadSavedNames();
-document.getElementById("refreshVideos")?.addEventListener("click", () => {
-  loadSavedNames();
-  load().catch((error) => { document.getElementById("summary").textContent = "刷新失败：" + error.message; });
-});
-
-load().catch((error) => {
-  document.getElementById("summary").textContent = "读取失败：" + error.message;
-});
-</script>
+""" + _LIST_LOADER.replace("__route__", "groups") + """</script>
 </body></html>
 """
 
@@ -1070,10 +1108,8 @@ document.getElementById("sheetClose").addEventListener("click", () => {
   document.getElementById("sheet").classList.remove("open");
 });
 
-async function load() {
-  const response = await fetch(base + "api/videos");
-  const data = await response.json();
-  const groups = data.groups || [];
+function render(groups, data) {
+  document.getElementById("grid").replaceChildren();
   document.getElementById("summary").textContent = groups.length
     ? groups.length + " 部 · " + data.total + " 集 · " + fmt(data.bytes) : "电脑上还没有视频";
   const grid = document.getElementById("grid");
@@ -1091,9 +1127,6 @@ async function load() {
     grid.append(card);
   }
 }
-load().catch((error) => {
-  document.getElementById("summary").textContent = "读取失败：" + error.message;
-});
-</script>
+""" + _LIST_LOADER.replace("__route__", "videos") + """</script>
 </body></html>
 """

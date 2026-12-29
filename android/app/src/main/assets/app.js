@@ -1454,8 +1454,8 @@ function settings(){
 
 <section class="group"><h3>${ICON.info}电脑内容</h3><div class="group-body">
  <div class="pc-card">
-  <div class="pc-head"><span class="pc-dot ${pcUrl?'on':''}"></span><b id="pcStatus">${pcUrl?'已设置电脑地址':pcDiscovering?'正在局域网里找…':'还没有连接电脑'}</b></div>
-  <p class="pc-url" id="pcUrlText">${pcUrl?esc(pcUrl):'点下面的「自动查找电脑」，或把电脑上的地址粘进来。'}</p>
+  <div class="pc-head"><span class="pc-dot"></span><b id="pcStatus">${pcUrl?'已设置电脑地址':pcDiscovering?'正在局域网里找…':'还没有连接电脑'}</b></div>
+  <p class="pc-url" id="pcUrlText">${pcUrl?esc(pcDisplayUrl(pcUrl)):'点下面的「自动查找电脑」，或把电脑上的地址粘进来。'}</p>
  </div>
  <div class="pc-actions">
   <button class="primary" type="button" onclick="openPcGallery()">图片库</button>
@@ -1496,22 +1496,37 @@ function settings(){
  if(!pcUrl&&!pcAutoTried){pcAutoTried=true;findPc(true);}
  loadPcSyncStatus();
 }
-function openPcGallery(){
- const input=document.querySelector('#pcGalleryUrl');
- const url=(input?.value||'').trim();
- if(!/^https?:\/\//i.test(url)){toast('先粘贴电脑上的地址');return;}
- if(typeof native.savePcGalleryUrl==='function'&&!native.savePcGalleryUrl(url)){toast('这个地址存不下来，检查一下');return;}
- if(typeof native.openPcGallery==='function'&&native.openPcGallery())return;
- toast('打不开，检查地址和网络');
+function pcDisplayUrl(url){
+ try{return new URL(url).origin;}catch{return '请检查电脑地址';}
 }
 
-function refreshPcCard(url,label){
+function pcConnection(label,connected=false){
+ const status=document.querySelector('#pcStatus');
+ if(status)status.textContent=label;
+ document.querySelector('.pc-dot')?.classList.toggle('on',connected);
+}
+
+function openPcGallery(){return openPcLibrary('openPcGallery');}
+function openPcVideos(){return openPcLibrary('openPcVideos');}
+function openPcLibrary(method){
+ const url=document.querySelector('#pcGalleryUrl')?.value.trim()||'';
+ if(!/^https?:\/\//i.test(url)){toast('请先查找电脑或填写地址');return;}
+ if(pcDiscovering){toast('正在查找电脑，请稍候');return;}
+ if(url!==storedPcUrl()){
+  if(!native.savePcGalleryUrl?.(url)){toast('请检查电脑地址');return;}
+  refreshPcCard(url,'正在验证电脑地址…');
+  loadPcSyncStatus();
+ }
+ if(!native[method]?.())toast('打开失败，请检查地址和网络');
+}
+
+function refreshPcCard(url,label,connected=false){
  const status=document.querySelector('#pcStatus');
  const text=document.querySelector('#pcUrlText');
  const dot=document.querySelector('.pc-dot');
  if(status)status.textContent=label||(url?'已设置电脑地址':'还没有连接电脑');
- if(text)text.textContent=url||'点下面的「自动查找电脑」，或把电脑上的地址粘进来。';
- if(dot)dot.classList.toggle('on',Boolean(url));
+ if(text)text.textContent=url?pcDisplayUrl(url):'点下面的「自动查找电脑」，或把电脑上的地址粘进来。';
+ if(dot)dot.classList.toggle('on',connected);
  const input=document.querySelector('#pcGalleryUrl');
  if(input)input.value=url||'';
 }
@@ -1522,8 +1537,8 @@ async function findPc(automatic=false){
  const initialUrl=storedPcUrl();
  const enteredUrl=()=>document.querySelector('#pcGalleryUrl')?.value.trim();
  const initialInput=enteredUrl();
- const status=document.querySelector('#pcStatus');
- if(status)status.textContent='正在局域网里找…';
+ pcConnection("正在查找并验证电脑…");
+
  const findButton=document.querySelector('#pcFind');
  if(findButton)findButton.disabled=true;
  try{
@@ -1534,14 +1549,18 @@ async function findPc(automatic=false){
   if(currentInput!==undefined&&currentInput!==initialInput&&currentInput!==initialUrl)return;
   const url=info?.url||'';
   if(!url)throw new Error('没找到电脑，检查是否连接同一个 Wi-Fi');
+  if(automatic && initialUrl){
+   const path=new URL(initialUrl).pathname.replace(/\/+$/,'');
+   if(!path || new URL(url).pathname.replace(/\/+$/,'')!==path)throw new Error('没有找到原来配对的电脑');
+  }
   if(!native.savePcGalleryUrl?.(url))throw new Error('找到了电脑，但地址保存失败');
   const where={lan:'局域网',tailscale:'Tailscale',funnel:'公网'}[info.source]||'';
-  refreshPcCard(url,'已找到 '+(info.name||'电脑')+(where?' · '+where:''));
-  loadPcSyncStatus();
+  refreshPcCard(url,'已找到 '+(info.name||'电脑')+(where?' · '+where:''),true);
+  loadPcSyncStatus(false);
  }catch(error){
   const current=document.querySelector('#pcStatus');
   if(current&&storedPcUrl()===initialUrl){
-   current.textContent=initialUrl?'已设置电脑地址':error.message;
+   pcConnection(initialUrl?'未连上电脑，请检查网络或重新查找':error.message);
    if(!automatic)toast(error.message);
   }
  }finally{
@@ -1549,7 +1568,7 @@ async function findPc(automatic=false){
   const current=document.querySelector('#pcFind');
   if(current)current.disabled=false;
   const status=document.querySelector('#pcStatus');
-  if(status?.textContent==='正在局域网里找…')status.textContent=storedPcUrl()?'已设置电脑地址':'还没有连接电脑';
+  if(status?.textContent==='正在查找并验证电脑…')status.textContent=storedPcUrl()?'已设置电脑地址':'还没有连接电脑';
  }
 }
 
@@ -1591,7 +1610,7 @@ function updatePcSyncButton(){
  button.textContent=pcSyncUrl?'同步中…':'立即同步';
 }
 
-async function loadPcSyncStatus(){
+async function loadPcSyncStatus(reconnect=true){
  if(!document.querySelector('#pcSyncState'))return;
  updatePcSyncButton();
  const url=storedPcUrl();
@@ -1603,10 +1622,21 @@ async function loadPcSyncStatus(){
  pcStatusRequest=request;
  const isCurrent=()=>pcStatusRequest===request&&storedPcUrl()===url;
  try{
-  const data=JSON.parse(await pcGet('api/sync-status',30000));
-  if(isCurrent())renderPcSyncStatus(data.status);
+  const data=JSON.parse(await pcGet('api/sync-status',6000));
+  if(!data?.status || data.ok===false)throw new Error('电脑返回的状态无效');
+  if(isCurrent()){
+   if(!document.querySelector('.pc-dot.on'))pcConnection('已连接电脑',true);
+   renderPcSyncStatus(data.status);
+  }
  }catch(error){
-  if(isCurrent())showPcSyncStatus('读取电脑同步状态失败',error.message);
+  if(isCurrent() && document.querySelector('#pcSyncState')){
+   pcConnection('电脑连接中断');
+   showPcSyncStatus('读取电脑同步状态失败','请检查网络，或点「自动查找电脑」');
+   if(reconnect && !pcDiscovering && document.querySelector('#pcGalleryUrl')?.value.trim()===url){
+    pcStatusRequest=null;
+    await findPc(true);
+   }
+  }
  }finally{
   if(pcStatusRequest===request)pcStatusRequest=null;
  }
@@ -1630,20 +1660,15 @@ async function syncPcNow(){
    toast('已同步');
   }
  }catch(error){
-  if(isVisible())showPcSyncStatus('电脑同步未完成',error.message);
+  if(isVisible()){
+   const offline=/failed to connect|timeout|timed out|unreachable|电脑没有响应|无法连接电脑|connection (?:reset|refused)/i.test(error.message);
+   showPcSyncStatus('电脑同步未完成',offline?'请重新查找电脑，并核对上次同步结果':error.message);
+   if(offline)pcConnection('电脑连接中断');
+  }
  }finally{
   pcSyncUrl='';
   updatePcSyncButton();
  }
-}
-
-function openPcVideos(){
- const input=document.querySelector('#pcGalleryUrl');
- const url=(input?.value||'').trim();
- if(!/^https?:\/\//i.test(url)){toast('先粘贴电脑上的地址');return;}
- if(typeof native.savePcGalleryUrl==='function'&&!native.savePcGalleryUrl(url)){toast('这个地址存不下来，检查一下');return;}
- if(typeof native.openPcVideos==='function'&&native.openPcVideos())return;
- toast('当前版本还不支持视频库，请更新 APK');
 }
 
 function bindSettings(){

@@ -80,6 +80,35 @@ class MobileGalleryTest(unittest.TestCase):
             urllib.request.urlopen(self.base + "img?p=" + evil, timeout=5)
         self.assertEqual(caught.exception.code, 404)
 
+    def test_beacon_uses_advertised_interface_not_default_broadcast_route(self):
+        payload = {"mode": "lan", "urls": {"lan": "http://192.0.2.5:43128/example/"}}
+        with patch.object(mobile_gallery.socket, "socket") as make_socket:
+            sender = make_socket.return_value.__enter__.return_value
+            mobile_gallery._send_beacon(payload)
+            sender.bind.assert_called_once_with(("192.0.2.5", 0))
+            self.assertEqual(sender.sendto.call_args.args[1], ("255.255.255.255", mobile_gallery.BEACON_PORT))
+            mobile_gallery._send_beacon({**payload, "mode": "off"})
+            sender.sendto.assert_called_once()
+
+    def test_beacon_refresh_moves_only_the_changed_interface(self):
+        with patch.object(mobile_gallery, "lan_ip", return_value="127.0.0.2"), \
+             patch.object(mobile_gallery, "funnel_url", return_value=""):
+            mobile_gallery._refresh_listeners()
+            first = list(mobile_gallery._SERVERS)
+            mobile_gallery._refresh_listeners()
+            self.assertEqual(first, mobile_gallery._SERVERS)
+            new = mobile_gallery._beacon_payload(self.root)["urls"]["lan"]
+            self.assertEqual(urllib.parse.urlparse(new).hostname, "127.0.0.2")
+            self.assertEqual(urllib.parse.urlparse(new).path, "/" + self.token + "/")
+            direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with direct.open(new + "api/sync-status", timeout=3) as response:
+                self.assertTrue(json.load(response)["ok"])
+            self.assertFalse(any(kind == "lan" and ip == "127.0.0.1"
+                                 for kind, ip, _, _ in mobile_gallery._BOUND))
+            mobile_gallery.stop()
+            mobile_gallery._refresh_listeners()
+            self.assertFalse(mobile_gallery.running())
+
     def test_off_mode_closes_everything(self):
         state = mobile_gallery.apply("off", lambda: str(self.root), 0)
         self.assertEqual(state["mode"], "off")

@@ -112,6 +112,24 @@ async function main() {
     assert.equal(await page.evaluate(() => window.calls.status.at(-1).pcUrl), 'http://found.test/');
     await page.evaluate(() => HandbookPc.result(window.calls.status.at(-1).id, null, '电脑没有响应'));
     assert.equal(await page.locator('#pcSyncState').innerText(), '读取电脑同步状态失败');
+    assert.equal(await page.locator('.pc-dot.on').count(), 0);
+    await page.locator('.pc-manual summary').click();
+    await setPc('http://old.test/pair/');
+    await page.evaluate(() => HandbookPc.result(window.calls.status.at(-1).id, null, '连接失败'));
+    await page.waitForFunction(() => window.calls.discovery.length === 3);
+    await page.evaluate(() => HandbookPc.result(window.calls.discovery.at(-1),
+      '{"url":"http://new.test/pair/","source":"lan"}', null));
+    assert.equal(await page.locator('#pcGalleryUrl').inputValue(),'http://new.test/pair/');
+    assert.equal(await page.locator('#pcUrlText').innerText(),'http://new.test');
+    await page.evaluate(() => HandbookPc.result(window.calls.status.at(-1).id, '{"ok":true,"status":{}}', null));
+    assert.equal(await page.locator('.pc-dot.on').count(), 1);
+    await setPc('http://old.test/pair/');
+    await page.evaluate(() => HandbookPc.result(window.calls.status.at(-1).id, null, '连接失败'));
+    await page.waitForFunction(() => window.calls.discovery.length === 4);
+    await page.evaluate(() => HandbookPc.result(window.calls.discovery.at(-1),
+      '{"url":"http://unrelated.test/other/","source":"lan"}', null));
+    assert.equal(await page.locator('#pcGalleryUrl').inputValue(),'http://old.test/pair/');
+    assert.equal(await page.locator('.pc-dot.on').count(), 0);
     await navigate('home');
 
     await page.getByRole('button', { name: '本机视频' }).click();
