@@ -36,6 +36,10 @@ window.api = async (url, options = {}) => {
   window.__calls.push([String(url), options.method || 'GET', options.body || '']);
   if (String(url).includes('/api/playback/rules')) return { items: window.__rules, default_rule: '' };
   if (String(url).includes('/api/playback/search')) {
+    if (window.__searchMode === 'aliases') {
+      if (String(url).includes('Alternate')) throw new Error('fixture timeout');
+      return { items: [{ id: 'retained', title: '近似番名', playable: true }] };
+    }
     if (window.__searchMode === 'mixed') {
       return {
         items: [
@@ -210,6 +214,18 @@ const pickerDom = `
     assert.ok(mixed.buttons[1].title.includes('脚本'), '悬停要能看原因');
     assert.equal(mixed.summary, '1 条链接无法识别', '要能展开看是哪几条');
     assert.ok(mixed.reasons[0].includes('第 2 集') && mixed.reasons[0].includes('脚本'));
+
+    // 检索第二个番名失败时，前面拿到的结果仍可手动选择。
+    await page.evaluate(async () => {
+      window.__searchMode = 'aliases';
+      const anime = { id: 9, name_cn: '测试番', name: 'Alternate', display_name: '测试番',
+        episodes: [{ key: '0:1', type: 0, sort: 1 }], episode_count: 3, watched_episode_keys: [] };
+      await window.onlinePlayback.openAnime(anime, '', null, { choose: true });
+      document.querySelector('.online-source').open = true;
+    });
+    await page.waitForFunction(() => document.querySelector('.online-source-feedback')?.textContent.includes('已保留'), null, {timeout:3000});
+    assert.equal(await page.locator('.online-source-results button').textContent(), '近似番名');
+    assert.equal(await page.locator('.online-source-results button').isEnabled(), true);
 
     // 8) 选集对话框里的打不开条目：列出来但不能勾。
     const blockedRow = await page.evaluate(() => episodePickRow(

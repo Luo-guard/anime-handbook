@@ -113,7 +113,7 @@ const server = http.createServer((req, res) => {
     last = await page.evaluate(()=>state.settings);
     assert.equal(last.theme_weekly_plan[today], 'ocean');
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'ocean', 'today plan applies immediately');
-    assert.equal(await page.locator('.theme-card.is-active').getAttribute('data-theme-card'), 'ocean');
+    assert.equal(await page.locator('[data-theme-card].is-active').getAttribute('data-theme-card'), 'ocean');
 
     // 4) 给别的日子选一套，不影响今天。
     await page.selectOption(`[data-theme-plan-day="${otherDay}"]`, 'ocean');
@@ -142,7 +142,7 @@ const server = http.createServer((req, res) => {
     const planPatch = await page.evaluate(()=>state.settings);
     assert.equal(planPatch.theme_weekly_plan[today], '', 'deleted profile is removed from the plan');
     assert.equal(await page.locator(`[data-theme-plan-day="${today}"]`).inputValue(), '');
-    assert.equal(await page.locator('.theme-card-main').count(), 2);
+    assert.equal(await page.locator('[data-theme-card] .theme-card-main').count(), 2);
 
     await page.click('#saveSettings');await page.waitForSelector('#settingsModal:not([open])',{state:'attached'});
     assert.equal(patches.at(-1).theme_weekly_plan_enabled,true);

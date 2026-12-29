@@ -120,8 +120,8 @@ function startServer() {
     await page.waitForSelector('#settingsModal[open]');
     await page.click('[data-settings-tab="main"]');
     await page.waitForTimeout(300);
-    assert.equal(await page.locator('.theme-card.is-active').getAttribute('data-theme-card'), RANDOM_ID);
-    assert.match(await page.locator('.theme-card.is-active .theme-card-meta small').innerText(), /海蓝/);
+    assert.equal(await page.locator('[data-theme-card].is-active').getAttribute('data-theme-card'), RANDOM_ID);
+    assert.match(await page.locator('[data-theme-card].is-active .theme-card-meta small').innerText(), /海蓝/);
 
     // 3) 开关回填为开启，点击后立即写入。
     assert.equal(await page.locator('#themeRandomOnOpenInput').isChecked(), true, 'toggle reflects the saved value');

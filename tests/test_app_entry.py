@@ -2,10 +2,17 @@
 import unittest
 from pathlib import Path
 
-from handbook.desktop import should_open_browser
+from handbook.desktop import _instance_names, should_open_browser
 
 
 class BrowserLaunchTest(unittest.TestCase):
+    def test_only_isolated_data_on_a_separate_port_can_run_alongside_desktop(self):
+        main = set(_instance_names(False, Path("data"), 43127))
+        self.assertTrue(main.isdisjoint(_instance_names(True, Path("scratch"), 48947)))
+        self.assertFalse(main.isdisjoint(_instance_names(False, Path("scratch"), 48947)))
+        self.assertFalse(main.isdisjoint(_instance_names(True, Path("scratch"), 43127)))
+        self.assertFalse(main.isdisjoint(_instance_names(True, Path("data"), 48947)))
+
     def test_normal_launch_opens_the_handbook(self):
         self.assertTrue(should_open_browser([], {}))
 

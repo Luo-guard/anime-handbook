@@ -24,7 +24,9 @@ _LOCK = threading.Lock()
 _CATALOGUE_LOCK = threading.Lock()
 _REMOTE = {}
 _REMOTE_EXPIRES = 0
+_DEPRECATED = frozenset()
 _CATALOGUES = {}
+_RATE_LIMITS = {}
 _RULE_ID = re.compile(r"[a-z0-9_-]{1,48}")
 _MAX_RULE = 128 * 1024
 _MAX_RESPONSE = 4 * 1024 * 1024
@@ -58,7 +60,7 @@ def supported(rule):
     return search_ok and chapter_ok
 
 
-def extract_archive(raw):
+def extract_archive(raw, *, deprecated=None):
     rules = {}
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         for entry in archive.infolist():
@@ -71,22 +73,26 @@ def extract_archive(raw):
                 rule = json.loads(archive.read(entry))
             except (UnicodeError, ValueError):
                 continue
+            if deprecated is not None and isinstance(rule, dict) and rule.get("deprecated") is True:
+                deprecated.add(rule_id)
             if supported(rule):
                 rules[rule_id] = {key: value for key, value in rule.items() if not key.startswith("_handbook_")}
     return rules
 
 
 def remote_rules(*, refresh=False):
-    global _REMOTE, _REMOTE_EXPIRES
+    global _REMOTE, _REMOTE_EXPIRES, _DEPRECATED
     with _CATALOGUE_LOCK:
         if not refresh and _REMOTE and time.monotonic() < _REMOTE_EXPIRES:
             return _REMOTE
         try:
-            rules = extract_archive(link_rules.fetch_archive(timeout=12))
+            deprecated = set()
+            rules = extract_archive(link_rules.fetch_archive(timeout=12), deprecated=deprecated)
         except (link_rules.RuleFetchError, zipfile.BadZipFile, RuntimeError):
             raise RequestProblem("暂时连不上 KazumiRules，请稍后重试", 502) from None
         if not rules:
             raise RequestProblem("KazumiRules 暂无兼容规则", 502)
+        _DEPRECATED = frozenset(deprecated.difference(rules))
         _REMOTE, _REMOTE_EXPIRES = rules, time.monotonic() + 600
         return rules
 
@@ -149,7 +155,7 @@ def rule_list(remote=False, *, refresh=False):
          "search": str(rule.get("searchURL") or ""),
          "version": str(rule.get("version", "")),
          "available_version": str(available.get(rule_id, {}).get("version", "")),
-         "installed": rule_id in installed,
+         "installed": rule_id in installed, "deprecated": rule_id in _DEPRECATED,
          "update": rule_id in installed and not rule_id.startswith("custom-") and rule_id in available and _newer_rule(rule, available[rule_id])}
         for rule_id, rule in sorted(rules.items(), key=lambda pair: (pair[0] not in installed, pair[0]))
     ]}
@@ -250,11 +256,25 @@ def _write_rule(path, rule):
 
 
 def _read(url, headers, *, method="GET", body=None):
-    # 偶发的连接被重置很常见（尤其连着搜几个词时），重试一次就过去了；
-    # 真连不上再报错，别让用户看到一次抖动就得自己再点一遍。
+    # A shared playback endpoint can serve every episode and line. Respect
+    # rate limits across requests without retaining signed URLs or headers.
+    host = urlsplit(url).hostname
+    with _LOCK:
+        remaining = _RATE_LIMITS.get(host, 0) - time.monotonic()
+    if remaining > 0:
+        raise RequestProblem(f"站点限制请求频率，请约 {int(remaining) + 1} 秒后再试", 429, "site_limited")
+    # Only replay a dropped GET. A POST may already have issued a playback URL.
     for attempt in range(2):
         try:
-            with request_public(url, method=method, headers=headers, body=body) as (response, final_url):
+            with request_public(url, method=method, headers=headers, body=body, rule_request=True) as (response, final_url):
+                if response.status == 429:
+                    retry = str(response.headers.get("Retry-After") or "").strip()
+                    wait = max(1, min(int(retry), 3600)) if re.fullmatch(r"[0-9]{1,9}", retry) else 60
+                    with _LOCK:
+                        if len(_RATE_LIMITS) >= 64:
+                            _RATE_LIMITS.pop(next(iter(_RATE_LIMITS)))
+                        _RATE_LIMITS[host] = time.monotonic() + wait
+                    raise RequestProblem(f"站点限制请求频率，请约 {wait} 秒后再试", 429, "site_limited")
                 if response.status != 200:
                     # 403/503 有时是 Cloudflare 的验证页：先看一眼正文，别把它当「站点坏了」。
                     if _is_challenge(response.read(65536)):
@@ -267,20 +287,18 @@ def _read(url, headers, *, method="GET", body=None):
                     raise RequestProblem("片源站点返回的资料过大", 502)
                 return raw, final_url
         except ssl.SSLCertVerificationError:
-            # 站点少发中间证书：Python 校验证书链失败，而浏览器/curl 会自动补链。
-            # 这不是网络问题，别让用户去查自己的网。
             raise RequestProblem(
-                "站点少发了中间证书，证书链不完整",
+                f"无法验证 {urlsplit(url).hostname} 的证书，请检查播放设置或切换规则",
                 502, "site_certificate",
             ) from None
         except (OSError, HTTPException):
-            if attempt == 0:
+            if attempt == 0 and method == "GET":
                 time.sleep(0.25)
                 continue
             raise RequestProblem("片源站点连接失败，请重试或切换规则", 502, "site_unreachable") from None
 
 
-_PLACEHOLDER = re.compile(r"@(keyword|source|episodeUrl)\b")
+_PLACEHOLDER = re.compile(r"@(keyword|source|episodeUrl|anime|episode)\b")
 
 
 def _template(value, values, *, encode=False):
@@ -289,6 +307,8 @@ def _template(value, values, *, encode=False):
     if not encode and value in values:
         return values[value]
     def substitute(match):
+        if match[0] not in values:
+            return match[0]
         replacement = str(values[match[0]])
         return quote(replacement, safe="") if encode else replacement
 
@@ -355,7 +375,7 @@ def _text(value, limit=180):
 
 # 站点挡爬虫时返回的不是内容页，而是「验证一下再继续」。这种页面的链接结构一定
 # 对不上，报「没有可用的选集」会把人带去改规则；直接说「要人机验证」才是对的。
-_CHALLENGE_MESSAGE = "站点要求人机验证：先在浏览器里打开这个站点，通过验证后回来重试"
+_CHALLENGE_MESSAGE = "站点要求人机验证，请在原网页观看或切换规则"
 # 强信号：只会出现在拦截页上。
 _CHALLENGE_MARKERS = (
     "cf-browser-verification", "cf_chl_opt", "ddos-guard",
@@ -373,7 +393,7 @@ _CHALLENGE_WEAK_MARKERS = (
 _CHALLENGE_TITLE = re.compile(r"<title[^>]*>([^<]{0,160})</title>", re.I)
 _CHALLENGE_TITLE_WORDS = (
     "just a moment", "attention required", "checking your browser", "cloudflare", "ddos-guard",
-    "安全验证", "人机验证", "验证码", "访问验证", "请稍候",
+    "安全验证", "人机验证", "搜索验证", "验证码", "访问验证", "请稍候",
 )
 
 
@@ -451,7 +471,12 @@ def _link_info(base, node):
         return "", "链接是脚本或下载协议，不是网页地址"
     url = urljoin(base, value)
     try:
-        public_url(url)
+        target, _ = public_url(url)
+        origin = urlsplit(base)
+        # AGE can emit absolute HTTP detail links on an HTTPS search page.
+        if (origin.scheme == "https" and target.scheme == "http"
+                and origin.netloc.lower() == target.netloc.lower() and target.port is None):
+            url = target._replace(scheme="https").geturl()
     except RequestProblem:
         return "", "链接指向本机/内网或格式不合法"
     return url, ""
@@ -498,7 +523,10 @@ def search(rule_id, rule, title):
         url = _template(rule["searchURL"], values, encode=True).replace("{keyword}", quote(title, safe=""))
         page, base = _page(rule, url)
         _remember_host(rule_id, base)
-        for row in _xpath(page, rule["searchList"])[:40]:
+        results = _xpath(page, rule["searchList"])
+        if not results and rule_id == "xfdmneo" and urlsplit(base).hostname == "xifan.moe":
+            raise RequestProblem("旧稀饭已跳转到门户页，请选择稀饭动漫（xfdmnext）", 502, "site_retired")
+        for row in results[:40]:
             rows += 1
             name = _node_text(next(iter(_xpath(row, rule["searchName"], relative=True)), ""))
             target, reason = _link_info(base, next(iter(_xpath(row, rule["searchResult"], relative=True)), ""))
@@ -681,6 +709,8 @@ def _discover_hosts(rule_id, rule):
 
 def _html_roads(rule, provider, rule_id=""):
     url, _ = public_url(provider)
+    # Previously saved providers can still contain an old HTTP detail link.
+    provider, _ = _link_info(rule["baseURL"], provider)
     hosts = _rule_hosts(rule_id, rule)
     if url.hostname not in hosts:
         # 可能是站点换了域名：探一次首页，确认它现在落在哪一个域名上。
@@ -761,7 +791,7 @@ def _issue_play(rule, config, provider, source_id, episode_id):
     if not request.get("url"):
         raise RequestProblem("这条规则没有配置播放地址接口", 502, "rule_stale")
     values = {"@source": str(source_id), "@episode": str(episode_id), "@anime": str(provider)}
-    url = _template(str(request["url"]), values, encode=True)
+    url = _with_query(_template(str(request["url"]), values, encode=True), request.get("query"), values)
     headers = {**_headers(rule), **(request.get("headers") or {})}
     # 这类接口通常按网页端的跨域请求校验来源，缺 Origin 会被判成非法调用。
     parts = urlsplit(str(rule.get("baseURL") or ""))
@@ -848,6 +878,8 @@ def play(rule_id, rule, provider, source_id, episode_id):
         try:
             media, expires = _issue_play(rule, play_cfg, provider, source_id, episode_id)
         except RequestProblem as direct_error:
+            if direct_error.code in {"site_limited", "captcha"}:
+                raise
             # 接口不给地址时再退回「打开播放页嗅探」，两条路拿到的可能是不同的源。
             try:
                 media, kind, browser_headers = playback_stream.resolve_in_browser(url, rule)

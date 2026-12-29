@@ -563,6 +563,19 @@ class BatchDownloadTest(ServerMixin, unittest.TestCase):
         self.service.stop_web_batches()
         web_download.reset()
 
+    def test_site_limit_stops_same_site_line_fallback(self):
+        from handbook.http_support import RequestProblem
+
+        queue = self._queue(91, [("0:1", "limited")])
+        def resolve(_episode_id):
+            raise RequestProblem("请求频率受限", 429, "site_limited")
+        with patch.object(self.service, "_web_candidates") as candidates:
+            self._run_worker(queue, resolve)
+        candidates.assert_not_called()
+        job = self.store.job(queue[0]["media_id"])
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("请求频率受限", job["error"])
+
     def test_one_failed_resolve_does_not_stop_the_rest(self):
         def resolve(episode_id: str):
             if episode_id == "bad":

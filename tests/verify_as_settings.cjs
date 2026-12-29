@@ -23,7 +23,7 @@ const server=http.createServer((req,res)=>{
   const page=await browser.newPage({viewport:{width:1280,height:900}}),errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}`);
-  await page.click('#settingsButton');await page.click('[data-settings-tab="collection"]');
+  await page.click('#settingsButton');await page.click('[data-settings-tab="detail"]');
   await page.selectOption('#collectionAiringSourceInput','as');
   assert.equal(settings.collection_airing_source,'bgm','unsaved control must not persist');
   await page.click('#saveSettings');await page.waitForFunction(()=>!document.querySelector('#settingsModal').open);
@@ -40,7 +40,7 @@ const server=http.createServer((req,res)=>{
   assert.equal(await hideMissingSchedule.isChecked(),false);
   assert.equal(settings.detail_airtime_source,'yuc','detail source waits for save');
   await page.click('#saveSettings');await page.waitForFunction(()=>!document.querySelector('#settingsModal').open);
-  await page.reload();await page.click('#settingsButton');await page.click('[data-settings-tab="collection"]');
+  await page.reload();await page.click('#settingsButton');await page.click('[data-settings-tab="detail"]');
   assert.equal(await page.locator('#collectionAiringSourceInput').inputValue(),'as');
   await page.click('[data-settings-tab="schedule"]');
   assert.equal(await page.locator('#scheduleAiringSourceInput').inputValue(),'as');
@@ -51,6 +51,6 @@ const server=http.createServer((req,res)=>{
   await page.setViewportSize({width:390,height:844});await page.locator('#scheduleAiringSourceInput').scrollIntoViewIfNeeded();
   const box=await page.locator('#scheduleAiringSourceInput').boundingBox();assert(box.x>=0&&box.x+box.width<=390);
   assert.equal(saves,3);assert.deepEqual(errors,[]);
-  console.log('AS settings: separate sections, explicit save, persistence after reload, mobile bounds, no browser errors.');
+  console.log('AS settings: detail and schedule sections, explicit save, persistence after reload, mobile bounds, no browser errors.');
  }finally{await browser.close();server.close()}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1});

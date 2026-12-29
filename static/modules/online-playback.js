@@ -63,7 +63,9 @@ const PLAYBACK_ERRORS = {
   rule_missing: { short: "规则没装", text: "这条规则还没安装：先到「管理规则」里下载它。" },
   site_mismatch: { short: "站点不匹配", text: "这个链接不属于这条规则：换一条规则，或确认链接没贴错。" },
   episode_unplayable: { short: "这集打不开", text: "这一集在站点上打不开：换一条线路试试。" },
-  captcha: { short: "需要人机验证", text: "站点要求人机验证：先在浏览器里打开这个站点，通过验证后回来重试。" },
+  captcha: { short: "需要人机验证", text: "请点站点名在原网页观看，或换一个站点。手账不会读取浏览器的登录和验证信息。" },
+  site_limited: { short: "请求过于频繁", text: "站点暂时限制了请求。请稍后重试，或切换站点。" },
+  site_retired: { short: "旧站已迁移", text: "这条规则已无法从旧站检索，请切换来源。" },
   site_certificate: { short: "证书有问题", text: "请换一个站点，或查看详情中的域名，在播放设置中管理证书例外。" },
 };
 
@@ -668,9 +670,9 @@ window.onlinePlayback = (() => {
     const video = $("#offlineVideo");
     const selector = $("#onlinePlayerSource");
     const options = { signal: controller.signal };
-    const fail = message => {
+    const fail = (message, code) => {
       if (current !== session || controller.signal.aborted) return;
-      const tryAlternatives = tried && !session.ready;
+      const tryAlternatives = tried && !session.ready && !["site_limited", "captcha"].includes(code);
       saveResume();
       session.ready = false;
       controller.abort();
@@ -756,7 +758,7 @@ window.onlinePlayback = (() => {
         await video.play();
       } else await loadMedia(result, session, fail);
     } catch (error) {
-      if (error.name !== "NotAllowedError") fail(playbackErrorLine(error, "连接视频超时，可重试。"));
+      if (error.name !== "NotAllowedError") fail(playbackErrorLine(error, "连接视频超时，可重试。"), error.code);
     }
   }
 
@@ -1214,7 +1216,9 @@ window.onlinePlayback = (() => {
       const result = await request("rules", fresh ? { remote: "1", refresh: "1" } : { remote: "1" });
       applyRuleList(result, true);
       const count = result.items.filter(rule => rule.update).length;
-      setRuleManagerStatus(count ? `${count} 条规则可更新` : fresh ? "暂无可用更新" : "");
+      const retired = result.items.filter(rule => rule.installed && rule.deprecated).length;
+      const summary = count ? `${count} 条规则可更新` : fresh ? "暂无可用更新" : "";
+      setRuleManagerStatus([summary, retired && `${retired} 条规则上游已停更，已保留本地版本`].filter(Boolean).join(" · "));
     } catch (error) {
       setRuleManagerStatus(error.message);
     } finally {
@@ -1231,7 +1235,7 @@ window.onlinePlayback = (() => {
     title.textContent = rule.name;
     const meta = document.createElement("small");
     const version = rule.update ? `${rule.version} → ${rule.available_version}` : rule.version;
-    meta.textContent = [rule.id === defaultRule && "默认", rule.custom ? "自定义" : rule.installed && "已安装", rule.host, version].filter(Boolean).join(" · ");
+    meta.textContent = [rule.id === defaultRule && "默认", rule.custom ? "自定义" : rule.installed && "已安装", rule.deprecated && "上游已停更", rule.host, version].filter(Boolean).join(" · ");
     copy.append(title, meta);
     const buttons = document.createElement("div");
     buttons.className = "online-rule-actions";
@@ -1426,13 +1430,21 @@ window.onlinePlayback = (() => {
       const names = new Set(titles.map(normalizeTitle));
       const isExact = item => [item.title, item.original].some(name => name && names.has(normalizeTitle(name)));
       for (const title of titles) {
-        const result = await request("search", { rule, title }, signal);
+        let result;
+        try {
+          result = await request("search", { rule, title }, signal);
+        } catch (error) {
+          if (!isCurrent()) return;
+          if (!matches.size) throw error;
+          feedback.textContent = "其他番名检索失败，已保留先前的结果。";
+          break;
+        }
         if (!isCurrent()) return;
         for (const item of result.items) {
           // 打不开的结果按标题区分，别让几条 javascript: 链接在 Map 里互相覆盖。
           matches.set(item.playable === false ? `bad|${item.title}` : item.id, item);
         }
-        if ([...matches.values()].filter(isExact).length === 1) break;
+        if ([...matches.values()].filter(item => item.playable !== false && isExact(item)).length === 1) break;
       }
       const rows = [...matches.values()];
       const playableRows = rows.filter(item => item.playable !== false);

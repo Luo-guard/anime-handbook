@@ -29,7 +29,7 @@ window.api=async(url)=>({ok:true,files:[],jobs:[]});
     const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.setContent(`<style>${fs.readFileSync('static/styles.css', 'utf8')}</style>${modal}<div>${settingsBlock}<input type="checkbox" id="libAutoFollow"></div>`);
+    await page.setContent(`<style>${fs.readFileSync('static/styles.css', 'utf8')}</style>${modal}<div>${settingsBlock}<span id="offlineSettingsDraftStatus"></span><button id="offlineSaveSettings"></button><input type="checkbox" id="libAutoFollow"></div>`);
     await page.addScriptTag({ content: setup + fs.readFileSync('static/modules/offline.js', 'utf8') });
     await page.evaluate(() => document.dispatchEvent(new Event('DOMContentLoaded')));
 
@@ -87,7 +87,7 @@ window.api=async(url)=>({ok:true,files:[],jobs:[]});
     // 4) 迁移成功：报出集数与字体数量。
     await page.evaluate(() => {
       window.api = async (url) => url === '/api/offline/settings' ? {
-        paths: { media_root: 'D:/new-media', download_root: 'D:/new-media/_incoming' },
+        config: {}, paths: { media_root: 'D:/new-media', download_root: 'D:/new-media/_incoming' },
       } : ({
         ok: true,
         copied: 3,

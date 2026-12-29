@@ -5997,7 +5997,8 @@ dialog.offline-player:focus, dialog.offline-player:focus-visible { outline: none
   background: linear-gradient(rgba(0, 0, 0, .55), transparent);
   opacity: 1; transition: opacity .25s ease;
 }
-.pc-skip-modal { --modal-width: 360px; }
+dialog.pc-skip-modal { --modal-width: 360px; overflow: clip; }
+.pc-skip-modal > .modal-frame { max-height: inherit; overflow-y: auto; }
 /* 「快进与加速」两行：左侧一句说明、右侧一个同宽同高的控件。
    以前数字框占满整行、下拉框又套了按钮类，两者高度和宽度都不一样。 */
 .pc-skip-field {

@@ -805,6 +805,8 @@ class OfflineService:
                 except Exception as error:  # noqa: BLE001 - 单集失败不该中断整批
                     last_error = f"解析这一集失败：{error}"
                     tried += 1
+                    if getattr(error, "code", "") in {"site_limited", "captcha"}:
+                        break
                     continue
                 if epoch != self._batch_epoch or not owner.exists():
                     return False

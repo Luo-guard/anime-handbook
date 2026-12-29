@@ -4,7 +4,7 @@ const labels=[...html.matchAll(/<\w+\b[^>]*data-page-label="([^"]+)"[^>]*>([^<]*
 const references=[...html.matchAll(/data-page-text="([^"]+)"/g)].map(m=>({dataset:{pageText:m[1]},textContent:''}));
 const custom={collection:'我的书架',library:'我的库存',schedule:'每周追番',timeline:'日记',statistics:'数据中心',ranking:'排行榜页面'};
 const nodes={};const $=id=>nodes[id]||=( {innerHTML:'',classList:{toggle(){}},style:{setProperty(){}},insertAdjacentHTML(){},addEventListener(){}} );
-const state={settings:{sidebar_labels:custom},ranking_boards:[],rankingBoard:null,rankingDirtyBoards:new Set()};
+const state={settings:{sidebar_labels:custom},ranking_boards:[],rankingBoard:null,rankingDirtyBoards:new Map()};
 const ctx=vm.createContext({state,$,$$:selector=>selector==='[data-page-label]'?labels:selector==='[data-page-text]'?references:[],escapeHtml:String,createRankingBoard(){},CATEGORIES:[],rankingPeriodOptions:()=>'',bindRankingInteractions(){},showRankingHoverTitles:()=>false,rankingHoverDelay:()=>2});
 vm.runInContext(source.slice(source.indexOf('const SIDEBAR_ITEMS ='),source.indexOf('\nfunction sidebarOrder()')),ctx);
 vm.runInContext('applyPageLabels()',ctx);
@@ -15,7 +15,7 @@ assert.ok(references.some(n=>n.textContent==='打开我的书架页面时默认�
 for(const id of ['createRankingButton','scheduleRefresh']){
  const tag=html.match(new RegExp(`<[^>]+id="${id}"[^>]*>`))[0];assert.ok(!tag.includes('data-page-'),id+' is a functional action');
 }
-vm.runInContext(source.slice(source.indexOf('function renderRanking()'),source.indexOf('\nasync function loadRankingBoard')),ctx);
+vm.runInContext(source.slice(source.indexOf('function rankingItemsByTier('),source.indexOf('\nasync function loadRankingBoard')),ctx);
 vm.runInContext('renderRanking()',ctx);
 assert.ok($('#rankingWorkspace').innerHTML.includes('暂无排名表单'));
 assert.ok($('#rankingWorkspace').innerHTML.includes('新增排名表单'));

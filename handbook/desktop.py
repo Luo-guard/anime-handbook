@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 from http.server import ThreadingHTTPServer
+import hashlib
 import os
 import sys
 import threading
@@ -81,7 +82,15 @@ _INSTANCE_LOCK: Any = None
 _MUTEX_NAME = "Local\\AnimeHandbook.SingleInstance"
 
 
-def acquire_single_instance() -> bool:
+def _instance_names(isolated: bool, root: Path, port: int) -> tuple[str, ...]:
+    # Different ports must never write to the same database. Keep the original
+    # primary mutex for compatibility with already running desktop releases.
+    path_key = hashlib.sha256(os.path.normcase(str(root.resolve())).encode()).hexdigest()
+    shared = (f"{_MUTEX_NAME}.port.{port}", f"{_MUTEX_NAME}.data.{path_key}")
+    return shared if isolated and port != 43127 else (_MUTEX_NAME, *shared)
+
+
+def acquire_single_instance(*, isolated: bool = False) -> bool:
     """抢一个进程级互斥量，保证同时只有一个实例在跑。
 
     Windows 的 SO_REUSEADDR 允许两个进程绑同一个端口，健康检查又是「先查后用」，
@@ -97,12 +106,23 @@ def acquire_single_instance() -> bool:
     if os.name == "nt":
         import ctypes
 
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.CreateMutexW(None, False, _MUTEX_NAME)
-        ERROR_ALREADY_EXISTS = 183
-        if not handle or kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
-            return False
-        _INSTANCE_LOCK = handle
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+        kernel32.CreateMutexW.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handles = []
+        for name in _instance_names(isolated, DATA_ROOT, PORT):
+            ctypes.set_last_error(0)
+            handle = kernel32.CreateMutexW(None, False, name)
+            if handle:
+                handles.append(handle)
+            if not handle or ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+                for opened in handles:
+                    kernel32.CloseHandle(opened)
+                return False
+        _INSTANCE_LOCK = handles
         return True
     # 非 Windows：退回文件锁（flock 在进程退出时同样自动释放）。
     path = Path(DATA_ROOT) / ".instance.lock"
@@ -337,11 +357,6 @@ def main(*, open_browser: bool = True) -> None:
     # 超分扩展（NijiLucid 等）在 127.0.0.1 上会被判 "Blocked"，换域名即可正常注入。
     # 监听地址仍是 HOST，两个域名指向同一台本机服务。
     url = f"http://localhost:{PORT}"
-    if not acquire_single_instance() or server_is_running():
-        if open_browser:
-            webbrowser.open(url)
-        close_logging()
-        return
     # ANIME_HANDBOOK_SANDBOX=1：测试/临时实例开关。复制正式数据做验证时，
     # 复制出来的待写回队列和坚果云凭据会把测试改动写进真实的 Kazumi 与云端，
     # 所以沙箱里既不写回 Kazumi，也不做 WebDAV 自动同步。
@@ -352,34 +367,43 @@ def main(*, open_browser: bool = True) -> None:
         from . import offline_config
         paths = offline_config.resolved(offline_config.load(DATA_ROOT))
         isolated = all(Path(path).resolve().is_relative_to(data_root) for path in paths.values())
+    if not acquire_single_instance(isolated=isolated) or server_is_running():
+        if open_browser:
+            webbrowser.open(url)
+        close_logging()
+        return
     server = DesktopHTTPServer((HOST, PORT), busy=lambda: bool(SYNC.status.get("running")), isolated_regression=isolated)
     from .kazumi_writeback import start_worker
     writeback_stop = threading.Event()
     if not sandbox:
         start_worker(writeback_stop)
-    from .offline_service import start_background_worker as start_offline_worker
-    offline_stop = start_offline_worker(lambda: DATABASE)
-    # 手机看图：另开一个只读端口监听局域网，主服务仍然只听 127.0.0.1。
-    try:
-        from . import mobile_gallery
+    # An isolated regression server must not resume downloads or advertise
+    # a temporary library to phones on the same LAN.
+    offline_stop = threading.Event()
+    if not isolated:
+        from .offline_service import start_background_worker as start_offline_worker
+        offline_stop = start_offline_worker(lambda: DATABASE)
+        # 手机看图：另开一个只读端口监听局域网，主服务仍然只听 127.0.0.1。
+        try:
+            from . import mobile_gallery
 
-        from . import mobile_library
+            from . import mobile_library
 
-        mobile_gallery.apply(
-            str(DATABASE.get_settings().get("mobile_gallery_mode") or "lan"),
-            lambda: str(DATABASE.asset_root),
-            video_provider=lambda: mobile_library.library(DATABASE),
-            video_file=lambda file_id: mobile_library.file_entry(DATABASE, file_id),
-            # 手机远程触发同步：只是「替你点了下同步按钮」，冲突仍要回电脑处理。
-            sync_provider=lambda: WEBDAV.sync(DATABASE),
-            sync_status=lambda: WEBDAV.status(),
-            set_status=set_collection_status,
-            schedule_week=schedule_week,
-        )
-        # 局域网里每 3 秒喊一声，手机 App 打开时能自己找到电脑，不用手填地址。
-        mobile_gallery.start_beacon(lambda: str(DATABASE.asset_root))
-    except Exception:  # noqa: BLE001 - 端口被占/没有网卡时不该影响主程序启动
-        pass
+            mobile_gallery.apply(
+                str(DATABASE.get_settings().get("mobile_gallery_mode") or "lan"),
+                lambda: str(DATABASE.asset_root),
+                video_provider=lambda: mobile_library.library(DATABASE),
+                video_file=lambda file_id: mobile_library.file_entry(DATABASE, file_id),
+                # 手机远程触发同步：只是「替你点了下同步按钮」，冲突仍要回电脑处理。
+                sync_provider=lambda: WEBDAV.sync(DATABASE),
+                sync_status=lambda: WEBDAV.status(),
+                set_status=set_collection_status,
+                schedule_week=schedule_week,
+            )
+            # 局域网里每 3 秒喊一声，手机 App 打开时能自己找到电脑，不用手填地址。
+            mobile_gallery.start_beacon(lambda: str(DATABASE.asset_root))
+        except Exception:  # noqa: BLE001 - 端口被占/没有网卡时不该影响主程序启动
+            pass
     SYNC.start_background()
     SHARING.start_resident_refresh()
     if not sandbox:

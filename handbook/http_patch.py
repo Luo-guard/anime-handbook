@@ -44,6 +44,8 @@ class PatchRoutes:
                 self.send_json({"ok": updated}, 200 if updated else 404)
             elif path == "/api/settings":
                 def _sync_mobile_gallery(saved, _response, handler=self):
+                    if getattr(handler.server, "isolated_regression", False):
+                        return
                     # 手机查看的开关改完立刻生效：关掉就停监听，换模式就重绑网卡。
                     from . import mobile_gallery
 

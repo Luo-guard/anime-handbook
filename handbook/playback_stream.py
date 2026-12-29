@@ -39,7 +39,7 @@ def resolve_in_browser(url, rule):
     if not _BROWSER_SLOTS.acquire(blocking=False):
         raise RequestProblem("正在解析其他视频，请稍后重试", 503)
     try:
-        with browser_proxy() as proxy, sync_playwright() as playwright:
+        with browser_proxy(urlsplit(url).hostname) as proxy, sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 channel="msedge", headless=True, proxy={"server": proxy, "bypass": "<-loopback>"},
                 args=["--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
