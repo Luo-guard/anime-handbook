@@ -365,6 +365,7 @@ window.feelings = (() => {
   function values(data,view,span=3) {
     let sum=0,n=0;
     return data.map((r,i)=>{
+      if(view==="trend" && i && Number(r.label)-Number(data[i-1].label)>1){sum=0;n=0;}
       if (r.value==null) {
         if(view==="trend"){sum=0;n=0;}
         return null;
@@ -403,7 +404,8 @@ window.feelings = (() => {
     panel.innerHTML='<div class="feel-bar"><strong>单集观感</strong>'+
       select("类型",{"0":"正片","1":"特别篇"},"0")+
       select("评分方式",{five:"五档观感",ten:"十分制",stars:"五星制",custom:"自定义"},prefs().scale||"five")+button("data-custom","编辑档位")+'</div>'+
-      '<div class="feel-stats"></div><section class="feel-graph" aria-label="观感曲线"></section><p class="feel-tip"></p>'+
+      '<div class="feel-stats"></div><section class="feel-graph" aria-label="观感曲线"></section><p class="feel-tip"><span></span><span data-best></span></p>'+
+      '<details class="feel-analysis"></details>'+
       '<div class="feel-bar feel-sort"><strong>逐集评分</strong>'+
       select("筛选",{all:"全部集数",missing:"已看未评分",notes:"有评价未评分",scenes:"有名场面"},"all")+
       select("排序",{episode:"按集数",recent:"最近观看优先",earliest:"最早观看优先"},order)+
@@ -414,9 +416,12 @@ window.feelings = (() => {
       button("data-organize","整理历史评分")+'<small role="status"></small></div>'+
       '<div class="feel-list"></div>';
     const q=s=>panel.querySelector(s);
+    const analysis=window.feelingAnalysis.create(q(".feel-analysis"),{
+      anime,esc,score,values,rows,current,bestTip:q("[data-best]"),plot:(from,to)=>graph.showRange(from,to)
+    });
     const graph=window.createFeelingChart(q(".feel-graph"),{
       anime,values,palette,watchStamp,select,button,esc,initialWindow:prefs().trendWindow,
-      saveWindow:trendWindow=>{setPref({trendWindow});updateTip(trendWindow);},
+      saveWindow:trendWindow=>{setPref({trendWindow});analysis.setSpan(trendWindow);},
       activate(r,scene){
         if(!current() || busy || !r)return;
         if(scene)return window.handbookScenes.showEpisode(anime.id,r.key,anime);
@@ -425,26 +430,17 @@ window.feelings = (() => {
       }
     });
     activeGraph=graph;
-    function updateTip(span){
-      const rated=data.filter(r=>r.value!=null).sort((a,b)=>b.value-a.value);
-      const high=rated[0],low=rated.at(-1);
-      const best=values(data,"trend",span).reduce((top,v,i)=>v!=null && (!top || v>top.v)?{v,i}:top,null);
-      q(".feel-tip").textContent=!rated.length?"点下方任意分值即可记录，未评分集数留空。":
-        "最高 第 "+high.label+" 集 · "+high.value+" 分　最低 第 "+low.label+" 集 · "+low.value+" 分　点图中集数定位，未评分不计入均分。";
-      if(best && data.length>=span*2 && rated.length>=data.length*0.7){
-        q(".feel-tip").textContent+=" 最佳连续 "+span+" 集为 "+data[best.i-span+1].label+"–"+data[best.i].label+" 集，均分 "+best.v.toFixed(2)+"。";
-      }
-    }
     function render() {
       data=rows(anime,records,type,times);
-      const rated=data.filter(r=>r.value!=null);
       const available=options(),tone=palette();
-      const highest=available.at(-1)[0];
-      const avg=rated.length?(rated.reduce((n,r)=>n+r.value,0)/rated.length).toFixed(2):"—";
+      const highest=available.at(-1)[0],topName=prefs().scale==="custom"?"最高档":"神回";
+      const {n,avg,top,high,low}=analysis.update(data,type,highest,topName,graph.span);
       const stat=(title,value)=>'<div><small>'+title+'</small><strong>'+esc(value)+'</strong></div>';
-      q(".feel-stats").innerHTML=stat("单集均分",avg)+stat("已评分",rated.length+" / "+data.length)+
-        stat(prefs().scale==="custom"?"最高档":"神回",rated.filter(r=>r.value===highest).length)+stat("我的总评",anime.personal_rating_text || anime.personal_score || "—")+stat("Bangumi",anime.bgm_score || "—");
-      updateTip(graph.span);
+      q(".feel-stats").innerHTML=stat("单集均分",n?avg.toFixed(2):"—")+stat("已评分",n+" / "+data.length)+
+        stat(topName,top)+stat("我的总评",anime.personal_rating_text || anime.personal_score || "—")+
+        (showBgmRating()?stat("Bangumi",anime.bgm_score || "—"):"");
+      q(".feel-tip span").textContent=!n?"点下方任意分值即可记录，未评分集数留空。":
+        "最高 第 "+high.label+" 集 · "+high.value+" 分　最低 第 "+low.label+" 集 · "+low.value+" 分　点图中集数定位，未评分不计入均分。";
       graph.update(data,type);
       visible=orderedRows(data,filter,order);
       const waiting=data.filter(r=>r.watched && !r.value).length;

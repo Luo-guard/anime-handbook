@@ -133,3 +133,56 @@
   .feel-entry {flex-wrap:wrap;gap:6px}
   .feel-entry span {flex-basis:100%}
 }
+
+/* Episode analysis shares the chart's theme and stays collapsed while rating. */
+.feel .feel-analysis {
+  border-block:1px solid var(--line);
+  margin:10px 0 16px;
+  font-size:14px;
+  color:var(--ink);
+  font-variant-numeric:tabular-nums;
+}
+.feel-analysis[open] {padding-bottom:14px}
+.feel-analysis [hidden] {display:none}
+.feel-analysis summary,.analysis-head,.analysis-run,.analysis-tabs,.analysis-run label {
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap
+}
+.feel-analysis summary {padding:12px 30px 12px 3px;list-style:none}
+.feel-analysis summary::-webkit-details-marker {display:none}
+.feel-analysis summary strong {font-size:15px}
+.feel-analysis summary span {margin-left:auto;color:var(--accent-deep);font-size:13px}
+.feel-analysis summary::after {
+  content:"";order:-1;border:solid var(--muted);border-width:0 1.5px 1.5px 0;
+  width:7px;height:7px;transform:rotate(45deg);margin:-4px 4px 0 5px
+}
+.feel-analysis[open] summary::after {transform:rotate(225deg);margin-top:4px}
+.analysis-tabs {gap:3px;margin:0 0 12px;border-radius:11px;background:var(--accent-soft);padding:4px}
+.analysis-tabs button {flex:1 1 auto;padding:7px 5px;background:transparent;color:var(--muted);font-size:13px;border:0;border-radius:8px}
+.analysis-tabs button[aria-pressed=true] {background:var(--surface);color:var(--accent-deep);font-weight:700}
+.analysis-grid,.analysis-trend {display:grid;gap:8px}
+.analysis-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+.analysis-grid>div {padding:12px;border-radius:12px;background:color-mix(in srgb,var(--accent-soft) 60%,var(--surface))}
+.analysis-grid strong {display:block;font-size:21px;line-height:1.35;color:var(--accent-deep);overflow-wrap:anywhere}
+.feel-analysis small {display:block;line-height:1.6;font-size:12px}
+.analysis-run {margin:12px 0;justify-content:space-between}
+.analysis-run input,.analysis-head select {font:inherit;width:auto;max-width:65%;border:1px solid var(--line);color:var(--ink);background:var(--surface);border-radius:9px;padding:6px}
+.analysis-run input {width:64px}
+.analysis-head {justify-content:space-between;margin:14px 0 8px}
+.analysis-head span {font-size:13px;color:var(--muted)}
+.feel-analysis .analysis-link {border:0;background:none;color:var(--accent-deep);padding:2px 0}
+.feel-analysis .analysis-link:hover {text-decoration:underline}
+.analysis-bar {display:grid;align-items:center;grid-template-columns:6.5em 1fr auto;gap:12px;font-size:13px;line-height:2}
+.analysis-bar>div {background:var(--accent-soft);border-radius:8px;overflow:hidden}
+.analysis-bar i {display:block;height:9px;border-radius:8px}
+.analysis-bar b {font-weight:500;min-width:8em;text-align:right}
+.analysis-compare {overflow-wrap:anywhere;font-size:13px;color:var(--muted)}
+.analysis-compare table {table-layout:fixed;width:100%;text-align:center;color:var(--ink);border-collapse:collapse;margin-bottom:8px}
+.analysis-compare :is(th,td) {padding:8px 4px;border-bottom:1px solid var(--line)}
+.analysis-compare tbody th {font-weight:500;color:var(--muted)}
+.analysis-compare :is(th,td):nth-child(2) {background:var(--accent-soft);color:var(--accent-deep)}
+@container (max-width:420px) {
+  .analysis-grid>div {padding:8px}
+  .analysis-grid strong {font-size:17px}
+  .analysis-bar {gap:5px;font-size:12px}
+  .analysis-tabs button {font-size:12px}
+}

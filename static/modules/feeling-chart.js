@@ -249,6 +249,12 @@ window.createFeelingChart = function(root,{anime,values,palette,watchStamp,selec
     }
   });
   observer.observe(chart);
-  return {update,preview,dispose:()=>observer.disconnect(),get span(){return span;}};
+  function showRange(from,to){
+    start.selectedIndex=from;end.selectedIndex=to;
+    chart.scrollLeft=0;
+    refresh();
+    root.scrollIntoView({block:"center"});
+  }
+  return {update,preview,showRange,dispose:()=>observer.disconnect(),get span(){return span;}};
 
 };

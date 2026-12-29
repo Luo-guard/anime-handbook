@@ -16,6 +16,15 @@ with tempfile.TemporaryDirectory() as root:
             INSERT INTO anime(id,name,collection_type,episode_count,created_at,updated_at,watched_episodes)
             VALUES(1,'demo',3,5,'2026-01-01','2026-01-01',?)
         """, (json.dumps([f"0:{n}" for n in range(1,6)]),))
+        db.execute("""
+            INSERT INTO anime(id,name,collection_type,episode_count,created_at,updated_at,watched_episodes)
+            VALUES(2,'demo S2',3,2,'2026-01-01','2026-01-01','[]')
+        """)
+        for i, rating in enumerate(['7','8'],1):
+            db.execute("""
+                INSERT INTO events(event_type,anime_id,episodes,content,created_at,updated_at,theme,themes)
+                VALUES('note',2,?,?,'2026-01-01','2026-01-01','episode_rating',?)
+            """, (json.dumps([f'0:{i}']),rating,json.dumps(['episode_rating'])))
         for episode, day in enumerate([1,4,2,3],1):
             stamp = f"2026-01-0{day}T10:20:00+08:00"
             db.execute("""
@@ -34,6 +43,37 @@ with tempfile.TemporaryDirectory() as root:
         server.shutdown()
 `;
 
+async function checkAnalysis(p){
+  const root=p.locator(".feel-analysis"),q=s=>root.locator(s);
+  const view=async tab=>q('[data-page="'+tab+'"]').click();
+  await q("summary").click();
+  await q(".analysis-grid").first().waitFor();
+  const length=q("input");
+  await length.fill("5");await length.press("Enter");
+  await q(".analysis-run .analysis-link").click();
+  assert.equal(await p.locator(".feel-chart [data-go]").count(),5);
+  await p.locator(".feel-graph [data-all]").click();
+  await view("scores");
+  assert.equal(await q(".analysis-scores .analysis-bar").count(),5);
+  assert.match(await q(".analysis-scores").innerText(),/12.5%/);
+  assert.match(await q(".analysis-scores").innerText(),/1.20/);
+  assert.match(await q(".analysis-scores").innerText(),/相关系数/);
+  await view("seasons");
+  assert.equal(await q(".analysis-calendar .analysis-bar").count(),2);
+  await q('[aria-label="季度依据"]').selectOption("watch");
+  assert.match(await q(".analysis-calendar").innerText(),/日期未知/);
+  const other=q('[aria-label="选择对比番剧"]');
+  await other.selectOption("2");
+  await q(".analysis-compare table").waitFor();
+  assert.match(await q(".analysis-compare").innerText(),/7.50/);
+  await p.locator('[data-select="类型"]').selectOption("1");
+  assert.match(await q(".analysis-compare").innerText(),/特别篇/);
+  assert.equal(await q(".analysis-calendar .analysis-bar").count(),0);
+  await p.locator('[data-select="类型"]').selectOption("0");
+  await q("summary").click();
+  console.log("Analysis tabs, best interval, series comparison, time buckets and specials OK");
+}
+
 async function checkCurve(p) {
   const graph=p.locator(".feel-graph"),q=s=>graph.locator(s);
   const scores=Array.from({length:65},(_,i)=>({
@@ -47,7 +87,8 @@ async function checkCurve(p) {
     {id:2,anime_id:1,episode_key:"0:3",anime:"demo",episode:"第三集",ms:12000}
   ]}}));
   await p.evaluate(async()=>{
-    state.progressAnime.episodes=Array.from({length:65},(_,i)=>({key:"bgm:"+(i+1),sort:i+1,type:0}));
+    state.progressAnime.episodes=Array.from({length:65},(_,i)=>({key:"bgm:"+(i+1),sort:i+1,type:0,airdate:i<32?"2026-01-01":"2026-04-02"}));
+    Object.assign(state.progressAnime,{bgm_score:7.8,personal_rating_text:"9 分"});
     state.progressAnime.episodes.push({key:"1:1",type:1,sort:1});
     await window.handbookScenes.configure("separate");
     await window.feelings.open();
@@ -108,8 +149,14 @@ async function checkCurve(p) {
   await p.locator('[data-select="类型"]').selectOption("0");
   await view.selectOption("trend");
   assert.equal(await size.inputValue(),"2");
+  await checkAnalysis(p);
   await p.evaluate(()=>window.handbookScenes.configure("off"));
   assert.equal(await q("[data-scene]").count(),0);
+  await p.evaluate(async()=>{state.settings.show_bgm_rating=false;await window.feelings.open();});
+  await p.locator(".feel-analysis summary").click();
+  await p.locator('.feel-analysis [data-page="scores"]').click();
+  assert.doesNotMatch(await p.locator(".feel-stats").innerText(),/Bangumi/);
+  assert.doesNotMatch(await p.locator(".analysis-scores").innerText(),/Bangumi|名场面|总评分差/);
   console.log("Curve views, range, hover, zoom, fullscreen, scene navigation, PNG and specials OK");
 }
 
