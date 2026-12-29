@@ -74,6 +74,7 @@
     for (const id of ["sceneLibrary","sceneAnime"]) el(id).hidden = mode === "off";
     el("pcScene").hidden = mode !== "separate";
     markers();
+    el("feelingsPanel")?.onsceneschanged?.();
   }
   async function save(data) {
     const response = await api(url, {method:"POST",body:JSON.stringify(data)});
@@ -81,6 +82,7 @@
     if (mode !== "off" && response.item) items.unshift(response.item);
     if (loop && loop.id === data.id) loop = null;
     markers();
+    el("feelingsPanel")?.onsceneschanged?.();
     return response.item;
   }
   function prepare({anime, episode, seconds, bookmark, edit}) {
@@ -268,7 +270,7 @@
   });
   window.handbookScenes = {
     episodeItems: id => items.filter(s => s.anime_id === Number(id)),
-    showEpisode: (id,key) => list(s => s.anime_id === Number(id) && s.episode_key === key),
+    showEpisode: (id,key,anime) => list(s => s.anime_id === Number(id) && episodeStorageKey(s.episode_key,anime) === key),
     prepare,configure,fromImage,imageAction,get enabled(){return mode !== "off";},get separate(){return mode === "separate";}};
   // The existing media settings request supplies the initial mode.
 })();

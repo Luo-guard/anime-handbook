@@ -34,6 +34,85 @@ with tempfile.TemporaryDirectory() as root:
         server.shutdown()
 `;
 
+async function checkCurve(p) {
+  const graph=p.locator(".feel-graph"),q=s=>graph.locator(s);
+  const scores=Array.from({length:65},(_,i)=>({
+    episodes:["0:"+(i+1)],kinds:["episode_rating"],rating:[6,8,9,7,8,9,6,10][i%8],content:""
+  })).filter((_,i)=>i!==5);
+  await p.route("**/api/animes/1/comments?related=1&watch_times=1",r=>r.fulfill({json:{
+    records:scores,watch_times:{"0:3":"2026-01-02T04:05:00+08:00"}
+  }}));
+  await p.route("**/api/offline/scenes",r=>r.fulfill({json:{mode:"separate",items:[
+    {id:1,anime_id:1,episode_key:"bgm:6",anime:"demo",episode:"第六集",ms:11000},
+    {id:2,anime_id:1,episode_key:"0:3",anime:"demo",episode:"第三集",ms:12000}
+  ]}}));
+  await p.evaluate(async()=>{
+    state.progressAnime.episodes=Array.from({length:65},(_,i)=>({key:"bgm:"+(i+1),sort:i+1,type:0}));
+    state.progressAnime.episodes.push({key:"1:1",type:1,sort:1});
+    await window.handbookScenes.configure("separate");
+    await window.feelings.open();
+  });
+  const view=q('[data-select="图表"]'),size=q("input");
+  await view.selectOption("overlay");
+  await size.fill("2");await size.press("Enter");
+  await q('[aria-label="起始集"]').selectOption("2");
+  await q('[aria-label="结束集"]').selectOption("13");
+  assert.equal(await q("[data-go]").count(),12);
+  assert.equal(await q('[data-go="2"] circle').count(),2);
+  assert.equal(await q('[data-go="6"] circle').count(),1);
+  await q('[data-go="2"]').hover();
+  assert.match(await q(".curve-info").innerText(),/观看于 .*\d\d:\d\d.*\n9 分 · 2 集均分 8.5/);
+  const width=()=>q("svg").evaluate(n=>n.clientWidth);
+  const before=await width();
+  await q("[data-more]").click();assert.ok(await width()>before);
+  await q("[data-reset]").click();assert.equal(await width(),before);
+  await q("[data-less]").click();assert.ok(await width()<before);
+  await q("[data-reset]").click();
+  await q("[data-full]").click();
+  await p.waitForFunction(()=>document.fullscreenElement?.classList.contains("feel-graph"));
+  await q('[data-scene="5"]').click();
+  const dialog=p.locator(".scene-dialog[open]");
+  await dialog.waitFor();
+  assert.equal(await dialog.locator("article").count(),1);
+  assert.match(await dialog.innerText(),/第六集/);
+  await p.keyboard.press("Escape");await dialog.waitFor({state:"detached"});
+  await q('[data-go="6"]').click();
+  assert.equal(await p.evaluate(()=>document.activeElement.dataset.row),"6");
+  await p.evaluate(()=>{document.querySelector(".feel-graph").requestFullscreen=undefined;});
+  await q("[data-full]").click();
+  await p.locator(".curve-modal[open]").waitFor();
+  await p.keyboard.press("Escape");
+  await p.locator(".curve-modal").waitFor({state:"detached"});
+  assert.equal(await q("[data-go]").count(),12);
+  const subset=p.waitForEvent("download");
+  await q("[data-export]").click();
+  const partial=await subset;
+  assert.match(partial.suggestedFilename(),/3–14/);
+  assert.equal(require("node:fs").readFileSync(await partial.path()).readUInt32BE(20),660);
+  await q("[data-all]").click();
+  const download=p.waitForEvent("download");
+  await q("[data-export]").click();
+  const file=await download;
+  const png=require("node:fs").readFileSync(await file.path());
+  assert.equal(png.toString("ascii",1,4),"PNG");
+  assert.ok(png.readUInt32BE(20)>1200 && png.length>10000);
+  assert.match(file.suggestedFilename(),/1–65/);
+  await p.locator('[data-row="5"] [data-v="8"]').hover();
+  assert.equal(await q(".curve-ghost circle").count(),1);
+  await view.selectOption("avg");
+  await view.selectOption("band");
+  assert.equal(await q('[data-scene]').count(),2);
+  await p.locator('[data-select="类型"]').selectOption("1");
+  assert.equal(await q("[data-go]").count(),1);
+  assert.equal(await q("[data-scene]").count(),0);
+  await p.locator('[data-select="类型"]').selectOption("0");
+  await view.selectOption("trend");
+  assert.equal(await size.inputValue(),"2");
+  await p.evaluate(()=>window.handbookScenes.configure("off"));
+  assert.equal(await q("[data-scene]").count(),0);
+  console.log("Curve views, range, hover, zoom, fullscreen, scene navigation, PNG and specials OK");
+}
+
 (async () => {
   const server = spawn(process.env.PYTHON || "python", ["-X","utf8","-c",fixture], {
     stdio:["pipe","pipe","inherit"], windowsHide:true,
@@ -117,6 +196,7 @@ with tempfile.TemporaryDirectory() as root:
     assert.equal(res.records.filter(x=>x.rating===9.25 && x.content==="custom").length,2);
     assert.equal(res.records.filter(x=>x.rating===8).length,21);
     assert.equal(Object.keys(res.watch_times).length,4);
+    await checkCurve(p);
     assert.deepEqual(errors,[]);
     console.log("23 scores including 2 manually selected, history and watch times OK");
   } finally {

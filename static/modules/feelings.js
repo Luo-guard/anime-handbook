@@ -362,49 +362,30 @@ window.feelings = (() => {
     }
     return result;
   }
-  function values(data,view) {
-    let sum=0, n=0;
+  function values(data,view,span=3) {
+    let sum=0,n=0;
     return data.map((r,i)=>{
-      if (r.value==null) return null;
-      sum+=r.value; n++;
-      if (view==="avg") return sum/n;
-      if (view==="trend") {
-        const recent=data.slice(Math.max(0,i-2),i+1);
-        return recent.length<3 || recent.some(x=>x.value==null)?null:recent.reduce((s,x)=>s+x.value,0)/recent.length;
+      if (r.value==null) {
+        if(view==="trend"){sum=0;n=0;}
+        return null;
+      }
+      sum+=r.value;n++;
+      if(view==="avg")return sum/n;
+      if(view==="trend"){
+        if(n>span)sum-=data[i-span].value;
+        return n<span?null:sum/span;
       }
       return r.value;
     });
   }
-  function plot(data,view,preview) {
-    const tone=palette();
-    const points=values(data,view);
-    const x=i=>i*49+26, y=v=>175-v*15;
-    const width=Math.max(data.length*49+4,60);
-    const lines=[0,2,4,6,8,10].map(v=>'<path d="M0 '+y(v)+'H'+width+'" stroke="var(--line)"/>').join("");
-    const dots=data.map((r,i)=>{
-      const v=points[i], a=x(i);
-      const tip=esc("第 "+r.label+" 集 "+r.title+" · "+(v==null?"暂无分值":+v.toFixed(2)+" 分")+" "+(r.notes[0]||""));
-      if (view==="band") return button('data-go="'+i+'" title="'+tip+'" style="--tone:'+(v?tone(v):"var(--line)")+'"',esc(r.label));
-      let path="";
-      if (v!=null && points[i-1]!=null) path='<path d="M'+x(i-1)+' '+y(points[i-1])+' L'+a+' '+y(v)+'" stroke="var(--accent)" stroke-width="2.5"/>';
-      return path+'<g data-go="'+i+'" tabindex="0" role="button" aria-label="'+tip+'"><title>'+tip+'</title><rect x="'+(a-23)+'" width="46" height="208" fill="transparent"/>'+
-        (v==null?"":'<circle cx="'+a+'" cy="'+y(v)+'" r="5" fill="'+tone(v)+'"/><text x="'+a+'" y="'+(y(v)-10)+'">'+(+v.toFixed(2))+'</text>')+
-        '<text x="'+a+'" y="197">'+esc(r.label)+'</text></g>';
-    }).join("");
-    if (view==="band") return '<div class="feel-band">'+dots+'</div>';
-    let ghost="";
-    if (preview && view==="raw") {
-      const [i,v]=preview;
-      const line=[i-1,i,i+1].filter(j=>j===i || points[j]!=null).map(j=>x(j)+","+y(j===i?v:points[j])).join(" ");
-      ghost='<g pointer-events="none" stroke="var(--accent)" fill="none" stroke-width="2"><polyline points="'+line+'" stroke-dasharray="4 4"/><circle cx="'+x(i)+'" cy="'+y(v)+'" r="7"/></g>';
-    }
-    return '<svg width="'+width+'" height="208" viewBox="0 0 '+width+' 208" preserveAspectRatio="none" aria-label="横轴集数，纵轴十分制">'+lines+dots+ghost+'</svg>';
-  }
-  let epoch=0;
+  let epoch=0,activeGraph;
   async function open() {
     const anime=state.progressAnime, token=++epoch;
     if (!anime) return;
     panel.onclick=panel.onchange=panel.onpointerover=panel.onpointerout=panel.onkeydown=null;
+    activeGraph?.dispose();
+    activeGraph=null;
+    panel.onsceneschanged=null;
     panel.removeAttribute("aria-busy");
     panel.scrollTop=0;
     panel.textContent="读取单集记录…";
@@ -415,14 +396,14 @@ window.feelings = (() => {
   }
   const watchStamp=new Intl.DateTimeFormat("zh-CN",{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false});
   function mount(anime,records,times) {
-    let type=0, view="raw", filter="all", order="episode",data,visible,busy=false;
+    let type=0, filter="all", order="episode",data,visible,busy=false;
     const undo=[], token=epoch;
     const current=()=>token===epoch && state.progressAnime?.id===anime.id && !panel.classList.contains("hidden") && $("#progressModal").open;
     const select=(id,labels,active)=>'<select aria-label="'+id+'" data-select="'+id+'">'+Object.entries(labels).map(([k,v])=>'<option value="'+k+'" '+(k===active?"selected":"")+'>'+v+'</option>').join("")+'</select>';
     panel.innerHTML='<div class="feel-bar"><strong>单集观感</strong>'+
-      select("类型",{"0":"正片","1":"特别篇"},"0")+select("图表",{raw:"单集评分",trend:"连续三集均分",avg:"累计均分",band:"观感色带"},view)+
+      select("类型",{"0":"正片","1":"特别篇"},"0")+
       select("评分方式",{five:"五档观感",ten:"十分制",stars:"五星制",custom:"自定义"},prefs().scale||"five")+button("data-custom","编辑档位")+'</div>'+
-      '<div class="feel-stats"></div><div class="feel-chart"></div><p class="feel-tip"></p>'+
+      '<div class="feel-stats"></div><section class="feel-graph" aria-label="观感曲线"></section><p class="feel-tip"></p>'+
       '<div class="feel-bar feel-sort"><strong>逐集评分</strong>'+
       select("筛选",{all:"全部集数",missing:"已看未评分",notes:"有评价未评分",scenes:"有名场面"},"all")+
       select("排序",{episode:"按集数",recent:"最近观看优先",earliest:"最早观看优先"},order)+
@@ -433,11 +414,26 @@ window.feelings = (() => {
       button("data-organize","整理历史评分")+'<small role="status"></small></div>'+
       '<div class="feel-list"></div>';
     const q=s=>panel.querySelector(s);
-    const chart=q(".feel-chart");
-    function draw(preview) {
-      const left=chart.scrollLeft;
-      chart.innerHTML=plot(data,view,preview);
-      chart.scrollLeft=left;
+    const graph=window.createFeelingChart(q(".feel-graph"),{
+      anime,values,palette,watchStamp,select,button,esc,initialWindow:prefs().trendWindow,
+      saveWindow:trendWindow=>{setPref({trendWindow});updateTip(trendWindow);},
+      activate(r,scene){
+        if(!current() || busy || !r)return;
+        if(scene)return window.handbookScenes.showEpisode(anime.id,r.key,anime);
+        if(filter!=="all"){showAll();render();}
+        locate(r.i);
+      }
+    });
+    activeGraph=graph;
+    function updateTip(span){
+      const rated=data.filter(r=>r.value!=null).sort((a,b)=>b.value-a.value);
+      const high=rated[0],low=rated.at(-1);
+      const best=values(data,"trend",span).reduce((top,v,i)=>v!=null && (!top || v>top.v)?{v,i}:top,null);
+      q(".feel-tip").textContent=!rated.length?"点下方任意分值即可记录，未评分集数留空。":
+        "最高 第 "+high.label+" 集 · "+high.value+" 分　最低 第 "+low.label+" 集 · "+low.value+" 分　点图中集数定位，未评分不计入均分。";
+      if(best && data.length>=span*2 && rated.length>=data.length*0.7){
+        q(".feel-tip").textContent+=" 最佳连续 "+span+" 集为 "+data[best.i-span+1].label+"–"+data[best.i].label+" 集，均分 "+best.v.toFixed(2)+"。";
+      }
     }
     function render() {
       data=rows(anime,records,type,times);
@@ -445,18 +441,11 @@ window.feelings = (() => {
       const available=options(),tone=palette();
       const highest=available.at(-1)[0];
       const avg=rated.length?(rated.reduce((n,r)=>n+r.value,0)/rated.length).toFixed(2):"—";
-      const sorted=[...rated].sort((a,b)=>b.value-a.value);
       const stat=(title,value)=>'<div><small>'+title+'</small><strong>'+esc(value)+'</strong></div>';
       q(".feel-stats").innerHTML=stat("单集均分",avg)+stat("已评分",rated.length+" / "+data.length)+
         stat(prefs().scale==="custom"?"最高档":"神回",rated.filter(r=>r.value===highest).length)+stat("我的总评",anime.personal_rating_text || anime.personal_score || "—")+stat("Bangumi",anime.bgm_score || "—");
-      const high=sorted[0],low=sorted.at(-1);
-      const best=values(data,"trend").reduce((top,v,i)=>v!=null && (!top || v>top.v)?{v,i}:top,null);
-      q(".feel-tip").textContent=!rated.length?"点下方任意分值即可记录，未评分集数留空。":
-        "最高 第 "+high.label+" 集 · "+high.value+" 分　最低 第 "+low.label+" 集 · "+low.value+" 分　点图中集数定位，未评分不计入均分。";
-      if(best && data.length>=6 && rated.length>=data.length*0.7){
-        q(".feel-tip").textContent+=" 最佳连续三集为 "+data[best.i-2].label+"–"+data[best.i].label+" 集，均分 "+best.v.toFixed(2)+"。";
-      }
-      draw();
+      updateTip(graph.span);
+      graph.update(data,type);
       visible=orderedRows(data,filter,order);
       const waiting=data.filter(r=>r.watched && !r.value).length;
       if (q("[data-start]")) {
@@ -545,7 +534,6 @@ window.feelings = (() => {
       const t=e.target;
       switch(t.dataset.select){
         case "类型": type=+t.value;break;
-        case "图表": view=t.value;break;
         case "筛选": filter=t.value;break;
         case "排序": order=t.value;break;
         case "评分方式": scaleChange(t);break;
@@ -558,14 +546,9 @@ window.feelings = (() => {
     };
     panel.onpointerover=e=>{
       const b=e.target.closest("[data-v]");
-      if(b && view==="raw"){
-        const i=+b.closest("article").dataset.row;
-        draw([i,+b.dataset.v]);
-        const x=i*49+26;
-        if(x<chart.scrollLeft || x>chart.scrollLeft+chart.clientWidth) chart.scrollLeft=x-chart.clientWidth/2;
-      }
+      if(b)graph.preview([+b.closest("article").dataset.row,+b.dataset.v]);
     };
-    panel.onpointerout=e=>{if(e.target.closest("[data-v]") && view==="raw")draw();};
+    panel.onpointerout=e=>{if(e.target.closest("[data-v]"))graph.preview();};
     panel.onkeydown=e=>{
       if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || !current() ||
           e.target.closest("textarea,input,select,[contenteditable]")) return;
@@ -575,9 +558,6 @@ window.feelings = (() => {
           if (!e.repeat) remove(undo.at(-1),true);
         }
         return;
-      }
-      if (e.target.matches("g[data-go]") && ["Enter"," "].includes(e.key)) {
-        e.preventDefault();e.target.dispatchEvent(new MouseEvent("click",{bubbles:true}));return;
       }
       const article=e.target.closest("article[data-row]");
       if (!article || !showEpisodeRatingRecord() || !e.target.matches("article,[data-v]")) return;
@@ -602,21 +582,16 @@ window.feelings = (() => {
         render();
         return locate(visible[0]?.i);
       }
-      const go=e.target.closest("[data-go]");
-      if(go){
-        if(filter!=="all"){showAll();render();}
-        locate(+go.dataset.go);
-        return;
-      }
       const b=e.target.closest("button"),row=b?.closest("article");
       if(!row)return;
       const r=data[+row.dataset.row];
       if(b.hasAttribute("data-review"))return createEpisodeQuickRecord(r.ep,"review");
-      if(b.hasAttribute("data-scenes"))return window.handbookScenes.showEpisode(anime.id,r.key);
+      if(b.hasAttribute("data-scenes"))return window.handbookScenes.showEpisode(anime.id,r.key,anime);
       if(b.hasAttribute("data-play"))return playDetailEpisode(r.ep.key,b);
       if(b.hasAttribute("data-remove"))return remove({record:r.ratings[+b.dataset.remove],key:r.key,label:r.label,type});
       if(b.dataset.v)rate(r,+b.dataset.v);
     };
+    panel.onsceneschanged=()=>{if(current())render();};
     render();
   }
   const video=document.getElementById("offlineVideo");

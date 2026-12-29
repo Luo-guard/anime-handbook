@@ -1,6 +1,6 @@
 .detail-tabs:has(#feelingsTab) {flex-wrap:wrap;row-gap:0}
 .feel {min-width:0;color:var(--ink);text-align:left;font-size:14px}
-.feel-bar,.feel-options,.feel-band {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.feel-bar,.feel-options {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .feel-bar strong,.feel-bar b {margin-right:auto}
 .feel-bar span {flex:1 1 110px;overflow-wrap:anywhere}
 .feel :is(select,button,textarea) {border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);padding:7px 10px;font:inherit}
@@ -9,13 +9,42 @@
 .feel-stats {display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));background:var(--accent-soft);border-radius:16px;margin:16px 0 6px;padding:14px;gap:12px}
 .feel-stats strong {display:block;color:var(--accent-deep);font-size:20px;overflow-wrap:anywhere}
 .feel small,.feel-tip,.feel details {color:var(--muted);font-size:13px}
-.feel-chart {overflow:auto;max-width:100%;background:var(--surface);border-radius:12px}
-.feel-chart svg {display:block;margin:auto;max-width:none}
-.feel-chart text {fill:var(--ink);text-anchor:middle;font-size:12px}
-.feel-chart g:hover rect {fill:var(--accent);opacity:.09}
-.feel-band {padding:14px}
-.feel-band button,.feel-options button {border-color:color-mix(in srgb,var(--tone) 34%,transparent);background:color-mix(in srgb,var(--tone) 9%,var(--surface));font-weight:600}
-.feel-band button {box-shadow:inset 0 -5px var(--tone);min-width:40px}
+.feel-graph {background:var(--surface);border:1px solid var(--line);border-radius:15px;padding:10px 12px 4px;min-width:0;margin-top:10px}
+.feel-graph [hidden],.curve-heading,.curve-legend:empty {display:none}
+.curve-tools,.curve-actions,.curve-range,.curve-zoom,.curve-window,.curve-legend {display:flex;align-items:center;gap:6px}
+.curve-tools,.curve-legend {flex-wrap:wrap;color:var(--muted);font-size:13px}
+.curve-tools :is(button,select,input) {font:inherit;line-height:1.25;height:32px;padding:4px 8px;min-width:0;width:auto;border-radius:8px}
+.curve-tools :is(button,select) {white-space:nowrap}
+.curve-tools select {background:var(--accent-soft);border-color:transparent;color:var(--accent-deep)}
+.curve-tools input {width:62px;color:var(--ink);border:1px solid var(--line);background:var(--surface)}
+.curve-tools button:disabled {opacity:.5;cursor:default}
+.curve-actions {margin-left:auto;flex-wrap:wrap}
+.curve-zoom {gap:0;border:1px solid var(--line);border-radius:9px}
+.curve-zoom button {border:0;height:30px;min-width:30px}
+.curve-zoom button:hover {background:var(--accent-soft)}
+.curve-tools [data-export] {color:var(--accent-deep);font-weight:600}
+.curve-legend {gap:10px;margin-left:auto;font-size:12px;order:3}
+.curve-tools {row-gap:9px}
+@container (max-width:770px) {
+  .feel-graph:not(:fullscreen) .curve-tools:has(.curve-window:not([hidden])) .curve-range {order:2}
+}
+@container (max-width:620px) {
+  .feel-graph:not(:fullscreen) .curve-range {order:2}
+}
+.curve-legend span::before {content:"";display:inline-block;vertical-align:middle;width:18px;border-top:2px solid var(--accent);margin-right:5px}
+.curve-legend .curve-dash::before {border-top:2px dashed #9362c6}
+.curve-legend .curve-pin::before {width:10px;height:13px;background:#c58229;border:0;clip-path:polygon(0 0,100% 0,100% 100%,50% 74%,0 100%)}
+.curve-frame {position:relative}
+.feel-chart {overflow:auto;max-width:100%;scrollbar-width:thin}
+.feel-chart svg {display:block;margin:auto;max-width:none;stroke:none}
+.feel-chart [data-go]:is(:hover,:focus-visible) .curve-hit {fill:var(--accent);opacity:.09}
+.feel-chart [data-scene] {cursor:pointer}
+.feel-chart [data-scene]:is(:hover,:focus-visible) path {fill:var(--accent-deep)}
+.curve-info {max-height:calc(100% - 12px);overflow:hidden;position:absolute;top:12px;max-width:min(270px,98%);white-space:pre-line;overflow-wrap:anywhere;font-size:13px;line-height:1.6;background:#192826f5;color:white;border-radius:12px;padding:10px 14px;pointer-events:none}
+.curve-modal,.feel-graph:fullscreen,.curve-modal .feel-graph {box-sizing:border-box;width:100vw;height:100vh;max-width:none;max-height:none;border:none;margin:0;border-radius:0;overflow:auto;background:var(--surface);padding:0}
+.feel-graph:fullscreen,.curve-modal .feel-graph {padding:18px 3vw}
+:is(.feel-graph:fullscreen,.curve-modal) .curve-heading {display:block;font-size:20px;margin:0 0 16px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.feel-options button {border-color:color-mix(in srgb,var(--tone) 34%,transparent);background:color-mix(in srgb,var(--tone) 9%,var(--surface));font-weight:600}
 .feel-options {margin:10px 0}
 .feel-options button {flex:1 0 auto}
 .feel-options button[aria-pressed=true] {background:color-mix(in srgb,var(--tone) 82%,black);color:white}
@@ -29,14 +58,9 @@
 .feel [data-go]:focus-visible {outline:2px solid var(--accent)}
 
 #feelingsPanel {container-type:inline-size;padding-top:8px}
-.feel-chart svg {stroke:none}
-.feel-chart circle {stroke:var(--surface);stroke-width:1.5}
-.feel-chart g[stroke-dasharray] {stroke:var(--accent)}
-.feel-chart g[pointer-events] circle {stroke:var(--accent)}
 @media(max-height:800px){
   #progressModal.is-height-fixed:has(#feelingsTab.active) {height:min(94vh,850px)!important}
   #feelingsPanel .feel-stats {margin:6px 0;padding:7px 12px}
-  #feelingsPanel .feel-chart svg {height:162px}
 }
 
 .feel-config {width:min(620px,94vw);max-height:86vh;overflow:auto;margin:auto;padding:22px;border:none;border-radius:20px;background:var(--surface)}
