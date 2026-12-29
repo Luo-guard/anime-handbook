@@ -545,12 +545,16 @@ class PostRoutes:
                         "stats": self.database.stats(),
                     }
                 )
+            elif path == "/api/episode-scores/remove":
+                from . import episode_scores
+                anime_id = episode_scores.remove(self.database, body)
+                self.send_json({"ok": True, "records": self.database.list_anime_detail_records(anime_id)})
             elif path == "/api/episode-scores":
                 from . import episode_scores
                 self.send_json({"ok": True, "count": episode_scores.assign(self.database, body.get("changes"))})
             elif path == "/api/notes":
                 anime_id = body.get("anime_id")
-                event_id = self.database.add_note(
+                result = self.database.add_note(
                     str(body.get("content") or ""),
                     int(anime_id) if anime_id else None,
                     str(body.get("theme") or "other"),
@@ -560,8 +564,9 @@ class PostRoutes:
                     episode_keys=list(body.get("episode_keys") or []),
                     rating=body.get("rating"),
                     raw_directives=str(body.get("raw_directives") or ""),
+                    with_identity=body.get("theme") == "episode_rating",
                 )
-                self.send_json({"ok": True, "event_id": event_id}, 201)
+                self.send_json({"ok": True, **(result if isinstance(result, dict) else {"event_id": result})}, 201)
             elif path.endswith("/rating") and path.startswith("/api/animes/"):
                 anime_id = int(path.split("/")[3])
                 rating = str(body.get("rating") or "").strip()

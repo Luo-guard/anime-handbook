@@ -26,3 +26,12 @@ const manual = rows(anime,[{...rec("0:1","当时很喜欢"),rating:9.25},rec("0:
 assert.equal(manual[0].value,9.25);
 assert.match(manual[0].history[0],/9.25/);
 console.log("Episode feelings: history, gaps, aliases, SP, independent watch state and aggregates passed.");
+
+const {watchIndex,orderedRows}=window.feelings;
+const stamps=watchIndex(anime,{"bgm:42":"2026-01-01","0:2":"2026-01-05","main:1":"2026-01-02","0:3":"bad"});
+const watchedRows=rows(anime,[rec("0:2","8 分")],0,stamps);
+assert.deepEqual([...orderedRows(watchedRows,"all","recent")].map(r=>r.i),[1,0,2,3]);
+assert.deepEqual([...orderedRows(watchedRows,"all","earliest")].map(r=>r.i),[0,1,2,3]);
+assert.deepEqual([...orderedRows(watchedRows,"missing","recent")].map(r=>r.i),[0]);
+assert.deepEqual([...watchedRows].map(r=>r.i),[0,1,2,3]);
+console.log("Watch order: aliases, missing timestamps, filtering and independent curve order passed.");

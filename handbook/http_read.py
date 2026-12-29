@@ -476,7 +476,11 @@ class ReadRoutes:
             elif path.endswith("/comments") and path.startswith("/api/animes/"):
                 anime_id = int(path.split("/")[3])
                 if query.get("related") == ["1"]:
-                    self.send_json({"records": self.database.list_anime_detail_records(anime_id)})
+                    result = {"records": self.database.list_anime_detail_records(anime_id)}
+                    if query.get("watch_times") == ["1"]:
+                        from . import episode_scores
+                        result["watch_times"] = episode_scores.watch_times(self.database, anime_id)
+                    self.send_json(result)
                 else:
                     self.send_json({"comments": self.database.list_anime_comments(anime_id)})
             elif path.startswith("/api/animes/"):
@@ -488,7 +492,8 @@ class ReadRoutes:
                     self.send_error_json(404, "动漫不存在")
             elif path == "/api/episode-scores":
                 from . import episode_scores
-                self.send_json({"items": episode_scores.pending(self.database)})
+                anime_id = int(query["anime"][0]) if "anime" in query else None
+                self.send_json({"items": episode_scores.pending(self.database, anime_id)})
             elif path == "/api/anime/records":
                 # 番剧详情「记录」分栏：只要这一部的事件（观看 / 感想 / 评论），按时间倒序。
                 try:

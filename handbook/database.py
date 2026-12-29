@@ -2027,7 +2027,8 @@ class HandbookDB:
         episode_keys: list[Any] | None = None,
         rating: float | None = None,
         raw_directives: str = "",
-    ) -> int:
+        with_identity: bool = False,
+    ) -> int | dict[str, Any]:
         content = content.strip()
         if not content and not raw_directives.strip():
             raise ValueError("记录不能为空")
@@ -2060,6 +2061,12 @@ class HandbookDB:
                     stamp,
                 ),
             )
+            if with_identity:
+                # Read the trigger-generated uid before releasing the write lock.
+                return dict(db.execute(
+                    "SELECT id AS event_id, record_uid, updated_at, created_at FROM events WHERE id=?",
+                    (cursor.lastrowid,),
+                ).fetchone())
             return int(cursor.lastrowid)
 
     def add_anime_comment(
@@ -2144,7 +2151,7 @@ class HandbookDB:
         with self.connect() as db:
             rows = db.execute(
                 """
-                SELECT id, event_type, content, created_at, theme, themes, episodes, raw_directives, rating
+                SELECT id, event_type, content, created_at, theme, themes, episodes, raw_directives, rating, record_uid, updated_at
                 FROM events
                 WHERE anime_id = ? AND event_type IN ('note', 'anime_comment') AND trim(content) <> ''
                 ORDER BY julianday(created_at) DESC, id DESC
