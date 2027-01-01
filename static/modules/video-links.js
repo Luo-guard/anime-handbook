@@ -363,6 +363,8 @@ async function openVideoCaptureFromLocation() {
   $("#videoCaptureUploader").textContent=capture.uploader;
   const kindInputs=$$('input[name="videoCaptureKind"]');
   const urlField=$("#videoCaptureUrlField"),urlInput=$("#videoCaptureUrl");
+  // 每次接收新页面都重置地址，同一次确认中切换类型则保留手动编辑。
+  urlInput.value=capture.url;
   const captureKind=()=>kindInputs.find(input=>input.checked)?.value||"video";
   const applyKind=()=>{
     const isVideo=captureKind()==="video";
@@ -371,9 +373,9 @@ async function openVideoCaptureFromLocation() {
     urlField.classList.toggle("hidden",isVideo);
     $("#videoCaptureUploader").classList.toggle("hidden",!isVideo);
     $("#videoCaptureDefaultRow").classList.toggle("hidden",!isVideo);
-    if(!isVideo&&!urlInput.value)urlInput.value=capture.url;
+    urlInput.disabled=isVideo;
   };
-  kindInputs.forEach(input=>{input.checked=input.value===(capture.kind||"video");input.addEventListener("change",applyKind);});
+  kindInputs.forEach(input=>{input.checked=input.value===(capture.kind||"video");input.onchange=applyKind;});
   applyKind();
   const detailAnimeId=$("#progressModal")?.open ? Number(state.progressAnime?.id) : null;
   dialog.showModal();

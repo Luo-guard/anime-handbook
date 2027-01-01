@@ -62,5 +62,45 @@ try{
   await capture.locator('#videoCaptureModal').waitFor({state:'hidden'});
   assert.equal(writes.at(-1).kind,'video');assert.equal(writes.at(-1).url,official);
  }
- console.log('Extension capture -> same-origin handbook confirmation: first launch and existing-tab reuse without reload, catalog, association, reset, filter, explicit save and Part 2 passed.');
+ const address=capture.locator('#videoCaptureUrl');
+ const switchKind=kind=>capture.locator('input[name="videoCaptureKind"][value="'+kind+'"]').evaluate(n=>n.click());
+ async function openCapture(url){
+   await worker.evaluate(url=>{chrome.scripting.executeScript=async()=>[{result:{url,title:'Page',uploader:''}}]},url);
+   await worker.evaluate(tab=>saveVideoFromTab(tab),{id:tab.id,url});
+   await capture.locator('#videoCaptureModal').waitFor({state:'visible'});
+   await capture.waitForFunction(()=>!document.querySelector('#videoCaptureSave').disabled);
+ }
+ for(const name of ['first','second','cancel']){
+   const url='https://example.org/episode/'+name+'?x=1#part2';
+   await openCapture(url);
+   assert.equal(await address.inputValue(),url,'each new capture must replace the previous URL');
+   if(name==='cancel'){
+     await address.fill('invalid');
+     await capture.locator('#videoCaptureCancel').click();
+   }else{
+     await capture.locator('#videoCaptureSave').click();
+   }
+   await capture.locator('#videoCaptureModal').waitFor({state:'hidden'});
+   assert.equal(writes.at(-1).kind,'link');
+   if(name!=='cancel')assert.equal(writes.at(-1).url,url);
+ }
+ const bv='https://www.bilibili.com/video/BV1NJHG6eE9z/';
+ await openCapture(bv);
+ assert.equal(await address.isDisabled(),true);
+ await switchKind('link');
+ assert.equal(await address.inputValue(),bv);
+ await address.fill('https://example.org/edited');
+ await switchKind('video');
+ await switchKind('link');
+ assert.equal(await address.inputValue(),'https://example.org/edited');
+ await address.fill('invalid');
+ await switchKind('video');
+ assert.equal(await capture.locator('#videoCaptureForm').evaluate(form=>form.checkValidity()),true);
+ await capture.locator('#videoCaptureSave').click();
+ await capture.locator('#videoCaptureModal').waitFor({state:'hidden'});
+ assert.equal(writes.at(-1).kind,'video');
+ assert.equal(writes.at(-1).url,bv);
+ assert.equal(writes.length,6);
+ assert.deepEqual(pageErrors,[]);
+ console.log('Extension capture: tab reuse, catalog, association, Part 2, official videos, consecutive links, cancellation and type switching passed.');
 }finally{if(context)await context.close();if(server)await new Promise(resolve=>server.close(resolve));if(!path.resolve(dir).startsWith(path.join(os.tmpdir(),'handbook-extension-')))throw Error('Unexpected directory');fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exit(1)});
