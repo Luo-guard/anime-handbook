@@ -21,6 +21,7 @@ const { isolatedServer } = require("./isolated_server.cjs");
     assert.equal(await page.inputValue("#feelStay"),"8");
     assert.equal(await page.isChecked("#feelPause"),false);
     assert.equal(await page.isChecked("#feelNext"),false);
+    assert(await page.isChecked("#feelEmoji"));
     const change = (id,value)=>page.locator("#feel"+id).evaluate((el,value)=>{
       if (el.type==="checkbox") el.checked=value;
       else el.value=value;
@@ -61,6 +62,9 @@ const { isolatedServer } = require("./isolated_server.cjs");
           records.unshift({kinds:data.themes,episodes:data.episode_keys,rating:data.rating,content:data.content});
           return {event_id:writes.length};
         }
+        if (path==="/api/offline/scenes") return {mode:"separate",items:["bgm:1","0:1","1:1"].map((key,i)=>({
+          id:i+1,anime_id:anime.id,anime:"测试",episode:"第 1 集",episode_key:key,ms:1000*(i+1)
+        }))};
         if (path.startsWith("/api/offline/")) return {};
         return request(path,opts);
       };
@@ -92,11 +96,28 @@ const { isolatedServer } = require("./isolated_server.cjs");
     await page.evaluate(()=>offlineVideo.currentTime=81);
     await shown();
     assert(await paused());
+    assert.match(await card.locator(".feel-countdown").innerText(),/秒后收起/);
+    assert.match(await card.locator(".feel-key-help").innerText(),/Shift\s*\+\s*G.*1–5/i);
+    assert.equal(await card.locator("[data-v] [aria-hidden]").count(),5);
     await gone();
     await waitPlaying(1);
     await page.evaluate(()=>offlineVideo.pause());
+    await page.evaluate(()=>handbookScenes.configure("separate"));
+    assert.equal(await page.locator("#pcProgress .scene-mark").count(),2);
+    await page.locator("#pcScene").click({button:"right"});
+    const scenes=page.locator(".scene-dialog[open]");
+    await scenes.locator("[data-layout=timeline]").click();
+    assert.equal(await scenes.locator("h3").count(),1);
+    await scenes.locator("[data-edit]").first().click();
+    await scenes.locator("[data-now]").first().click();
+    assert.match(await scenes.locator("[name=start]").inputValue(),/^01:2[12]/);
+    await press("Escape");
+    await scenes.waitFor({state:"detached"});
+    await page.evaluate(()=>handbookScenes.configure("off"));
+    await change("Emoji",false);
     await press("Shift+g");
     await shown();
+    assert.equal(await card.locator("[data-v] [aria-hidden]").count(),0);
     await press("Escape");
     await gone();
     assert(await paused());

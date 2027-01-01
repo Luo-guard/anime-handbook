@@ -1,13 +1,14 @@
 // One renderer for the interactive chart and the local PNG. Indexes always
 // refer to the full episode list, even in a slice or a wrapped export.
-window.createFeelingChart = function(root,{anime,values,palette,watchStamp,select,button,esc,activate,initialWindow,saveWindow}) {
+window.createFeelingChart = function(root,{anime,values,palette,axis,starScale,watchStamp,select,button,esc,activate,initialWindow,saveWindow}) {
   const views={raw:"单集评分",overlay:"评分与趋势",trend:"移动平均",avg:"累计均分",band:"观感色带"};
   root.innerHTML='<strong class="curve-heading"></strong><div class="curve-tools">'+
     select("图表",views,"raw")+
     '<label hidden class="curve-window">连续 <input aria-label="移动平均集数" type="number" min="2" step="1"> 集</label>'+
-    '<div class="curve-range"><select aria-label="起始集"></select> 至 <select aria-label="结束集"></select>'+button("data-all","全部")+'</div>'+
-    '<div class="curve-actions"><div class="curve-zoom">'+button('data-less aria-label="缩小"',"−")+button('data-reset title="恢复默认缩放"',"100%")+button('data-more aria-label="放大"',"＋")+'</div>'+
-    button("data-full","全屏")+button("data-export","导出 PNG")+'</div>'+
+    '<div class="curve-actions">'+button('data-full',"全屏")+button('data-advanced aria-expanded="false"',"区间与工具 ▾")+'</div>'+
+    '<div class="curve-extra" hidden><div class="curve-range"><select aria-label="起始集"></select> 至 <select aria-label="结束集"></select>'+button("data-all","全部")+'</div>'+
+    '<div class="curve-zoom">'+button('data-less aria-label="缩小"',"−")+button('data-reset title="恢复默认缩放"',"100%")+button('data-more aria-label="放大"',"＋")+'</div>'+
+    button("data-export","导出 PNG")+'</div>'+
     '<div class="curve-legend"></div></div><div class="curve-frame"><div class="feel-chart"></div><div class="curve-info" hidden></div></div>';
   const q=s=>root.querySelector(s);
   const chart=q(".feel-chart"),info=q(".curve-info"),size=q("input");
@@ -18,6 +19,19 @@ window.createFeelingChart = function(root,{anime,values,palette,watchStamp,selec
   let fallback=null,exporting=false;
   const rolling=()=>view==="overlay" || view==="trend";
   const expanded=()=>document.fullscreenElement===root || !!fallback;
+  let ticks=[],leftPad=28;
+  function setupAxis(){
+    ticks=axis();
+    if(!ticks.length)ticks=[0,2,4,6,8,10].map(n=>[n,String(n)]);
+    leftPad=Math.min(108,Math.max(...ticks.map(([,label])=>Array.from(label).length))*13+16);
+  }
+  q("[data-advanced]").onclick=e=>{
+    const extra=q(".curve-extra");
+    extra.hidden=!extra.hidden;
+    e.currentTarget.setAttribute("aria-expanded",String(!extra.hidden));
+    e.currentTarget.textContent=extra.hidden?"区间与工具 ▾":"收起工具 ▴";
+    draw();
+  };
   const plotY=(height,v)=>height-48-(height-76)*v/10;
   const fmt=v=>v==null?"暂无":String(+v.toFixed(2));
   const description=()=> (type?"特别篇":"正片")+" · "+views[view]+(rolling()?"（连续 "+span+" 集）":"");
@@ -29,16 +43,24 @@ window.createFeelingChart = function(root,{anime,values,palette,watchStamp,selec
       r.count?"名场面 × "+r.count:"",r.notes[0]?.slice(0,70)].filter(Boolean).join("\n");
   }
   function svg(from,to,dx,height,print=false) {
-    const width=Math.ceil((to-from+1)*dx+32),tone=palette();
+    const width=Math.ceil((to-from+1)*dx+leftPad+4),tone=palette();
     const ink=print?"#243c38":"var(--ink)",line=print?"#dfe8e6":"var(--line)";
     const accent=print?"#357867":"var(--accent)",bg=print?"#fff":"var(--surface)";
-    const secondary="#9362c6",band=view==="band";
-    const x=i=>28+(i-from+.5)*dx,y=v=>plotY(height,v);
+    const secondary="#9362c6",band=view==="band",stars=starScale();
+    const x=i=>leftPad+(i-from+.5)*dx,y=v=>plotY(height,v);
     const text=(a,b,v,color=ink)=>'<text paint-order="stroke" stroke="'+bg+'" stroke-width="3" x="'+a+'" y="'+b+'" fill="'+color+'">'+esc(v)+'</text>';
     const stride=Math.ceil((Math.max(...data.slice(from,to+1).map(r=>String(r.label).length))*8+5)/dx);
     const parts=['<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'" font-size="12" font-family="Microsoft YaHei, sans-serif" text-anchor="middle" aria-label="'+esc(description())+'">'];
-    if(!band) for(const v of [0,2,4,6,8,10]){
-      parts.push('<path d="M24 '+y(v)+'H'+width+'" stroke="'+line+'" stroke-width="1"/>',text(12,y(v)+4,v));
+    if(!band){
+      // 数值仍按十分制定位。相邻自定义档位过近时只错开文字，用引线指回实际分值。
+      let prev=height-32;
+      ticks.forEach(([v,label],i)=>{
+        const py=y(v),ly=Math.max(15+(ticks.length-1-i)*16,Math.min(py,prev-16));
+        prev=ly;
+        const chars=Array.from(label),short=chars.length>7?chars.slice(0,6).join("")+"…":label;
+        parts.push('<path d="M'+(leftPad-9)+' '+ly+' L'+leftPad+' '+py+' H'+width+'" stroke="'+line+'" fill="none"/>',
+          '<text x="'+(leftPad-12)+'" y="'+(ly+4)+'" text-anchor="end" fill="'+ink+'"><title>'+esc(label)+' · '+v+' 分</title>'+esc(short)+'</text>');
+      });
     }
     function series(scores,color,dashed){
       let path="";
@@ -60,9 +82,10 @@ window.createFeelingChart = function(root,{anime,values,palette,watchStamp,selec
         if(v!=null)parts.push('<circle cx="'+a+'" cy="'+y(v)+'" r="5" fill="'+color+'" stroke="'+bg+'" stroke-width="1.5"/>');
         if(view==="overlay" && trend[i]!=null)parts.push('<circle cx="'+a+'" cy="'+y(trend[i])+'" r="3.5" fill="'+bg+'" stroke="'+secondary+'" stroke-width="2"/>');
       }
-      if(v!=null && dx>=fmt(v).length*7+4){
+      const label=stars && v!=null ? fmt(v/2)+"★" : fmt(v);
+      if(v!=null && dx>=label.length*7+4){
         const below=view==="overlay" && trend[i]!=null && trend[i]>v && v>=1.8;
-        parts.push(text(a,band?height/2-7:y(v)+(below?19:-11),fmt(v)));
+        parts.push(text(a,band?height/2-7:y(v)+(below?19:-11),label));
       }
       if((i-from)%stride===0)parts.push(text(a,height-27,r.label));
       if(!print)parts.push("</g>");
@@ -81,17 +104,18 @@ window.createFeelingChart = function(root,{anime,values,palette,watchStamp,selec
     ghost.replaceChildren();
     if(!pair || pair[0]<first || pair[0]>last)return;
     const [i,v]=pair,height=ghost.ownerSVGElement.height.baseVal.value;
-    const x=j=>28+(j-first+.5)*step,y=n=>plotY(height,n);
+    const x=j=>leftPad+(j-first+.5)*step,y=n=>plotY(height,n);
     const path=[i-1,i,i+1].filter(j=>j>=first && j<=last && (j===i || points[j]!=null)).map(j=>x(j)+","+y(j===i?v:points[j])).join(" ");
     ghost.innerHTML='<polyline points="'+path+'" stroke-dasharray="4 4"/><circle cx="'+x(i)+'" cy="'+y(v)+'" r="7"/>';
     if(x(i)<chart.scrollLeft+8 || x(i)>chart.scrollLeft+chart.clientWidth-8)chart.scrollLeft=x(i)-chart.clientWidth/2;
   }
   function draw(){
     info.hidden=true;
+    setupAxis();
     const left=chart.scrollLeft;
-    step=Math.max(22,Math.floor(Math.max(46,Math.min(92,(chart.clientWidth-32)/(last-first+1)))*zoom/100));
+    step=Math.max(22,Math.floor(Math.max(46,Math.min(92,(chart.clientWidth-leftPad-4)/(last-first+1)))*zoom/100));
     const height=expanded()?Math.max(220,window.innerHeight-root.querySelector(".curve-tools").offsetHeight-155):
-      view==="band"?116:window.innerHeight<=800?184:218;
+      view==="band"?116:Math.max(ticks.length*16+58,window.innerHeight<=800?184:218);
     chart.innerHTML=data.length?svg(first,last,step,height):'<p class="feel-empty">暂无集数</p>';
     chart.scrollLeft=left;
   }
@@ -108,6 +132,8 @@ window.createFeelingChart = function(root,{anime,values,palette,watchStamp,selec
     q("[data-less]").disabled=zoom<=50;
     q("[data-more]").disabled=zoom>=250;
     q("[data-full]").textContent=expanded()?"退出全屏":"全屏";
+    const tools=q("[data-advanced]");
+    if(q(".curve-extra").hidden)tools.textContent=first || last!==data.length-1 ? rangeTitle()+" ▾" : "区间与工具 ▾";
     q(".curve-heading").textContent=title+" · "+description();
     const selected=data.slice(first,last+1),count=selected.reduce((n,r)=>n+r.count,0);
     q(".curve-legend").innerHTML=(view==="overlay"?'<span class="curve-raw">单集评分</span><span class="curve-dash">'+span+' 集均分</span>':"")+
@@ -194,9 +220,9 @@ window.createFeelingChart = function(root,{anime,values,palette,watchStamp,selec
     start.selectedIndex=0;end.selectedIndex=data.length-1;chart.scrollLeft=0;refresh();
   };
   function resize(percent){
-    const center=(chart.scrollLeft+chart.clientWidth/2-28)/step;
+    const center=(chart.scrollLeft+chart.clientWidth/2-leftPad)/step;
     zoom=percent;refresh();
-    chart.scrollLeft=28+center*step-chart.clientWidth/2;
+    chart.scrollLeft=leftPad+center*step-chart.clientWidth/2;
   }
   q("[data-less]").onclick=()=>resize(zoom-25);
   q("[data-more]").onclick=()=>resize(zoom+25);
@@ -220,7 +246,7 @@ window.createFeelingChart = function(root,{anime,values,palette,watchStamp,selec
     const name=[title,description(),rangeTitle()].join("-").replace(/[\\/:*?"<>|]/g,"_").slice(0,110)+".png";
     const charts=[];
     for(let i=first;i<=last;i+=perLine){
-      charts.push(svg(i,Math.min(i+perLine-1,last),Math.floor((w-80)/Math.min(n,perLine)),224,true));
+      charts.push(svg(i,Math.min(i+perLine-1,last),Math.floor((w-52-leftPad)/Math.min(n,perLine)),224,true));
     }
     for(const [i,markup] of charts.entries()){
       const image=new Image();

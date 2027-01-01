@@ -58,6 +58,13 @@
 .feel [data-go]:focus-visible {outline:2px solid var(--accent)}
 
 #feelingsPanel {container-type:inline-size;padding-top:8px}
+#progressModal:not(.is-height-fixed):has(#feelingsTab.active) #progressForm {
+  display:flex;flex-direction:column;max-height:calc(100dvh - 28px);box-sizing:border-box;
+}
+#progressModal:not(.is-height-fixed):has(#feelingsTab.active) #feelingsPanel {
+  min-height:120px;overflow-y:auto;scrollbar-width:thin;padding-right:12px;
+}
+#progressModal:has(#feelingsTab.active) :is(.progress-hero,.detail-tabs,#detailRecordFooter) {flex-shrink:0}
 @media(max-height:800px){
   #progressModal.is-height-fixed:has(#feelingsTab.active) {height:min(94vh,850px)!important}
   #feelingsPanel .feel-stats {margin:6px 0;padding:7px 12px}
@@ -185,4 +192,65 @@
   .analysis-grid strong {font-size:17px}
   .analysis-bar {gap:5px;font-size:12px}
   .analysis-tabs button {font-size:12px}
+}
+
+/* 评分即时保存，底部的进度确认只用于待提交的观看修改。 */
+#feelFooter:not([hidden]) {display:flex;flex:1;align-items:center;gap:12px;min-width:0;flex-wrap:wrap}
+#feelFooter [hidden],.feel [hidden] {display:none!important}
+#feelSaveState {color:var(--accent-deep);font-size:13px;line-height:1.5}
+#feelDone {margin-left:auto}
+#progressModal:has(#feelingsTab.active) #detailCreditActions,
+#progressModal:not(.detail-record-pending):has(#feelingsTab.active) .detail-record-buttons {display:none}
+#progressModal.detail-record-pending:has(#feelingsTab.active) #feelFooter {flex-basis:100%}
+#progressModal.detail-record-pending:has(#feelingsTab.active) #feelFooter::after {content:"观看进度待保存";margin-left:auto;color:var(--muted);font-size:13px}
+.feel-head {padding-block:5px;gap:6px}
+.feel-head :is(button,select),.feel-quick .feel-bar :is(button,select) {font-size:13px;padding:6px 8px}
+.feel-quick {padding:10px 12px 12px;border-radius:15px;background:color-mix(in srgb,var(--accent-soft) 65%,var(--surface))}
+.feel-quick small {display:block;line-height:1.55;margin-top:6px}
+.feel-quick .feel-options {margin:8px 0 0}
+.feel-quick strong {color:var(--accent-deep);font-size:15px}
+.feel-quick select {max-width:100%}
+.feel-quick + .feel-stats {margin:6px 0 0;padding:7px 10px;background:transparent;font-variant-numeric:tabular-nums}
+.feel-quick + .feel-stats strong {font-size:18px}
+.feel-quick + .feel-stats > div+div {border-left:1px solid var(--line);padding-left:14px}
+.feel .feel-graph {margin-top:6px}
+.curve-extra {display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-basis:100%;justify-content:space-between}
+.curve-extra .curve-range {order:0!important}
+.curve-tools [data-advanced][aria-expanded=true] {background:var(--accent-soft);color:var(--accent-deep)}
+.curve-tools .curve-legend {margin-left:0;order:0}
+.curve-actions {order:1}
+.curve-extra {order:2}
+.feel-tip {line-height:1.65;margin:6px 0}
+.feel-options button[aria-pressed=true]:hover {color:white}
+.feel-options button {font-variant-numeric:tabular-nums}
+.feel-pop .feel-options button {padding:8px 5px;font-size:14px}
+.feel-pop .feel-key-help {display:block;margin-top:10px;font-size:12px}
+.feel-pop .feel-countdown {order:-1;flex:0 0 auto;color:var(--accent-deep);font-variant-numeric:tabular-nums}
+.feel-pop [data-v]::before {content:attr(data-key);display:block;font-size:11px;line-height:1.4;opacity:.75}
+.analysis-story {font-size:14px;line-height:1.8;padding-left:14px;border-left:3px solid var(--accent);color:var(--ink);margin:14px 0}
+:is(.feel,.scene-dialog,.scene-preview) :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:600px){
+  .feel-head strong {flex-basis:100%}
+  .feel-quick + .feel-stats {gap:6px}
+  .feel-quick + .feel-stats > div+div {padding-left:5px}
+  .feel-quick .feel-options button {padding-inline:6px}
+  #feelFooter {gap:6px}
+  #feelSaveState {max-width:52%}
+}
+@media(prefers-reduced-motion:no-preference){
+  .feel-options button,.scene-dialog button {transition:background-color .15s,border-color .15s,color .15s}
+  .feel-pop,.scene-dialog[open] {animation:handbook-reveal .16s ease-out}
+  @keyframes handbook-reveal {from{opacity:.2;transform:translateY(4px)}to{opacity:1;transform:none}}
+}
+
+/* 在观感页把更多高度留给曲线，切回概览后恢复原封面。 */
+@media (max-height:890px) {
+  #progressModal:has(#feelingsTab.active) .progress-hero {grid-template-columns:64px minmax(0,1fr);min-height:0;gap:14px;padding-block:12px}
+  #progressModal:has(#feelingsTab.active) .progress-hero h2 {font-size:22px;line-height:1.2}
+  #progressModal:has(#feelingsTab.active) :is(.modern-detail-facts,.progress-actions) {margin-top:5px}
+  #progressModal:has(#feelingsTab.active) #detailRecordFooter {margin-top:10px}
+}
+@media (max-height:650px) {
+  #progressModal:has(#feelingsTab.active) .modern-detail-facts {display:none}
+  #progressModal:has(#feelingsTab.active) .progress-hero {grid-template-columns:50px minmax(0,1fr);padding-block:8px}
 }

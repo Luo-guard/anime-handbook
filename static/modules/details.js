@@ -375,12 +375,18 @@ function updateDetailRecordActions() {
   const stored = new Set((anime?.watched_episode_keys || anime?.watched_episodes || [])
     .map(key => episodeStorageKey(key, anime)));
   const draft = new Set([...(state.pendingEpisodes || [])].map(key => episodeStorageKey(key, anime)));
-  const changed = stored.size !== draft.size || [...draft].some(key => !stored.has(key));
+  const countChanged = anime && !anime.has_episode_list && Number($("#episodeCountInput").value) !== episodeTotal(anime);
+  const changed = countChanged || stored.size !== draft.size || [...draft].some(key => !stored.has(key));
   const onChange = state.settings.detail_record_on_change === true;
   dialog.classList.toggle("detail-record-on-change", onChange);
   dialog.classList.toggle("detail-record-pending", changed);
   button.disabled = button.dataset.saving === "true" || (onChange && !changed);
   $("#cancelProgress").disabled = button.dataset.saving === "true";
+  const feelings = $("#feelingsTab")?.classList.contains("active");
+  $("#feelFooter").hidden = !feelings;
+  $("#feelDone").hidden = changed;
+  button.textContent = feelings ? "保存观看进度" : "确认记录";
+  $("#cancelProgress").textContent = feelings ? "放弃进度修改" : "取消";
 }
 
 function cancelDetailProgress() {
@@ -668,6 +674,7 @@ function switchDetailTab(tab) {
     document.getElementById(button.getAttribute("aria-controls")).classList.toggle("hidden", !active);
   });
   if (tab === "records") loadDetailRecords();
+  updateDetailRecordActions();
   if (tab === "feelings") window.feelings?.open();
 }
 

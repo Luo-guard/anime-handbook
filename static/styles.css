@@ -8546,13 +8546,10 @@ dialog.app-media { width: min(500px, 94vw); }
 .scene-mark:hover { background:white }
 .scene-dialog { width:min(640px,94vw); max-height:85vh; overflow:auto; border:0; border-radius:22px; background:var(--surface); color:var(--ink); padding:24px; margin:auto }
 .scene-dialog::backdrop { background:#10141888 }
-.scene-dialog header,.scene-dialog form div,.scene-dialog article {display:flex;gap:14px;align-items:center;justify-content:space-between}
+.scene-dialog header,.scene-dialog .scene-import div {display:flex;gap:14px;align-items:center;justify-content:space-between}
 .scene-dialog h2,.scene-dialog p {margin:0}
 .scene-dialog form,.scene-dialog label,.scene-dialog section {display:grid;gap:12px;min-width:0}
 .scene-dialog header {margin-bottom:18px}
-.scene-dialog article {padding:14px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
-.scene-dialog article div {flex:1;min-width:0}
-.scene-dialog article img {width:34%;aspect-ratio:16/9;object-fit:cover;border-radius:12px}
 .scene-dialog form img {max-width:100%;max-height:24vh;justify-self:center;border-radius:12px}
 .scene-dialog p {white-space:pre-wrap;margin:6px 0}
 .scene-dialog small {display:block;color:var(--muted)}
@@ -8567,3 +8564,71 @@ dialog.app-media { width: min(500px, 94vw); }
 .scene-import [role=alert] {color:#b44336}
 .scene-import div label {flex:1;min-width:0}
 .scene-import div label:last-child {flex:1.5}
+
+/* 名场面 */
+.scene-browser {width:min(930px,94vw);padding-top:0;scrollbar-width:thin}
+.scene-browser header {padding-top:20px;margin-bottom:6px}
+.scene-tools,.scene-tools [role=group],.scene-commands,.scene-tags,.scene-lead,.scene-clock div,.scene-edit footer {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.scene-tools {position:sticky;top:0;z-index:1;background:var(--surface);padding:8px 0 16px;justify-content:space-between}
+.scene-tools input {flex:1 1 210px;min-width:0}
+.scene-tools [role=group] {background:var(--accent-soft);gap:0;border-radius:12px}
+.scene-tools [aria-pressed=true] {color:var(--surface);background:var(--accent-deep)}
+.scene-browser section {gap:18px}
+.scene-browser article {min-width:0;overflow-wrap:anywhere}
+.scene-gallery {grid-template-columns:repeat(auto-fill,minmax(min(245px,100%),1fr))}
+.scene-still {position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:14px;background:var(--accent-soft);color:var(--muted);display:grid;place-items:center;font-size:14px}
+.scene-still [data-preview],.scene-still img {display:block;width:100%;height:100%;margin:0;padding:0;border-radius:0;object-fit:cover;cursor:zoom-in}
+.scene-still [data-preview] {position:absolute;inset:0}
+.scene-still [data-preview]:focus-visible {outline-offset:-4px}
+.scene-still button[data-play] {position:absolute;bottom:8px;right:8px;margin:0;padding:6px 10px;background:#101817d6;color:white;font-size:13px;font-variant-numeric:tabular-nums;border-radius:9px}
+.scene-still button[data-play]:hover {background:var(--accent-deep)}
+.scene-copy {min-width:0;padding:10px 3px 0;line-height:1.55}
+.scene-copy p {font-size:14px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.scene-tags {gap:5px}
+.scene-tags:not(:empty) {margin-top:5px}
+.scene-tags span {font-size:12px;background:var(--accent-soft);color:var(--accent-deep);padding:2px 9px;border-radius:12px}
+.scene-tags span:nth-child(3n+2) {background:color-mix(in srgb,#b28ae1 18%,var(--surface));color:var(--ink)}
+.scene-tags span:nth-child(3n) {background:color-mix(in srgb,#e69f47 19%,var(--surface));color:var(--ink)}
+.scene-commands button {background:transparent;margin:0;padding:5px 8px;font-size:13px}
+.scene-commands {margin:5px 0 0 -6px}
+.scene-timeline h3 {font-size:16px;margin:0;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.scene-timeline article {display:grid;grid-template-columns:minmax(165px,32%) 1fr;gap:16px;align-items:start;position:relative;margin-left:6px;padding-left:20px;border-left:2px solid var(--line)}
+.scene-timeline article::before {content:"";position:absolute;left:-6px;top:8px;width:10px;height:10px;background:var(--accent);border-radius:50%}
+.scene-timeline .scene-copy {padding:0}
+.scene-timeline p {display:block}
+.scene-preview {padding:12px;background:#111b1c;color:#fff;border:0;border-radius:16px;margin:auto;max-width:96vw;max-height:96vh}
+.scene-preview::backdrop {background:#050b0ddc}
+.scene-preview img {display:block;max-height:74vh;max-width:90vw;margin:auto;object-fit:contain}
+.scene-preview footer {display:flex;gap:10px;align-items:center;justify-content:space-between;padding-top:10px}
+.scene-preview span {overflow-wrap:anywhere}
+.scene-preview button {background:#111b1cbb;border:1px solid #ffffff55;color:white;border-radius:50%;cursor:pointer;font-size:21px;flex-shrink:0;width:38px;height:38px}
+.scene-preview button:disabled {opacity:.45}
+.scene-preview > button {position:absolute;right:18px;top:18px}
+.scene-lead {overflow-wrap:anywhere;gap:16px}
+.scene-edit .scene-lead img {width:32%;aspect-ratio:16/9;object-fit:cover}
+.scene-lead strong {flex:1}
+.scene-clocks {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.scene-clock input {font-variant-numeric:tabular-nums}
+.scene-clock div {gap:5px;margin-top:6px}
+.scene-clock button {font-size:13px;padding:6px 9px;margin:0}
+.scene-dialog[open]:has(.scene-edit) {display:flex;flex-direction:column;overflow:hidden;max-height:calc(100dvh - 32px);padding-bottom:14px}
+.scene-dialog form.scene-edit {min-height:0;grid-template-rows:minmax(0,1fr) auto}
+.scene-fields {display:grid;gap:12px;overflow:auto;overscroll-behavior:contain;padding:3px;scrollbar-width:thin}
+.scene-edit footer {padding-top:10px;border-top:1px solid var(--line)}
+.scene-edit [data-remove] {margin-right:auto;color:var(--danger,#b44336);background:transparent}
+.scene-edit [role=alert]:empty {display:none}
+.scene-edit [role=alert] {flex-basis:100%;color:var(--danger,#b44336)}
+.scene-edit textarea {resize:vertical}
+@media (max-height:680px) {
+  .scene-dialog[open]:has(.scene-edit) {padding-block:12px;max-height:calc(100dvh - 16px)}
+  .scene-dialog:has(.scene-edit) header {margin-bottom:6px}
+  .scene-fields,.scene-dialog form.scene-edit,.scene-edit label {gap:6px}
+  .scene-edit .scene-lead img {width:84px}
+  .scene-edit textarea {height:64px}
+  .scene-edit footer {padding-top:6px}
+}
+@media(max-width:560px){
+  .scene-dialog {padding-inline:14px}
+  .scene-timeline article,.scene-clocks {grid-template-columns:minmax(0,1fr)}
+  .scene-edit footer button {padding-inline:8px}
+}

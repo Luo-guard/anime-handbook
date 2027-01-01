@@ -48,6 +48,7 @@ async function checkAnalysis(p){
   const view=async tab=>q('[data-page="'+tab+'"]').click();
   await q("summary").click();
   await q(".analysis-grid").first().waitFor();
+  assert.match(await q(".analysis-story").innerText(),/得分最高/);
   const length=q("input");
   await length.fill("5");await length.press("Enter");
   await q(".analysis-run .analysis-link").click();
@@ -74,6 +75,94 @@ async function checkAnalysis(p){
   console.log("Analysis tabs, best interval, series comparison, time buckets and specials OK");
 }
 
+async function checkQuickRating(p){
+  const q=s=>p.locator(s);
+  await p.evaluate(()=>{openProgress(1);switchDetailTab("feelings")});
+  await q(".feel-quick").waitFor();
+  assert.equal(await q("[data-quick-episode]").inputValue(),"1");
+  assert.equal(await q("#saveProgress").isVisible(),false);
+  const progress=()=>p.evaluate(()=>[...state.pendingEpisodes]);
+  const initial=await progress();
+  for(const [width,height] of [[1024,580],[1536,730],[1920,940],[1366,768]]){
+    await p.setViewportSize({width,height});
+    await p.waitForFunction(()=>!document.querySelector("#progressModal").style.height);
+    for(const selector of ["[data-start]",".feel-quick [data-v='8']","#feelDone"]){
+      assert(await q(selector).evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      }),selector+" outside initial view "+width);
+    }
+  }
+  await q("[data-quick-episode]").selectOption("2");
+  await q(".feel-quick [data-v='6']").click();
+  await q("#feelUndo:enabled").waitFor();
+  assert.match(await q("#feelSaveState").innerText(),/已保存/);
+  assert.deepEqual(await progress(),initial);
+  await q("#feelUndo").click();
+  await q("#feelUndo").waitFor({state:"hidden"});
+  assert.equal(await q("[data-quick-episode]").inputValue(),"2");
+  await p.evaluate(()=>{state.pendingEpisodes.clear();updateDetailRecordActions()});
+  assert.equal(await q("#saveProgress").innerText(),"保存观看进度");
+  assert.equal(await q("#feelDone").isVisible(),false);
+  await q("#cancelProgress").click();
+  await p.evaluate(()=>{openProgress(2);switchDetailTab("feelings")});
+  await q(".feel-quick").waitFor();
+  await q('[data-select="类型"]').selectOption("1");
+  assert.equal(await q(".feel-quick").isVisible(),false);
+  await q("#feelDone").click();
+  console.log("First screen, latest watch, quick rating, undo and independent progress passed");
+}
+
+async function checkScenes(p){
+  const items=[{id:"a",ms:930125,end_ms:941125,image:"a.png"},{id:"b",ms:62000,image:"b.png"},{id:"c",ms:1000,image:""}]
+    .map(s=>({...s,anime_id:1,episode_key:"0:3",anime:"demo",episode:"第 3 集",note:"test",tags:"人物、台词"}));
+  const writes=[];
+  await p.route("**/api/offline/screenshot-file?*",r=>r.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="90"/>'}));
+  await p.route("**/api/offline/scenes",r=>{
+    if(r.request().method()==="GET")return r.fulfill({json:{mode:"separate",items}});
+    const body=r.request().postDataJSON();
+    writes.push(body);
+    return r.fulfill({json:{item:{...items.find(x=>x.id===body.id),...body}}});
+  });
+  await p.evaluate(()=>handbookScenes.configure("separate"));
+  await p.locator("#sceneAnime").click();
+  const q=s=>p.locator(".scene-dialog[open] "+s);
+  assert.equal(await q(".scene-gallery article").count(),3);
+  await q("input[type=search]").fill("not-in-gallery");
+  assert.match(await q("[role=status]").innerText(),/没有找到匹配/);
+  await q("input[type=search]").fill("");
+  await q("[data-preview]").first().click();
+  const img=p.locator(".scene-preview img");
+  assert.match(await img.getAttribute("src"),/a\.png$/);
+  await p.keyboard.press("ArrowRight");
+  assert.match(await img.getAttribute("src"),/b\.png$/);
+  await p.keyboard.press("Escape");
+  await q("[data-layout=timeline]").click();
+  assert.equal(await q(".scene-timeline h3").count(),1);
+  assert.match(await q("article").first().innerText(),/00:01/);
+  await q("[data-edit]").last().click();
+  await p.setViewportSize({width:1024,height:580});
+  await q("[name=note]").fill("保留这段感想");
+  assert(await q("[name=note]").evaluate(el=>el.getBoundingClientRect().bottom<=el.form.querySelector("footer").getBoundingClientRect().top));
+  assert.equal(await q("[name=start]").inputValue(),"15:30.125");
+  await q("[name=start]").fill("15：31.015");
+  await q("[data-step='1']").first().click();
+  assert.equal(await q("[name=start]").inputValue(),"15:32.015");
+  await q("[name=end]").fill("00:61");
+  await q("form .primary-button").click();
+  assert.match(await q("[role=alert]").innerText(),/结束时间/);
+  assert.equal(writes.length,0);
+  await q("[name=end]").fill("1:00:01");
+  await q("form .primary-button").click();
+  await q(".scene-timeline").waitFor();
+  assert.equal(writes[0].note,"保留这段感想");
+  await p.setViewportSize({width:1366,height:768});
+  assert.deepEqual(writes.map(w=>[w.id,w.ms,w.end_ms]),[["a",932015,3601000]]);
+  await q("header button").click();
+  await p.unroute("**/api/offline/scenes");
+  console.log("Scene gallery, preview keys, timeline, invalid times, millisecond edits and save passed");
+}
+
 async function checkCurve(p) {
   const graph=p.locator(".feel-graph"),q=s=>graph.locator(s);
   const scores=Array.from({length:65},(_,i)=>({
@@ -94,6 +183,25 @@ async function checkCurve(p) {
     await window.feelings.open();
   });
   const view=q('[data-select="图表"]'),size=q("input");
+  assert.equal(await q(".curve-extra").isVisible(),false);
+  const scale=p.locator('[data-select="评分方式"]');
+  assert.equal(await scale.inputValue(),"ten");
+  assert.equal(await q("svg > text").last().evaluate(n=>n.lastChild.textContent),"10");
+  await scale.selectOption("stars");
+  assert.match(await q("svg").textContent(),/5 ★/);
+  await scale.selectOption("custom");
+  const editor=p.locator(".feel-config[open]");
+  await editor.locator("[data-add]").click();
+  await editor.locator('[aria-label="名称"]').nth(4).fill("特别精彩");
+  await editor.locator('[aria-label="分值"]').nth(4).fill("9.99");
+  await editor.locator('[type=submit]').click();
+  await q("svg > text").filter({hasText:"特别精彩"}).waitFor();
+  const ys=await q("svg > text").evaluateAll(nodes=>nodes.map(el=>Number(el.getAttribute("y"))));
+  assert.equal(ys.length,6);
+  assert(ys.every((y,i)=>!i || ys[i-1]-y>=15));
+  await scale.selectOption("five");
+  assert.match(await q("svg").textContent(),/神回/);
+  await q("[data-advanced]").click();
   await view.selectOption("overlay");
   await size.fill("2");await size.press("Enter");
   await q('[aria-label="起始集"]').selectOption("2");
@@ -125,13 +233,13 @@ async function checkCurve(p) {
   await p.keyboard.press("Escape");
   await p.locator(".curve-modal").waitFor({state:"detached"});
   assert.equal(await q("[data-go]").count(),12);
-  const subset=p.waitForEvent("download");
+  const subset=p.waitForEvent("download",{timeout:20000});
   await q("[data-export]").click();
   const partial=await subset;
   assert.match(partial.suggestedFilename(),/3–14/);
   assert.equal(require("node:fs").readFileSync(await partial.path()).readUInt32BE(20),660);
   await q("[data-all]").click();
-  const download=p.waitForEvent("download");
+  const download=p.waitForEvent("download",{timeout:20000});
   await q("[data-export]").click();
   const file=await download;
   const png=require("node:fs").readFileSync(await file.path());
@@ -180,6 +288,7 @@ async function checkCurve(p) {
     p.on("dialog",d=>d.accept());
     await p.goto(base);
     await p.waitForFunction(()=>state.animes?.some(a=>a.id===1));
+    await checkQuickRating(p);
     await p.evaluate(()=>{openProgress(1);switchDetailTab("feelings")});
     const panel=p.locator("#feelingsPanel");
     const box=s=>panel.locator(s);
@@ -197,7 +306,7 @@ async function checkCurve(p) {
     await key("3");await focus(3);
     await key("Control+z");await focus(4);
     assert.deepEqual(await list(),[4,3,1]);
-    await box("[data-undo]").click();await focus(2);
+    await p.locator("#feelUndo").click();await focus(2);
     assert.deepEqual(await list(),[2,4,3,1]);
     await box('[data-select="筛选"]').selectOption("all");
     const r=box('[data-row="1"]');
@@ -207,7 +316,7 @@ async function checkCurve(p) {
     await r.locator("summary").click();
     await r.locator("[data-remove]").first().click();
     await r.locator('[data-v="8"][aria-pressed=true]').waitFor();
-    await box("[data-undo]").click();await focus(2);
+    await p.locator("#feelUndo").click();await focus(2);
     assert.equal(await r.locator("[data-remove]").count(),0);
     await box("[data-auto]").uncheck();
     await box('[data-select="评分方式"]').selectOption("ten");
@@ -243,6 +352,7 @@ async function checkCurve(p) {
     assert.equal(res.records.filter(x=>x.rating===9.25 && x.content==="custom").length,2);
     assert.equal(res.records.filter(x=>x.rating===8).length,21);
     assert.equal(Object.keys(res.watch_times).length,4);
+    await checkScenes(p);
     await checkCurve(p);
     assert.deepEqual(errors,[]);
     console.log("23 scores including 2 manually selected, history and watch times OK");

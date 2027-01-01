@@ -45,6 +45,22 @@ window.feelingAnalysis=(()=>{
     return {n,avg,high,low,total:data.length,top,bins,early,late,half,diff,trend,sd,stability,up,down,
       scenes,withScenes:split(withScenes),withoutScenes:split(withoutScenes),corr};
   }
+  function insight(data,s,run){
+    if(!s.n)return "还没有评分。评过几集后，这里会总结你的观感变化。";
+    if(s.n===1)return "已评第 "+s.high.label+" 集，得分 "+s.high.value+" 分。继续评分后就能比较不同集数。";
+    const notes=[];
+    if(s.trend==="样本不足")notes.push("已有 "+s.n+" 集评分，前后半程的记录还不足以判断走势。");
+    else notes.push((s.trend==="前后接近"?"前后半程均分接近":"后半程均分比前半程"+(s.diff>0?"高":"低")+" "+fmt(Math.abs(s.diff))+" 分")+
+      (s.sd==null?"。":"，逐集评分"+s.stability+"。"));
+    if(s.high.value===s.low.value)notes.push("已评分的各集都是 "+s.high.value+" 分。");
+    else {
+      const peaks=data.filter(r=>r.value===s.high.value);
+      notes.push("第 "+peaks.slice(0,3).map(r=>r.label).join("、")+(peaks.length>3?" 等 "+peaks.length:"")+" 集得分最高（"+s.high.value+" 分）。");
+      if(s.up && s.up.delta>=2)notes.push("从第 "+s.up.a.label+" 集到第 "+s.up.b.label+" 集，评分上升了 "+Number(s.up.delta.toFixed(2))+" 分。");
+      if(run && run.b.i-run.a.i+1<s.n)notes.push("表现最好的连续 "+(run.b.i-run.a.i+1)+" 集是第 "+run.a.label+"–"+run.b.label+" 集，均分 "+fmt(run.avg)+"。");
+    }
+    return notes.join("");
+  }
   function bestRun(data,span,values){
     let best=null;
     const series=values(data,"trend",span);
@@ -92,12 +108,16 @@ window.feelingAnalysis=(()=>{
     const metric=(label,v,note)=>'<div><small>'+label+'</small><strong>'+v+'</strong><small>'+note+'</small></div>';
     const range=(a,b)=>"第 "+esc(a.label)+"–"+esc(b.label)+" 集";
     const link=(a,b,text)=>'<button type="button" class="analysis-link" data-first="'+a.i+'" data-last="'+b.i+'" title="在曲线上查看这段集数">'+text+' ↗</button>';
+    const story=document.createElement("p");
+    story.className="analysis-story";
+    q(".analysis-trend").before(story);
     let run;
     function setBest(){
       run=bestRun(data,span,values);
       bestTip.textContent=run && data.length>=span*2 && stats.n>=data.length*.7?
         " 最佳连续 "+span+" 集为 "+run.a.label+"–"+run.b.label+" 集，均分 "+fmt(run.avg)+"。":"";
 
+      story.textContent=insight(data,stats,run);
       length.value=span;
       q(".analysis-run div").innerHTML=run?link(run.a,run.b,range(run.a,run.b)+" · "+fmt(run.avg)+" 分"):"还没有连续评满 "+span+" 集";
     }
@@ -215,5 +235,5 @@ window.feelingAnalysis=(()=>{
       setSpan(n){span=n;setBest();}
     };
   }
-  return {create,summarize,bestRun,quarters,compareScore};
+  return {create,summarize,bestRun,quarters,compareScore,insight};
 })();

@@ -12,8 +12,8 @@
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261227-import" />
-    <link rel="stylesheet" href="/feelings.css?v=6" />
+    <link rel="stylesheet" href="/styles.css?v=20270101-review" />
+    <link rel="stylesheet" href="/feelings.css?v=20270101-review" />
   </head>
   <body>
     <div class="app-shell">
@@ -948,6 +948,11 @@
         <section class="detail-panel hidden" id="commentsDetailPanel" role="tabpanel" aria-labelledby="commentsDetailTab"></section>
         <div class="modal-actions" id="detailRecordFooter">
           <div class="detail-credit-actions hidden" id="detailCreditActions" role="group" aria-label="片头与片尾"></div>
+          <div id="feelFooter" hidden>
+            <span role="status" id="feelSaveState"></span>
+            <button type="button" class="text-button" id="feelUndo" hidden>撤销评分</button>
+            <button type="button" class="primary-button" id="feelDone">完成</button>
+          </div>
           <div class="detail-record-buttons">
             <button type="button" class="secondary-button" id="cancelProgress">取消</button>
             <button type="button" class="primary-button" id="saveProgress">确认记录</button>
@@ -1351,6 +1356,7 @@
                 <label>距片尾 <input id="feelLead" type="number" min="1" max="600" step="1" aria-label="距片尾秒数"> 秒</label>
                 <label>停留 <input id="feelStay" type="number" min="1" max="120" step="1" aria-label="评分提醒停留秒数"> 秒</label>
               </div>
+              <label class="switch-row compact"><input id="feelEmoji" type="checkbox"><span class="switch"></span><span>五档观感显示表情</span></label>
               <label class="switch-row compact"><input id="feelPause" type="checkbox"><span class="switch"></span><span>评分时暂停播放</span></label>
               <small>关闭评分卡后继续播放。原本暂停的视频会保持暂停。</small>
               <label class="switch-row compact"><input id="feelNext" type="checkbox"><span class="switch"></span><span>评分后立即播下一集</span></label>
@@ -2374,10 +2380,10 @@
     <script src="/modules/video-links.js?v=20261111-playback-history" defer></script>
     <script src="/modules/rules-menu.js?v=20261111-playback-history" defer></script>
     <script src="/modules/episode-gesture.js?v=20261218-order" defer></script>
-    <script src="/modules/feeling-chart.js?v=2" defer></script>
-    <script src="/modules/feeling-analysis.js?v=1" defer></script>
-    <script src="/modules/feelings.js?v=6" defer></script>
-    <script src="/modules/details.js?v=20261227-feel" defer></script>
+    <script src="/modules/feeling-chart.js?v=20270101-review" defer></script>
+    <script src="/modules/feeling-analysis.js?v=20270101-review" defer></script>
+    <script src="/modules/feelings.js?v=20270101-review" defer></script>
+    <script src="/modules/details.js?v=20270101-review" defer></script>
     <script src="/modules/detail-wallpapers.js?v=20261116-detail-wallpapers" defer></script>
     <script src="/modules/records.js?v=20261120-share-preview" defer></script>
     <script src="/modules/record-share.js?v=20261120-record-share" defer></script>
@@ -2397,7 +2403,7 @@
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
     <script src="/modules/danmaku.js?v=20261218-dm-sources" defer></script>
     <script src="/modules/offline.js?v=20261228-ratings" defer></script>
-    <script src="/modules/scenes.js?v=5" defer></script>
+    <script src="/modules/scenes.js?v=20270101-review" defer></script>
     <script src="/modules/online-playback.js?v=20261222-scenes" defer></script>
     <script src="/modules/library-view.js?v=20261227-import" defer></script>
     <script src="/app.js?v=20261212-perf1" defer></script>
