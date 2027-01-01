@@ -75,6 +75,78 @@ async function checkAnalysis(p){
   console.log("Analysis tabs, best interval, series comparison, time buckets and specials OK");
 }
 
+async function checkDetailScroll(p){
+  const panel=p.locator("#feelingsPanel");
+  const geometry=()=>p.evaluate(()=>{
+    const modal=document.querySelector("#progressModal"),body=document.querySelector("#feelingsPanel");
+    const foot=document.querySelector("#detailRecordFooter"),tab=document.querySelector("#feelingsTab");
+    return {outer:modal.scrollHeight-modal.clientHeight,top:modal.scrollTop,background:scrollY,
+      inner:body.scrollHeight-body.clientHeight,side:body.scrollWidth-body.clientWidth,
+      tab:tab.getBoundingClientRect().top,footer:foot.getBoundingClientRect().bottom};
+  });
+  for(const [width,height,layout] of [[1536,730,"artwork"],[1024,580,"modern"],[1366,768,"classic"]]){
+    await p.setViewportSize({width,height});
+    await p.evaluate(background=>{
+      const modal=document.querySelector("#progressModal");
+      modal.dataset.detailBackground=background;
+      modal.dataset.detailSize=background==="classic"?"small":"large";
+      document.querySelector("#feelingsPanel").scrollTop=0;
+    },layout);
+    // 切换大/小卡片时播放按钮的 min-height 也会过渡，等布局稳定后再单测滚轮。
+    await p.evaluate(async()=>{
+      await document.fonts.ready;
+      const header=document.querySelector("#progressModal .progress-hero");
+      await Promise.allSettled(header.getAnimations({subtree:true}).filter(a=>a instanceof CSSTransition).map(a=>a.finished));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    });
+    const before=await geometry();
+    assert(before.inner>1000 && before.outer===0 && before.side===0 && before.footer<=height,JSON.stringify(before));
+    const r=await panel.boundingBox();
+    await p.mouse.move(r.x+40,r.y+50);
+    await p.mouse.wheel(0,before.inner+500);
+    await p.waitForFunction(()=>{
+      const body=document.querySelector("#feelingsPanel");
+      return body.scrollTop+body.clientHeight>=body.scrollHeight-1;
+    });
+    await p.mouse.wheel(0,620);
+    await p.waitForTimeout(120);
+    assert.deepEqual(await geometry(),before);
+  }
+  await p.setViewportSize({width:1536,height:730});
+  await p.evaluate(async()=>{
+    Object.assign(document.querySelector("#progressModal").dataset,{detailBackground:"artwork",detailSize:"large"});
+    state.progressAnime.episodes=[{key:"0:1",sort:1,type:0,label:1}];
+    state.progressAnime.episode_count=1;
+    state.progressAnime.watched_episode_keys=[];
+    state.progressAnime.watched_episodes=[];
+    state.pendingEpisodes.clear();
+    document.querySelector("#episodeCountInput").value="1";
+    updateDetailRecordActions();
+    const old=api;
+    api=async(path,opts)=>path.includes("/1/comments")?{records:[],watch_times:{}}:old(path,opts);
+    await window.feelings.open();
+  });
+  await panel.locator(".feel-quick").waitFor();
+  const single=await geometry();
+  assert.equal(single.outer+single.inner+single.side,0,JSON.stringify(single));
+  assert.equal(await panel.locator(".feel-options").count(),1);
+  assert.equal(await panel.locator(".feel-sort").isVisible(),false);
+  assert(await panel.locator("[data-play]").isVisible());
+  assert(await panel.locator("[data-prompt]").isVisible());
+  await panel.locator(".feel-quick [data-v]").first().press("4");
+  await p.locator("#feelUndo:enabled").waitFor();
+  assert.equal(await panel.locator('.feel-quick [aria-pressed=true]').getAttribute("data-v"),"8");
+  await p.locator("#feelUndo").click();
+  await p.locator("#feelUndo").waitFor({state:"hidden"});
+  assert.equal(await panel.locator(".feel-quick [aria-pressed=true]").count(),0);
+  await p.setViewportSize({width:800,height:420});
+  const tiny=await geometry();
+  assert(tiny.outer>0 && tiny.inner===0,JSON.stringify(tiny));
+  await p.locator("#feelDone").click();
+  assert(await p.evaluate(()=>getComputedStyle(document.documentElement).overflowY!=="hidden"));
+  console.log("Detail scroll: one scroll area, stationary tabs and footer, single episode and small window passed");
+}
+
 async function checkQuickRating(p){
   const q=s=>p.locator(s);
   await p.evaluate(()=>{openProgress(1);switchDetailTab("feelings")});
@@ -279,7 +351,7 @@ async function checkCurve(p) {
     const {value} = await lines[Symbol.asyncIterator]().next();
     assert.match(value || "",/^\d+$/);
     const base = "http://127.0.0.1:" + value;
-    b = await chromium.launch({headless:true});
+    b = await chromium.launch({headless:true,ignoreDefaultArgs:["--hide-scrollbars"]});
     const p=await b.newPage({viewport:{width:1366,height:768}});
     p.setDefaultTimeout(4800);
     const errors=[];
@@ -354,6 +426,7 @@ async function checkCurve(p) {
     assert.equal(Object.keys(res.watch_times).length,4);
     await checkScenes(p);
     await checkCurve(p);
+    await checkDetailScroll(p);
     assert.deepEqual(errors,[]);
     console.log("23 scores including 2 manually selected, history and watch times OK");
   } finally {

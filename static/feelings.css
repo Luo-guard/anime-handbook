@@ -57,18 +57,43 @@
 .episode-cell[style*="--feel-tone"] {background-image:linear-gradient(var(--feel-tone),var(--feel-tone));background-size:60% 3px;background-position:center bottom;background-repeat:no-repeat}
 .feel [data-go]:focus-visible {outline:2px solid var(--accent)}
 
-#feelingsPanel {container-type:inline-size;padding-top:8px}
-#progressModal:not(.is-height-fixed):has(#feelingsTab.active) #progressForm {
-  display:flex;flex-direction:column;max-height:calc(100dvh - 28px);box-sizing:border-box;
+/* 观感有自己的可用高度，不继承概览按集数量出的内联高度。 */
+#progressModal:has(#feelingsTab.active) {
+  height:fit-content!important; overflow:clip;
+  --feel-max-height:min(900px,calc(100dvh - 28px));
 }
-#progressModal:not(.is-height-fixed):has(#feelingsTab.active) #feelingsPanel {
-  min-height:120px;overflow-y:auto;scrollbar-width:thin;padding-right:12px;
+#progressModal:has(#feelingsTab.active) #progressForm {
+  display:flex;flex-direction:column;height:auto;max-height:var(--feel-max-height);
+  box-sizing:border-box;padding-bottom:14px;
 }
-#progressModal:has(#feelingsTab.active) :is(.progress-hero,.detail-tabs,#detailRecordFooter) {flex-shrink:0}
-@media(max-height:800px){
-  #progressModal.is-height-fixed:has(#feelingsTab.active) {height:min(94vh,850px)!important}
-  #feelingsPanel .feel-stats {margin:6px 0;padding:7px 12px}
+#progressModal:has(#feelingsTab.active) :is(.progress-hero,.detail-tabs,#detailRecordFooter) {flex:none}
+#progressModal:has(#feelingsTab.active) .detail-tabs {margin:0 0 4px;gap:clamp(10px,2vw,24px)}
+#progressModal .detail-tab:focus:not(:focus-visible) {outline:none}
+#progressModal:has(#feelingsTab.active) #detailRecordFooter {
+  border-top:1px solid var(--line);padding-top:10px;margin-top:0;
 }
+#progressModal #feelingsPanel {
+  flex:1 1 auto;min-height:0;min-width:0;container-type:inline-size;
+  overflow:auto;overscroll-behavior:contain;scroll-padding-block:10px;
+  padding:8px 5px 14px;margin-inline:-5px;
+}
+#progressModal #feelingsPanel:not(:has(.feel-head)) {height:390px}
+#progressModal #feelingsPanel .feel-chart {overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain}
+#progressModal[data-detail-background="artwork"]:has(#feelingsTab.active) .detail-artwork::after {
+  background:linear-gradient(180deg,#12142047,#121420bc 185px,#121420df),
+    linear-gradient(90deg,#121420c7,transparent 90%);
+}
+#progressModal[data-detail-background="artwork"] :is(#feelingsPanel,#feelFooter) {
+  color-scheme:dark;
+  --accent-deep:color-mix(in srgb,var(--detail-cinema-accent) 76%,white);
+  --accent-soft:color-mix(in srgb,var(--detail-cinema-paper) 88%,var(--detail-cinema-accent));
+  --muted:#e1e1ea;
+}
+[data-detail-background="artwork"] .feel button[data-start]:enabled {color:var(--detail-cinema-base)}
+[data-detail-background="artwork"] .feel-entry [data-remove] {color:#ffaaa5}
+[data-detail-background="artwork"] .feel-options button:not([aria-pressed=true]):hover {color:white;background:color-mix(in srgb,var(--tone) 48%,var(--surface))}
+[data-detail-background="artwork"] .feel-quick {background:rgb(37 39 53 / .88);box-shadow:inset 0 0 0 1px var(--line)}
+[data-detail-background="artwork"] .feel-quick .feel-options button:not([aria-pressed=true]) {background:color-mix(in srgb,var(--tone) 21%,var(--surface))}
 
 .feel-config {width:min(620px,94vw);max-height:86vh;overflow:auto;margin:auto;padding:22px;border:none;border-radius:20px;background:var(--surface)}
 .feel-config::backdrop {background:#12202065}
@@ -208,6 +233,11 @@
 .feel-quick {padding:10px 12px 12px;border-radius:15px;background:color-mix(in srgb,var(--accent-soft) 65%,var(--surface))}
 .feel-quick small {display:block;line-height:1.55;margin-top:6px}
 .feel-quick .feel-options {margin:8px 0 0}
+.feel-single :is(.feel-sort,[data-start],label:has([data-auto])) {display:none}
+.feel-single .feel-tools {padding:0 0 10px}
+.feel-single .feel-list article {margin-top:0;padding:10px 0 0}
+.feel-single .feel-analysis {margin-bottom:10px}
+.feel-single .feel-quick [data-v]:not([data-key=""])::before {content:attr(data-key);font-size:11px;margin-right:5px;opacity:.7}
 .feel-quick strong {color:var(--accent-deep);font-size:15px}
 .feel-quick select {max-width:100%}
 .feel-quick + .feel-stats {margin:6px 0 0;padding:7px 10px;background:transparent;font-variant-numeric:tabular-nums}
@@ -244,13 +274,17 @@
 }
 
 /* 在观感页把更多高度留给曲线，切回概览后恢复原封面。 */
-@media (max-height:890px) {
-  #progressModal:has(#feelingsTab.active) .progress-hero {grid-template-columns:64px minmax(0,1fr);min-height:0;gap:14px;padding-block:12px}
-  #progressModal:has(#feelingsTab.active) .progress-hero h2 {font-size:22px;line-height:1.2}
-  #progressModal:has(#feelingsTab.active) :is(.modern-detail-facts,.progress-actions) {margin-top:5px}
-  #progressModal:has(#feelingsTab.active) #detailRecordFooter {margin-top:10px}
-}
+#progressModal:has(#feelingsTab.active) .progress-hero {grid-template-columns:clamp(64px,8vh,84px) minmax(0,1fr);min-height:0;gap:16px;padding-block:clamp(12px,1.7vh,20px)}
+#progressModal:has(#feelingsTab.active) .progress-hero h2 {font-size:clamp(21px,2.8vh,28px);line-height:1.2}
+#progressModal:has(#feelingsTab.active) :is(.modern-detail-facts,.progress-actions) {margin-top:5px}
 @media (max-height:650px) {
   #progressModal:has(#feelingsTab.active) .modern-detail-facts {display:none}
   #progressModal:has(#feelingsTab.active) .progress-hero {grid-template-columns:50px minmax(0,1fr);padding-block:8px}
+}
+/* 极矮窗口或窄屏折行时让整个表单滚动，避免把中间内容压成一条缝。 */
+@media (max-height:490px),(max-width:590px) and (max-height:680px) {
+  #progressModal:has(#feelingsTab.active) {overflow-y:auto;scrollbar-width:thin;scrollbar-color:#92929a88 transparent}
+  #progressModal:has(#feelingsTab.active)::-webkit-scrollbar {display:block}
+  #progressModal:has(#feelingsTab.active) #progressForm {max-height:none}
+  #progressModal #feelingsPanel {overflow:visible;flex:none}
 }
