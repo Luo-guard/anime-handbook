@@ -741,6 +741,7 @@ function pcSetPlaybackState(state = "", message = "", retry = null) {
 }
 
 function pcResetVideo() {
+  pcHideFeedback();
   pcMediaLoad?.abort();
   pcStopUpscale();
   if ($("#pcUpscaleMenu:not(.hidden)")) pcToggleMenu("#pcUpscaleMenu");
@@ -752,6 +753,7 @@ function pcResetVideo() {
 }
 
 function pcPrepareVideo(resumeSeconds) {
+  pcHideFeedback();
   pcMediaLoad?.abort();
   pcStopUpscale();
   pcMediaLoad = new AbortController();
@@ -1253,6 +1255,43 @@ function pcSyncVolume() {
   if (!video || !slider || !mute) return;
   slider.value = String(video.muted ? 0 : video.volume);
   mute.dataset.state = video.muted || video.volume === 0 ? "muted" : "on";
+  mute.setAttribute("aria-label", video.muted ? "取消静音" : "静音");
+  slider.setAttribute("aria-valuetext", video.muted ? "已静音" : Math.round(video.volume * 100) + "%");
+}
+
+// 只在主动操作时显示，加载视频、恢复偏好和自动连播都不触发。
+const PC_FEEDBACK_ICONS = {
+  volume: "M11 5 6.5 9H3v6h3.5L11 19V5Z M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12",
+  muted: "M11 5 6.5 9H3v6h3.5L11 19V5Z M16 9l5 6m0-6-5 6",
+  play: "M6 4l13 8-13 8Z", pause: "M8 5v14M16 5v14",
+  forward: "M5 6l6 6-6 6m8-12 6 6-6 6", back: "M19 6l-6 6 6 6M11 6l-6 6 6 6",
+  speed: "M3 18a10 10 0 1 1 18 0M12 14l5-6M10.5 15a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0",
+  danmaku: "M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6l-3 3-3-3H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM6 9h6m3 0h3M9 13h7",
+  fullscreen: "M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5",
+};
+let pcFeedbackTimer = 0;
+function pcHideFeedback() {
+  clearTimeout(pcFeedbackTimer);
+  const hint = $("#pcFeedback");
+  if (hint) hint.dataset.on = "0";
+}
+
+function pcShowFeedback(icon, text, percent = null) {
+  const hint = $("#pcFeedback");
+  if (!hint || !$("#offlinePlayer")?.open) return;
+  const meter = hint.querySelector(".pc-feedback-meter");
+  meter.hidden = percent === null;
+  if (!meter.hidden) meter.style.setProperty("--level", percent + "%");
+  hint.querySelector("path").setAttribute("d", PC_FEEDBACK_ICONS[icon]);
+  hint.querySelector(".pc-feedback-text").textContent = text;
+  hint.dataset.on = "1";
+  clearTimeout(pcFeedbackTimer);
+  pcFeedbackTimer = window.setTimeout(pcHideFeedback, 1150);
+}
+
+function pcShowVolume(video) {
+  const percent = video.muted ? 0 : Math.round(video.volume * 100);
+  pcShowFeedback(percent ? "volume" : "muted", video.muted ? "已静音" : percent + "%", percent);
 }
 
 function pcSyncSpeed() {
@@ -1267,16 +1306,35 @@ function pcSyncSpeed() {
 
 function pcTogglePlay() {
   const video = $("#offlineVideo");
-  if (!video || !video.src) return;
-  if (video.paused || video.ended) video.play().catch(() => {});
-  else video.pause();
+  if (!video || (!video.src && !video.srcObject)) return;
+  if (video.paused || video.ended) {
+    const load = pcMediaLoad;
+    const previousHint = pcFeedbackTimer;
+    video.play().then(() => {
+      if (!video.paused && load === pcMediaLoad && previousHint === pcFeedbackTimer) pcShowFeedback("play", "播放");
+    }).catch(error => {
+      if (error.name !== "AbortError" && load === pcMediaLoad) pcShowFeedback("play", "暂时无法播放");
+    });
+  } else {
+    video.pause();
+    pcShowFeedback("pause", "已暂停");
+  }
 }
 
-function pcSeekBy(delta) {
+function pcSeekBy(delta, keepBeforeEnd = false) {
   const video = $("#offlineVideo");
-  if (!video || !Number.isFinite(video.duration)) return;
-  video.currentTime = Math.min(video.duration, Math.max(0, video.currentTime + delta));
+  const icon = delta < 0 ? "back" : "forward";
+  if (!video || !Number.isFinite(video.duration)) {
+    pcShowFeedback(icon, "当前无法跳转");
+    return;
+  }
+  const limit = keepBeforeEnd ? Math.max(0, video.duration - 0.05) : video.duration;
+  const target = Math.min(limit, Math.max(0, video.currentTime + delta));
+  video.currentTime = target;
   pcSync();
+  const action = target === 0 ? "已到开头" : target === limit ? "已到结尾"
+    : (delta < 0 ? "快退 " : "快进 ") + Math.abs(delta) + " 秒";
+  pcShowFeedback(icon, action + " · " + pcFormatTime(target));
 }
 
 // 按住方向键快进：轻点跳一档，按住临时提速，松手还原。
@@ -1305,6 +1363,7 @@ function pcForwardPress(repeat) {
   pcForwardHold.timer = window.setTimeout(() => {
     if (!pcForwardHold) return;
     pcForwardHold.boosting = true;
+    pcHideFeedback();
     video.playbackRate = pcHoldSpeed();
     pcSyncSpeed();
     pcShowHoldHint(true);
@@ -1324,6 +1383,7 @@ function pcForwardRelease(canceled = false) {
       pcSyncSpeed();
     }
     pcShowHoldHint(false);
+    if (!canceled && video) pcShowFeedback("speed", "恢复 " + video.playbackRate + "×");
     return;
   }
   // 失焦、隐藏标签页、关播放器都会走到这里，但它们不是「轻点」——
@@ -1339,9 +1399,10 @@ function pcVolumeBy(delta) {
   const video = $("#offlineVideo");
   if (!video) return;
   video.muted = false;
-  video.volume = Math.min(1, Math.max(0, Number(video.volume) + delta));
+  video.volume = Math.min(100, Math.max(0, Math.round((video.volume + delta) * 100))) / 100;
   pcSavePrefs({ volume: video.volume, muted: video.muted });
   pcSyncVolume();
+  pcShowVolume(video);
 }
 
 function pcToggleMute() {
@@ -1350,13 +1411,16 @@ function pcToggleMute() {
   video.muted = !video.muted;
   pcSavePrefs({ muted: video.muted });
   pcSyncVolume();
+  pcShowVolume(video);
 }
 
 function pcToggleFullscreen() {
   const wrap = $("#offlinePlayerVideoWrap");
   if (!wrap) return;
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  else wrap.requestFullscreen().catch(() => {});
+  const failed = () => pcShowFeedback("fullscreen", "全屏切换失败");
+  if (document.fullscreenElement) document.exitFullscreen().catch(failed);
+  else if (wrap.requestFullscreen) wrap.requestFullscreen().catch(failed);
+  else failed();
 }
 
 function pcToggleMenu(id) {
@@ -1376,9 +1440,17 @@ function pcToggleMenu(id) {
 
 function pcStep(direction) {
   const { files, index } = pcPlaylist();
-  if (index < 0) return;
-  const target = files[index + direction];
-  if (target) pcSelectEpisode(target.id);
+  const target = index >= 0 && files[index + direction];
+  const icon = direction < 0 ? "back" : "forward";
+  if (!target) {
+    pcShowFeedback(icon, index < 0 ? "暂无可切换的集数" : direction < 0 ? "没有上一集了" : "没有下一集了");
+    return;
+  }
+  const online = window.onlinePlayback?.current;
+  pcSelectEpisode(target.id);
+  if (online && (target.playable === false || target.stream)) return;
+  const label = online ? onlineEpisodeLabel(online, target) : pcLocalEpisodeLabel(target.episode_key);
+  pcShowFeedback(icon, "正在切换 · " + label);
 }
 
 // 自动连播：播完一集就顺着播放列表往下走。本地文件缺失的不连贯，
@@ -1723,7 +1795,12 @@ const PC_SHORTCUT_RUNNERS = {
   player_volume_down: () => pcVolumeBy(-0.05),
   player_mute: () => pcToggleMute(),
   player_fullscreen: () => pcToggleFullscreen(),
-  player_danmaku: () => $("#offlineDanmakuToggle")?.click(),
+  player_danmaku: () => {
+    const toggle = $("#offlineDanmakuToggle");
+    if (!toggle || toggle.disabled) return;
+    toggle.click();
+    pcShowFeedback("danmaku", toggle.getAttribute("aria-pressed") === "true" ? "弹幕已开启" : "弹幕已关闭");
+  },
   player_scene: () => pcScreenshot({bookmark:true}),
   player_scene_edit: () => pcScreenshot({bookmark:true,edit:true}),
   player_screenshot: () => pcScreenshot(),
@@ -1765,9 +1842,11 @@ function pcRenderShortcutHelp() {
 function pcApplySpeed(rate) {
   const video = $("#offlineVideo");
   if (!video || !PC_SPEEDS.includes(rate)) return;
+  if (pcForwardHold) pcForwardRelease(true);
   video.playbackRate = rate;
   pcSavePrefs({ speed: rate });
   pcSyncSpeed();
+  pcShowFeedback("speed", "倍速 " + video.playbackRate + "×");
 }
 
 function pcStepSpeed(delta) {
@@ -1829,9 +1908,7 @@ function pcInit() {
   $("#pcSpeedMenu")?.addEventListener("click", (event) => {
     const item = event.target.closest("[data-rate]");
     if (!item) return;
-    video.playbackRate = Number(item.dataset.rate);
-    pcSavePrefs({ speed: video.playbackRate });
-    pcSyncSpeed();
+    pcApplySpeed(Number(item.dataset.rate));
     $("#pcSpeedMenu")?.classList.add("hidden");
   });
   $("#pcPlaylistMenu")?.addEventListener("click", (event) => {
@@ -1850,10 +1927,7 @@ function pcInit() {
   let pcSkipLongPressed = false;
   $("#pcSkipForward")?.addEventListener("click", () => {
     if (pcSkipLongPressed) { pcSkipLongPressed = false; return; }
-    const target = video.currentTime + pcLoadPrefs().skip;
-    video.currentTime = Number.isFinite(video.duration) && video.duration > 0
-      ? Math.min(video.duration - 0.05, target)
-      : target;
+    pcSeekBy(pcLoadPrefs().skip, true);
   });
   $("#pcSkipForward")?.addEventListener("pointerdown", () => {
     pcSkipLongPressed = false;
@@ -1895,6 +1969,7 @@ function pcInit() {
     video.volume = Number(event.target.value);
     pcSavePrefs({ volume: video.volume, muted: video.muted });
     pcSyncVolume();
+    pcShowVolume(video);
   });
 
   // 进度条：点按/拖动跳转；悬停显示时间。
@@ -1971,9 +2046,15 @@ function pcInit() {
   wrap.addEventListener("pointerdown", pcWake);
   wrap.addEventListener("focusin", pcWake);
   wrap.addEventListener("focusout", pcWake);
-  wrap.addEventListener("fullscreenchange", pcWake);
+  wrap.addEventListener("fullscreenchange", (event) => {
+    pcWake();
+    if (event.target === wrap) pcShowFeedback("fullscreen", document.fullscreenElement === wrap ? "已全屏" : "已退出全屏");
+  });
   $("#offlinePlayer")?.addEventListener("close", (event) => {
-    if (!event.currentTarget.open) window.clearTimeout(pcIdleTimer);
+    if (!event.currentTarget.open) {
+      pcHideFeedback();
+      window.clearTimeout(pcIdleTimer);
+    }
   });
   document.addEventListener("click", (event) => {
     if (!event.target.closest(".pc-pop-host")) {
@@ -1987,6 +2068,7 @@ function pcInit() {
   // 快捷键：按键映射统一来自 设置 → 快捷键（keyboard.js 的 SHORTCUT_ACTIONS，
   // scope=player）。这里只负责把动作 id 派发到播放器函数，键位不再写死在 switch 里，
   // 用户在设置里改/禁用都能生效。
+  let lastVolumeKey = -Infinity;
   document.addEventListener("keydown", (event) => {
     if (!$("#offlinePlayer")?.open || document.querySelector("dialog:modal") || pcSeeking) return;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
@@ -2001,10 +2083,14 @@ function pcInit() {
       pcWake();
       return;
     }
-    if (event.repeat) return;
     const handler = PC_SHORTCUT_RUNNERS[actionId];
     if (!handler) return;
     event.preventDefault();
+    if (actionId === "player_volume_up" || actionId === "player_volume_down") {
+      const now = performance.now();
+      if (event.repeat && now - lastVolumeKey < 90) return;
+      lastVolumeKey = now;
+    } else if (event.repeat) return;
     handler(video);
     pcWake();
   });

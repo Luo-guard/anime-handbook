@@ -12,7 +12,7 @@
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20270101-review" />
+    <link rel="stylesheet" href="/styles.css?v=20270101-player-feedback" />
     <link rel="stylesheet" href="/feelings.css?v=20270101-review" />
   </head>
   <body>
@@ -628,6 +628,11 @@
         <p class="offline-player-source hidden" id="offlinePlayerSource"></p>
         <div class="offline-player-video" id="offlinePlayerVideoWrap">
           <p class="pc-hold-hint" id="pcHoldHint" data-on="0" aria-live="polite"></p>
+          <div class="pc-feedback" id="pcFeedback" data-on="0" role="status" aria-atomic="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path></path></svg>
+            <span class="pc-feedback-meter" aria-hidden="true" hidden></span>
+            <span class="pc-feedback-text"></span>
+          </div>
           <div class="pc-video-surface" id="pcVideoSurface">
             <video id="offlineVideo" playsinline preload="metadata"></video>
           </div>
@@ -676,7 +681,7 @@
               <div class="pc-group">
                 <span class="pc-pop-host pc-vol-host">
                   <button type="button" class="pc-btn" id="pcMute" data-state="on" aria-label="静音" title="静音（M）"><svg class="pc-i-vol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12"/></svg><svg class="pc-i-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/><path d="m16 9 5 5m0-5-5 5"/></svg></button>
-                  <input type="range" class="pc-volume" id="pcVolume" min="0" max="1" step="0.02" aria-label="音量" />
+                  <input type="range" class="pc-volume" id="pcVolume" min="0" max="1" step="0.01" aria-label="音量" />
                 </span>
                 <span class="pc-pop-host">
                   <button type="button" class="pc-btn pc-text" id="pcSpeed" title="倍速">1.0x</button>
@@ -2402,7 +2407,7 @@
     <script src="/modules/collection-search-history.js?v=20261118" defer></script>
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
     <script src="/modules/danmaku.js?v=20261218-dm-sources" defer></script>
-    <script src="/modules/offline.js?v=20261228-ratings" defer></script>
+    <script src="/modules/offline.js?v=20270101-player-feedback" defer></script>
     <script src="/modules/scenes.js?v=20270101-review" defer></script>
     <script src="/modules/online-playback.js?v=20261222-scenes" defer></script>
     <script src="/modules/library-view.js?v=20261227-import" defer></script>

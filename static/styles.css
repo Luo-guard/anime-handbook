@@ -6031,6 +6031,27 @@ dialog.pc-skip-modal { --modal-width: 360px; overflow: clip; }
   opacity: 0; transition: opacity .15s ease;
 }
 .pc-hold-hint[data-on="1"] { opacity: 1; }
+.pc-feedback {
+  position:absolute; z-index:5; top:clamp(54px,13%,96px); left:50%;
+  display:flex; align-items:center; gap:11px; width:max-content; max-width:94%;
+  padding:10px 17px; border-radius:24px; pointer-events:none; user-select:none;
+  color:white; background:rgba(16,19,24,.82); box-shadow:inset 0 0 0 1px #ffffff21;
+  font-size:14px; font-weight:600; line-height:1.4; font-variant-numeric:tabular-nums;
+  opacity:0; transform:translate(-50%,-5px);
+  transition:opacity .18s ease, transform .18s ease;
+}
+.pc-feedback[data-on="1"] { opacity:1; transform:translate(-50%,0); transition-duration:.12s; }
+.pc-feedback svg { flex:none; width:20px; height:20px; }
+.pc-feedback-text { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pc-feedback-meter { width:clamp(72px,12vw,128px); height:5px; border-radius:5px; background:#ffffff47; overflow:hidden; }
+.pc-feedback-meter::before {
+  content:""; display:block; height:100%; width:var(--level,0%); border-radius:inherit;
+  background:white; transition:width .1s ease-out;
+}
+.pc-feedback-meter:not([hidden]) + .pc-feedback-text { min-width:4ch; text-align:right; }
+@media (prefers-reduced-motion: reduce) {
+  .pc-feedback[data-on],.pc-feedback-meter::before,.pc-hold-hint { transition:none; }
+}
 .player-topbar-title {
   color: rgba(255, 255, 255, .92); font-size: 12.5px; font-weight: 600;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4;
