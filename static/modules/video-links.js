@@ -210,14 +210,37 @@ function savedLinkHost(url) {
 }
 
 function savedVideoRow(item) {
-  return `<article class="saved-video-row">
-      <a class="saved-video-open" data-video-resume-url="${escapeHtml(item.url)}" href="${escapeHtml(bilibiliResumeUrl(item, state.progressAnime))}" target="_blank" rel="noreferrer">
+  const title = escapeHtml(item.title || savedLinkHost(item.url));
+  const meta = escapeHtml([item.uploader, item.note].filter(Boolean).join(" · "));
+  const toggle = item.is_default ? "取消默认" : "设为默认";
+  return `<article class="saved-video-row${item.is_default ? " is-default" : ""}" data-row-id="${item.id}">
+      <a class="saved-video-open" title="${title}" data-video-resume-url="${escapeHtml(item.url)}" href="${escapeHtml(bilibiliResumeUrl(item, state.progressAnime))}" target="_blank" rel="noreferrer">
         <span class="saved-video-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m9 6 9 6-9 6z"/></svg></span>
-        <span class="saved-video-copy"><span class="saved-video-title">${escapeHtml(item.title)}</span>${item.uploader || item.note ? `<span class="saved-video-meta">${escapeHtml([item.uploader,item.note].filter(Boolean).join(" · "))}</span>` : ""}</span>
+        <span class="saved-video-copy"><span class="saved-video-title">${title}</span>${meta ? `<span class="saved-video-meta" title="${meta}">${meta}</span>` : ""}</span>
       </a>
-      <div class="saved-video-actions">${item.is_default ? `<span class="saved-video-badge">默认</span><button type="button" class="saved-video-action" data-video-action="unset_default" data-video-id="${item.id}">取消默认</button>` : `<button type="button" class="saved-video-action" data-video-action="default" data-video-id="${item.id}">设为默认</button>`}<button type="button" class="saved-video-action" data-video-action="delete" data-video-id="${item.id}" aria-label="移除视频：${escapeHtml(item.title)}">移除</button></div>
+      <div class="saved-video-actions">
+        <button type="button" class="saved-video-action saved-video-star" data-video-action="${item.is_default ? "unset_default" : "default"}" data-video-id="${item.id}" title="${toggle}" aria-label="${toggle}：${title}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.6-4.5 6.4-.9z"/></svg>
+          <span>${item.is_default ? "默认" : "设为默认"}</span>
+        </button>
+        <button type="button" class="saved-video-action" data-video-action="delete" data-video-id="${item.id}" title="移除视频" aria-label="移除视频：${title}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+        </button>
+      </div>
     </article>`;
 }
+
+$("#savedVideoSection")?.addEventListener("click", () => {
+  const menu = $("#modernDetailMenu");
+  menu.open = false;
+  menu.querySelector("summary").focus({ preventScroll: true });
+  $("#savedVideosDialog").showModal();
+  $("#savedVideoLinks").scrollTop = 0;
+});
+$("#savedVideosClose")?.addEventListener("click", () => $("#savedVideosDialog").close());
+$("#progressModal")?.addEventListener("close", () => {
+  if (!$("#progressModal").open) $("#savedVideosDialog")?.close();
+});
 
 function savedLinkRow(item) {
   const meta = [savedLinkHost(item.url), item.note].filter(Boolean).join(" · ");
@@ -250,12 +273,14 @@ async function renderVideoLinks(animeId) {
   const version = ++videoLinksLoadVersion;
   const panel = $("#savedVideoLinks");
   const section = $("#savedVideoSection");
+  const dialog = $("#savedVideosDialog");
   const linkPanel = $("#savedLinks");
   const linkSection = $("#savedLinkSection");
   section.classList.add("hidden");
   linkSection?.classList.add("hidden");
   renderBilibiliEntrypoints(state.progressAnime);
-  panel.textContent = "正在读取已存视频…";
+  // 从视频标签页返回时会自动刷新，保留列表和滚动位置直到请求完成。
+  if (!dialog.open) panel.replaceChildren();
   if (linkPanel) linkPanel.textContent = "正在读取已存链接…";
   try {
     const result = await api(`/api/video-links?anime_id=${animeId}`);
@@ -265,8 +290,25 @@ async function renderVideoLinks(animeId) {
     const preferred = videos.find(item => item.is_default);
     renderBilibiliEntrypoints(state.progressAnime,preferred);
     // 普通链接不算“已存视频”，单独一块显示，顶部快捷入口也只指向默认视频。
-    section.classList.toggle("hidden", !enabledSetting("show_saved_video_list") || !videos.length);
+    const visible = enabledSetting("show_saved_video_list") && videos.length > 0;
+    section.classList.toggle("hidden", !visible);
+    if (!visible && dialog.open) dialog.close();
+    $("#savedVideoCount").textContent = videos.length;
+    $("#savedVideosTotal").textContent = videos.length + " 个";
+    const anime = state.progressAnime;
+    const name = anime.display_name || anime.name_cn || anime.name || "";
+    $("#savedVideosAnime").textContent = $("#savedVideosAnime").title = name;
+    const focused = panel.contains(document.activeElement) ? document.activeElement : null;
+    const scrollTop = panel.scrollTop;
     panel.innerHTML = videos.map(savedVideoRow).join("");
+    panel.scrollTop = scrollTop;
+    if (focused && dialog.open) {
+      const id = focused.closest("[data-row-id]")?.dataset.rowId;
+      const row = [...panel.children].find(el => el.dataset.rowId === id);
+      const next = row?.querySelector(focused.matches("a") ? "a" :
+        focused.dataset.videoAction === "delete" ? '[data-video-action="delete"]' : ".saved-video-star");
+      (next || $("#savedVideosClose")).focus({ preventScroll: true });
+    }
     if (linkSection) {
       linkSection.classList.toggle("hidden", !enabledSetting("show_saved_video_list") || !links.length);
       linkPanel.innerHTML = links.map(savedLinkRow).join("");
@@ -285,7 +327,11 @@ async function renderVideoLinks(animeId) {
     });
   } catch(error) {
     if (version === videoLinksLoadVersion) {
-      panel.textContent = `已存视频暂不可用：${error.message}`;
+      if (dialog.open) {
+        dialog.close();
+        toast(`已存视频暂不可用：${error.message}`, "error");
+      }
+      panel.replaceChildren();
       if (linkPanel) linkPanel.textContent = "";
     }
   }

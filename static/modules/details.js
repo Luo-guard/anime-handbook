@@ -564,7 +564,7 @@ function openProgress(animeId) {
   $("#collectionDetailStatus").classList.toggle("hidden", !collectionEditingSupported());
   $("#progressAirDate").textContent = anime.air_date || "";
   renderProgressBadge(anime);
-  $("#savedVideoSection").open = false;
+  $("#savedVideosDialog").close();
   renderVideoLinks(anime.id);
   $("#openAgeRelated").classList.toggle("hidden", !showAgeRelatedButton());
   $("#openDetailWallpaper").classList.toggle("hidden", Boolean(state.user?.read_only));

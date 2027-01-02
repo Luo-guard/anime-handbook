@@ -12,7 +12,7 @@
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20270101-detail-scroll" />
+    <link rel="stylesheet" href="/styles.css?v=20270101-saved-list" />
     <link rel="stylesheet" href="/feelings.css?v=20270101-detail-scroll" />
   </head>
   <body>
@@ -894,7 +894,12 @@
                     </div>
                     <div class="modern-menu-saved">
                       <div class="saved-sections" id="detailSavedSections">
-                        <details class="saved-video-links hidden" id="savedVideoSection"><summary class="saved-video-heading"><span>已存视频</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="savedVideoLinks"></div></details>
+                        <button type="button" class="saved-video-links saved-video-heading hidden" id="savedVideoSection" aria-haspopup="dialog" aria-controls="savedVideosDialog">
+                          <svg class="saved-video-symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4z"/><path d="m10 7 5 3-5 3z"/></svg>
+                          已存视频
+                          <span id="savedVideoCount"></span>
+                          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+                        </button>
                         <details class="saved-video-links hidden" id="savedLinkSection"><summary class="saved-video-heading"><span>已存链接</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="savedLinks"></div></details>
                       </div>
                     </div>
@@ -2279,6 +2284,19 @@
         </section>
       </div>
     </dialog>
+    <dialog class="modal" id="savedVideosDialog" closedby="any" aria-labelledby="savedVideosTitle" aria-describedby="savedVideosAnime">
+      <header class="saved-videos-header">
+        <div>
+          <h2 id="savedVideosTitle">已存视频 <span id="savedVideosTotal"></span></h2>
+          <p id="savedVideosAnime"></p>
+        </div>
+        <button type="button" id="savedVideosClose" aria-label="关闭已存视频" autofocus>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+        </button>
+      </header>
+      <div id="savedVideoLinks"></div>
+    </dialog>
+
     <dialog class="modal" id="videoCaptureModal">
       <form class="modal-frame" id="videoCaptureForm">
         <button type="button" class="modal-close" id="videoCaptureClose" aria-label="关闭">×</button>
@@ -2382,13 +2400,13 @@
     <script src="/modules/presentation.js?v=20261212-layout" defer></script>
     <script src="/modules/collection-cards.js?v=20261212-perf1" defer></script>
     <script src="/modules/composer.js?v=20261119-journal-tools" defer></script>
-    <script src="/modules/video-links.js?v=20261111-playback-history" defer></script>
+    <script src="/modules/video-links.js?v=20270101-saved-list" defer></script>
     <script src="/modules/rules-menu.js?v=20261111-playback-history" defer></script>
     <script src="/modules/episode-gesture.js?v=20261218-order" defer></script>
     <script src="/modules/feeling-chart.js?v=20270101-review" defer></script>
     <script src="/modules/feeling-analysis.js?v=20270101-review" defer></script>
     <script src="/modules/feelings.js?v=20270101-detail-scroll" defer></script>
-    <script src="/modules/details.js?v=20270101-review" defer></script>
+    <script src="/modules/details.js?v=20270101-saved-list" defer></script>
     <script src="/modules/detail-wallpapers.js?v=20261116-detail-wallpapers" defer></script>
     <script src="/modules/records.js?v=20261120-share-preview" defer></script>
     <script src="/modules/record-share.js?v=20261120-record-share" defer></script>

@@ -4444,7 +4444,6 @@ dialog::backdrop {
 .saved-video-heading:hover { color: var(--green-700); }
 .saved-video-heading:focus-visible { outline: 2px solid var(--active-inset); outline-offset: 4px; border-radius: 4px; }
 @media(prefers-reduced-motion:reduce) { .saved-video-heading svg { transition: none; } }
-#savedVideoLinks { display: grid; gap: 8px; }
 .saved-video-row { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .saved-video-open, .saved-video-open:visited { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; }
 .saved-video-open:hover { color: var(--green-700); }
@@ -4500,10 +4499,113 @@ dialog::backdrop {
   .detail-link-row { grid-template-columns: minmax(0,1fr) auto auto; row-gap: 8px; }
   .detail-link-row > :is(input, .detail-link-auto) { grid-column: 1 / -1; }
 }
-.saved-video-badge { background: var(--green-50); color: var(--green-700); border-radius: 6px; padding: 5px 8px; font-size: 12px; }
 .saved-video-action { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
 .saved-video-action:hover { background: var(--green-50); color: var(--green-800); }
 @media(max-width:600px) { .saved-video-row { align-items: stretch; flex-direction: column; } .saved-video-actions { justify-content: flex-end; } }
+
+/* 已存视频：菜单只留入口，列表与普通站点链接分开。 */
+#savedVideoSection { gap: 8px; min-height: 36px; }
+#savedVideoSection svg, #savedVideosDialog button svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#savedVideoSection .saved-video-symbol {
+  box-sizing: content-box;
+  width: 14px;
+  height: 14px;
+  padding: 4px;
+  border-radius: 6px;
+  color: var(--green-800);
+  background: var(--green-50);
+}
+#savedVideoCount { margin-inline-start: auto; color: var(--muted); font-weight: 500; }
+#savedVideosDialog {
+  --modal-width: 586px;
+  max-height: min(76dvh, 640px);
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 18px;
+}
+#savedVideosDialog[open] { display: flex; flex-direction: column; }
+#savedVideosDialog::backdrop { background: rgb(12 15 22 / .42); backdrop-filter: blur(3px); }
+.saved-videos-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 21px 22px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.saved-videos-header > div { min-width: 0; }
+.saved-videos-header h2 { margin: 0; font-weight: 700; font-size: 20px; line-height: 1.35; }
+#savedVideosTotal { margin-left: 5px; font: 500 13px/1.5 system-ui; color: var(--muted); vertical-align: 2px; }
+#savedVideosAnime, #savedVideoLinks .saved-video-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--muted) 80%, var(--ink));
+}
+#savedVideosAnime { margin: 5px 0 0; font-size: 13px; }
+#savedVideosClose, #savedVideoLinks .saved-video-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 7px;
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#savedVideosClose { border-radius: 50%; margin: -3px -5px 0 0; }
+#savedVideosClose svg { width: 20px; height: 20px; }
+#savedVideoLinks {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--active-inset) transparent;
+  padding: 10px;
+}
+#savedVideoLinks .saved-video-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  border: none;
+  padding: 15px 12px;
+}
+#savedVideoLinks .saved-video-row + .saved-video-row { margin-top: 3px; }
+#savedVideoLinks .is-default { background: var(--green-50); }
+#savedVideoLinks .saved-video-play { border-radius: 50%; flex-basis: 40px; height: 40px; }
+#savedVideoLinks .is-default .saved-video-play,
+#savedVideoLinks .saved-video-open:hover .saved-video-play { background: var(--green-800); color: white; }
+#savedVideoLinks .saved-video-copy { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+#savedVideoLinks .saved-video-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 15px;
+}
+#savedVideoLinks .saved-video-actions { gap: 3px; }
+#savedVideoLinks .saved-video-action svg { width: 16px; height: 16px; }
+#savedVideoLinks .saved-video-star { min-width: 87px; font-weight: 600; }
+#savedVideoLinks .is-default .saved-video-star { color: var(--green-800); }
+#savedVideoLinks .is-default .saved-video-star svg { fill: currentColor; }
+#savedVideosClose:hover, #savedVideoLinks .saved-video-star:hover { color: var(--green-900); background: var(--green-100); }
+#savedVideoLinks [data-video-action="delete"]:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+@media (max-width: 550px) {
+  .saved-videos-header { padding: 16px; }
+  #savedVideoLinks .saved-video-row { flex-direction: column; align-items: stretch; gap: 4px; padding: 12px 8px 6px; }
+  #savedVideoLinks .saved-video-actions { justify-content: flex-end; }
+  #savedVideoLinks .saved-video-title { -webkit-line-clamp: 3; }
+}
 
 .video-capture-field { display: grid; gap: 8px; margin: 18px 0; }
 .video-capture-field input, .video-capture-field select { width: 100%; min-width: 0; box-sizing: border-box; }
@@ -7534,6 +7636,8 @@ dialog.pc-skip-modal { --modal-width: 360px; overflow: clip; }
   width: 210px;
   max-height: min(360px, 55dvh);
   overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--active-inset) transparent;
   overscroll-behavior: contain;
   box-sizing: border-box;
   padding: 6px;
