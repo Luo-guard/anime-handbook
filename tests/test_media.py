@@ -151,6 +151,15 @@ class ToolPathTest(unittest.TestCase):
 class SubtitlePlanTest(unittest.TestCase):
     """审计 N6：按编码挑轨，而不是无脑抽第一条。"""
 
+    def test_choose_chinese_dialogue_before_codec(self):
+        tracks = [{"codec_name": "ass", "tags": {"language": "eng"}},
+                  {"codec_name": "ass", "tags": {"title": "简体 Signs"}, "disposition": {"forced": 1}},
+                  {"codec_name": "subrip", "tags": {"language": "chi", "title": "中文（简体）"}},
+                  {"codec_name": "ass", "tags": {"language": "chi", "title": "中文（繁體）"}}]
+        self.assertEqual(media.subtitle_plan(tracks, "简")["index"], 2)
+        self.assertEqual(media.subtitle_plan(tracks, "繁")["index"], 3)
+        self.assertEqual(media.subtitle_plan(tracks[:3])["index"], 2)
+
     def test_prefers_ass_even_when_it_is_not_first(self):
         tracks = [{"codec_name": "subrip"}, {"codec_name": "ass"}]
         self.assertEqual(media.subtitle_plan(tracks), {"index": 1, "convert": False, "codec": "ass"})

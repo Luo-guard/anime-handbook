@@ -346,6 +346,9 @@ class ReadRoutes:
                 if not subtitle.is_file():
                     self.send_error_json(404, "字幕文件不存在")
                     return
+                if subtitle.suffix.lower() == ".sup":
+                    self._serve_local_file(subtitle, "application/octet-stream")
+                    return
                 body = subtitle.read_bytes()
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/plain; charset=utf-8")

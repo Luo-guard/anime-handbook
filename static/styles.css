@@ -5421,6 +5421,10 @@ dialog.modal.collect-search-modal { width: min(880px, calc(100vw - 28px)); max-h
 /* 页面内字幕：jassub 会把 canvas 插在 video 后面并绝对定位，父容器负责给参照系。 */
 .offline-player-video { position: relative; line-height: 0; }
 .offline-player-video canvas.JASSUB { z-index: 2; }
+.pc-video-surface canvas.pc-pgs {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: contain; pointer-events: none; z-index: 2;
+}
 .pc-playback-state {
   position: absolute; inset: 0; z-index: 3;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -5454,7 +5458,7 @@ dialog.modal.collect-search-modal { width: min(880px, calc(100vw - 28px)); max-h
 }
 .pc-native-upscale {
   position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: contain; pointer-events: none; z-index: 2147483647;
+  object-fit: contain; pointer-events: none; z-index: 1;
   border-radius: inherit;
 }
 .pc-native-upscale[hidden] { display: none; }

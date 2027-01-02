@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 VIDEO_SUFFIXES = {".mkv", ".mp4", ".m4v", ".avi", ".ts", ".flv", ".webm", ".mov"}
-SUBTITLE_SUFFIXES = {".ass", ".ssa", ".srt"}
+SUBTITLE_SUFFIXES = {".ass", ".ssa", ".srt", ".vtt", ".sup"}
 # 字幕组常把 ASS 用到的字体作为 MKV 附件一起发布；抽出来给 libass 用，
 # 比任何回退字体都准（OP/ED 特效字幕尤其依赖原字体）。
 FONT_SUFFIXES = {".ttf", ".otf", ".ttc", ".otc", ".woff", ".woff2"}
@@ -75,6 +75,10 @@ SUBTITLE_TIMEOUT = 120
 
 class MediaError(RuntimeError):
     """ffmpeg 不可用或处理失败；消息直接给用户看。"""
+
+
+class SubtitleError(MediaError):
+    """已识别到字幕，但没有一条能成功归档。"""
 
 
 def tool_path(name: str, configured: str = "") -> str:
@@ -325,31 +329,33 @@ def remux(
     return {"path": str(dst), "size": dst.stat().st_size}
 
 
-def subtitle_tracks(path: Path | str, *, ffprobe: str = "", timeout: float = PROBE_TIMEOUT) -> list[dict[str, Any]]:
-    """按 ffmpeg ``0:s:N`` 的顺序列出字幕轨；查不到返回空列表。
+def subtitle_tracks(
+    path: Path | str, *, ffprobe: str = "", timeout: float = PROBE_TIMEOUT, strict: bool = False,
+) -> list[dict[str, Any]]:
+    """按 ffmpeg ``0:s:N`` 的顺序列出字幕轨。归档时区分探测失败和确实无轨。
 
     只查字幕流，比 :func:`probe` 便宜很多；顺序必须和 ffmpeg 的相对流序号
     一致，否则 ``-map 0:s:N`` 会选错轨。
     """
     binary = ffprobe or tool_path("ffprobe")
     target = Path(path)
-    if not binary or not target.is_file():
-        return []
-    command = [
-        binary, "-v", "error", "-print_format", "json",
-        "-show_streams", "-select_streams", "s", str(target),
-    ]
     try:
-        completed = subprocess.run(command, capture_output=True, timeout=timeout, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return []
-    if completed.returncode != 0:
-        return []
-    try:
+        if not binary or not target.is_file():
+            raise FileNotFoundError
+        command = [
+            binary, "-v", "error", "-print_format", "json",
+            "-show_streams", "-select_streams", "s", str(target),
+        ]
+        completed = subprocess.run(command, capture_output=True, timeout=timeout, check=True)
         document = json.loads(completed.stdout.decode("utf-8", "replace"))
-    except ValueError:
+        streams = document.get("streams") if isinstance(document, dict) else None
+        if not isinstance(streams, list) or not all(isinstance(item, dict) for item in streams):
+            raise ValueError("invalid streams")
+        return [item for item in streams if item.get("codec_type") == "subtitle"]
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        if strict:
+            raise SubtitleError("字幕探测失败，已保留下载原件，请重试归档") from error
         return []
-    return [item for item in (document.get("streams") or []) if item.get("codec_type") == "subtitle"]
 
 
 # 审计 N6：只有 ASS/SSA 能原样 copy 成 .ass；其它文本字幕要转成 ass；
@@ -365,21 +371,78 @@ BITMAP_SUBTITLE_CODECS = {
 }
 
 
-def subtitle_plan(tracks: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """挑一条能用的字幕轨：优先 ASS/SSA，其次可转码的文本字幕。
+PGS_CODECS = {"hdmv_pgs_subtitle", "pgssub"}
 
-    返回 ``{"index", "convert", "codec"}``；全是图形字幕或没有字幕轨时返回
-    ``None``，调用方应放弃抽取而不是产出假 .ass。纯函数，方便单测。
-    """
+
+def subtitle_languages(text: str) -> set[str]:
+    """只识别语言标签，不把番名里的「简单」、字幕组名里的「繁星」当成语言。"""
+    text = re.sub(r"[_./／+&-]", " ", text.translate(str.maketrans("簡體", "简体"))).lower()
+    found = set()
+    for lang, tags in (("简", "chs|sc|gb|gbk|gb2312|hans|zh cn|zhs|简"),
+                       ("繁", "cht|tc|big5|hant|zh tw|zh hk|zht|繁")):
+        if re.search(rf"\b(?:{tags})\b|{lang}(?:体|中|日|英|内|外|双语|字幕)|简繁|繁简", text):
+            found.add(lang)
+    if not found and re.search(r"中文|汉语|漢語|\b(?:chi|zh|zho|chinese|mandarin)\b", text):
+        found.add("中")
+    return found
+
+
+def matching_subtitles(source: Path) -> list[Path]:
+    """限定同名、同集和常用语言后缀，绝不从共享目录按时间或集数猜。"""
+    root = source.parent
+    stem = source.stem.casefold()
+    matches = []
+    for directory in [root, root / "Subs", root / "Subtitles", root / "字幕"]:
+        try:
+            if not directory.is_dir() or (directory != root and directory.resolve().parent != root.resolve()):
+                continue
+            for path in directory.iterdir():
+                if path.suffix.lower() not in SUBTITLE_SUFFIXES or path.is_symlink():
+                    continue
+                name = path.stem.casefold()
+                if not name.startswith(stem):
+                    continue
+                tail = name[len(stem):]
+                if tail and not re.fullmatch(
+                    r"(?:[. _\-\[(]+(?:zh|cn|tw|hk|zhcn|zhtw|hans|hant|chs|cht|chi|zho|sc|tc|gb|big5|"
+                    r"eng?|ja|jpn|jp|jap|chinese|english|default|forced|sdh|简体中?文?|繁[体體]中?文?|简中|繁中|中文)[\])]?)+", tail
+                ):
+                    continue
+                if path.is_file() and 0 < path.stat().st_size <= 64 << 20:
+                    matches.append(path)
+        except OSError:
+            continue
+    return sorted(matches)
+
+
+def _subtitle_choices(tracks, language="", allow_pgs=False, sidecars=()):
+    choices = []
+    def add(path, index, codec, label, flags):
+        if codec not in ASS_SUBTITLE_CODECS | TEXT_SUBTITLE_CODECS and not (allow_pgs and codec in PGS_CODECS):
+            return
+        langs = subtitle_languages(label)
+        rank = 4 if language and language in langs else 3 if "中" in langs else 2 if langs else 1
+        if not langs and re.search(r"\b(?:eng?|jpn|ja|english|japanese)\b|英文|日文", label, re.I):
+            rank = 0
+        partial = flags.get("forced") or re.search(r"\b(?:signs?|forced|songs?)\b|仅招牌|仅标识", label, re.I)
+        quality = (not partial, rank, codec not in PGS_CODECS, codec in ASS_SUBTITLE_CODECS,
+                   bool(flags.get("default")), path is None)
+        choices.append((quality, path, {"index": index, "convert": codec in TEXT_SUBTITLE_CODECS, "codec": codec}))
+
     for index, track in enumerate(tracks):
-        codec = str(track.get("codec_name") or "").lower()
-        if codec in ASS_SUBTITLE_CODECS:
-            return {"index": index, "convert": False, "codec": codec}
-    for index, track in enumerate(tracks):
-        codec = str(track.get("codec_name") or "").lower()
-        if codec in TEXT_SUBTITLE_CODECS:
-            return {"index": index, "convert": True, "codec": codec}
-    return None
+        tags = track.get("tags") or {}
+        add(None, index, str(track.get("codec_name") or "").lower(),
+            f"{tags.get('language', '')} {tags.get('title', '')}", track.get("disposition") or {})
+    for path, label in sidecars:
+        codec = {".sup": "hdmv_pgs_subtitle", ".vtt": "webvtt"}.get(path.suffix.lower(), path.suffix.lower()[1:])
+        add(path, 0, codec, label, {})
+    return sorted(choices, key=lambda row: row[0], reverse=True)
+
+
+def subtitle_plan(tracks: list[dict[str, Any]], language: str = "") -> dict[str, Any] | None:
+    """仅规划能输出为 ASS 的文本轨。"""
+    choices = _subtitle_choices(tracks, language)
+    return choices[0][2] if choices else None
 
 
 def extract_subtitle(
@@ -389,39 +452,44 @@ def extract_subtitle(
     ffmpeg: str = "",
     ffprobe: str = "",
     timeout: float = SUBTITLE_TIMEOUT,
+    language: str = "",
+    archive: bool = False,
 ) -> str:
-    """挑一条能用的字幕轨存成 ``.ass``；没有可用的就返回空串。
-
-    以前固定 ``-map 0:s:0 -c copy``：第一条若是 SRT 或 PGS，文件内容根本
-    不是 ASS，但 ``subtitle_path`` 非空，播放器会一直显示「字幕 · 开」却解析
-    失败。现在按编码分流，图形字幕直接跳过（宁可没有字幕，也不要假字幕）。
-    """
+    """文本统一为 ASS。归档还会匹配外挂和无损提取 PGS 到独立 SUP 文件。"""
     binary = ffmpeg or tool_path("ffmpeg")
-    if not binary:
-        return ""
     src = Path(source)
     dst = Path(destination)
-    if not src.is_file():
+    if not binary or not src.is_file():
+        if archive:
+            raise SubtitleError("找不到原片或 ffmpeg，无法提取字幕")
         return ""
-    plan = subtitle_plan(subtitle_tracks(src, ffprobe=ffprobe))
-    if plan is None:
-        return ""
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    command = [
-        binary, "-y", "-loglevel", "error",
-        "-i", str(src),
-        "-map", f"0:s:{plan['index']}",
-        "-c:s", "ass" if plan["convert"] else "copy",
-        str(dst),
-    ]
-    try:
-        completed = subprocess.run(command, capture_output=True, timeout=timeout, check=False)
-    except (OSError, subprocess.SubprocessError):
-        completed = None
-    if completed is None or completed.returncode != 0 or not dst.is_file() or dst.stat().st_size == 0:
-        dst.unlink(missing_ok=True)
-        return ""
-    return str(dst)
+    sides = [(p, p.stem[len(src.stem):]) for p in matching_subtitles(src)] if archive else []
+    choices = _subtitle_choices(subtitle_tracks(src, ffprobe=ffprobe, strict=archive), language, archive, sides)
+    for _, side, plan in choices:
+        bitmap = plan["codec"] in PGS_CODECS
+        out = dst.with_suffix(".sup") if bitmap else dst
+        if (side or src).resolve() == out.resolve():
+            continue
+        out.parent.mkdir(parents=True, exist_ok=True)
+        command = [binary, "-nostdin", "-y", "-loglevel", "error"]
+        if side:
+            fmt = {".ssa": "ass", ".vtt": "webvtt"}.get(side.suffix.lower(), side.suffix.lower()[1:])
+            command.extend(["-protocol_whitelist", "file", "-f", fmt])
+        command.extend(["-i", str(side or src), "-map", f"0:s:{plan['index']}",
+                        "-c:s", "ass" if plan["convert"] else "copy", str(out)])
+        try:
+            completed = subprocess.run(command, capture_output=True, timeout=timeout, check=False)
+            if completed.returncode == 0 and out.is_file() and 0 < out.stat().st_size <= 64 << 20:
+                with out.open("rb") as stream:
+                    if (bitmap and stream.read(2) == b"PG") or (not bitmap and any(
+                            line.startswith(b"Dialogue:") for line in stream)):
+                        return str(out)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        out.unlink(missing_ok=True)
+    if choices and archive:
+        raise SubtitleError("字幕提取失败，已保留下载原件")
+    return ""
 
 
 def font_attachments(

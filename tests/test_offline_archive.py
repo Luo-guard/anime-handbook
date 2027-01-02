@@ -178,6 +178,81 @@ class ArchiveTest(unittest.TestCase):
         # 做种开着时不该去删原始文件。
         self.assertIsNone(fake.deleted)
 
+    def test_follow_sidecars_use_requested_language_and_exact_episode(self):
+        video = self.root / "show - 01.mkv"
+        shutil.copyfile(sorted(self.source_dir.glob("*.mkv"))[0], video)
+        folder = self.root / "Subs"
+        folder.mkdir()
+        for name, text in (("show - 01.chs", "简体"), ("show - 01.cht", "繁體"), ("show - 010.cht", "错集")):
+            (folder / (name + ".srt")).write_text(
+                "1\n00:00:00,000 --> 00:00:00,900\n" + text + "\n", encoding="utf8")
+        self.assertEqual(len(media.matching_subtitles(video)), 2)
+        job = self.store.create_job(anime_id=99, episode_key="0:1", torrent_hash="feed",
+                                    source_ref="follow:0:1:1:繁", save_path=str(self.root), torrent_name=video.name)
+        service = OfflineService(self.db)
+        with patch.object(service, "client", return_value=FakeClient(str(video))):
+            service._archive(job["id"])
+        row = self.store.file_for(99, "0:1")
+        self.assertIn("繁體", Path(row["subtitle_path"]).read_text(encoding="utf8"))
+        self.assertTrue(Path(row["subtitle_path"]).name == "S01E01.ass")
+        self.assertTrue((folder / "show - 01.cht.srt").exists())
+
+    def test_follow_probe_timeout_preserves_original_with_seeding_disabled(self):
+        offline_config.save(self.root, {"media_root": str(self.media_root), "seed_after_done": False})
+        video = sorted(self.source_dir.glob("*.mkv"))[0]
+        job = self.store.create_job(anime_id=99, episode_key="0:1", torrent_hash="feed",
+                                    source_ref="follow:0:0:1", save_path=str(video.parent), torrent_name=video.name)
+        service = OfflineService(self.db)
+        fake = FakeClient(str(video))
+        run = subprocess.run
+
+        def timeout_probe(command, **kwargs):
+            if "-select_streams" in command and "s" in command:
+                raise subprocess.TimeoutExpired(command, timeout=40)
+            return run(command, **kwargs)
+
+        with patch.object(service, "client", return_value=fake), patch.object(subprocess, "run", timeout_probe):
+            with self.assertRaisesRegex(OfflineError, "字幕探测失败"):
+                service._archive(job["id"])
+        self.assertIsNone(fake.deleted)
+        self.assertTrue(video.is_file())
+        self.assertFalse(self.store.file_for(99, "0:1"))
+
+    def test_follow_repair_pgs_preserves_file_and_progress(self):
+        import struct
+        def pg(t, kind, data):
+            return struct.pack(">2sIIBH", b"PG", t, 0, kind, len(data)) + data
+        sup = self.root / "sample.sup"
+        sup.write_bytes(
+            pg(9000, 22, bytes.fromhex("00a0005a100000800000010000000000100010"))
+            + pg(9000, 23, bytes.fromhex("01000010001000020001"))
+            + pg(9000, 20, bytes.fromhex("000001eb8080ff"))
+            + pg(9000, 21, bytes.fromhex("000000c00000080002000101010000"))
+            + pg(9000, 128, b"")
+            + pg(81000, 22, bytes.fromhex("00a0005a10000100000000"))
+            + pg(81000, 128, b""))
+        original = sorted(self.source_dir.glob("*.mkv"))[0]
+        video = self.root / "pgs-video.mkv"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(original), "-i", str(sup),
+                        "-map", "0:v", "-map", "1:s", "-c", "copy", str(video)], check=True, timeout=30)
+        job = self.store.create_job(anime_id=99, episode_key="0:1", torrent_hash="feed",
+                                    source_ref="follow:0:0:1", save_path=str(self.root), torrent_name=video.name)
+        service = OfflineService(self.db)
+        service._archive_into_library(job, [video], offline_config.ensure_dirs(service.config()))
+        row = self.store.file_for(99, "0:1")
+        track = Path(row["subtitle_path"])
+        self.assertEqual(track.suffix, ".sup")
+        self.assertEqual(track.read_bytes()[:2], b"PG")
+        track.unlink()
+        with self.db.connect() as db:
+            db.execute("UPDATE local_files SET subtitle_path='', resume_ms=321 WHERE id=?", (row["id"],))
+        stamp = Path(row["file_path"]).stat().st_mtime_ns
+        for _ in range(2):
+            self.assertEqual(service.repair_subtitle(row["id"])["subtitle_path"], str(track))
+        self.assertEqual(self.store.file(row["id"])["resume_ms"], 321)
+        self.assertEqual(Path(row["file_path"]).stat().st_mtime_ns, stamp)
+        self.assertTrue(track.is_file())
+
     def test_follow_upgrade_keeps_old_video_and_switches_index(self):
         old = self.make_job(str(self.source_dir))
         source = sorted(self.source_dir.glob("*.mkv"))[0]

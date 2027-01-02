@@ -7,7 +7,7 @@ import time
 import http.client
 import ssl
 from urllib.parse import urljoin, urlsplit, quote
-from . import mikan
+from . import media, mikan
 
 OPTIONS = {
     "quality": ("", "1080", "720", "2160"),
@@ -55,13 +55,19 @@ def score(item, policy, group=""):
     res = re.search(r"2160|1080|720|4K", str(item.get("resolution") or "") + " " + title, re.I)
     quality = res[0].upper().replace("4K", "2160") if res else ""
     language = policy["language"]
-    lang_ok = not language or language in text or bool(re.search(
-        r"\b(?:chs|sc|gb)\b" if language == "简" else r"\b(?:cht|tc|big5)\b", text, re.I))
+    langs = media.subtitle_languages(text)
+    raw = bool(re.search(r"生肉|[无無]字幕|\b(?:no[ ._-]?subs?|unsubbed)\b", text, re.I)
+               or (not langs and re.search(r"\braw\b", text, re.I)))
+    lang_ok = not raw and (not language or language in langs)
     quality_ok = not policy["quality"] or quality == policy["quality"]
     groups = [g.strip().casefold() for g in re.split("[,，]", policy["groups"] or group) if g.strip()]
     name = (item.get("group") or item.get("group_name") or "").casefold()
     bonus = max(1, 15 - groups.index(name)) if name in groups else 0
     points = 60 * lang_ok + 30 * quality_ok + bonus + {"2160": 8, "1080": 6, "720": 3}.get(quality, 0)
+    if raw:
+        points -= 60
+    elif langs:
+        points += 4
     return points, bool(lang_ok and quality_ok and (not policy["groups"] or not groups or name == groups[0]))
 
 

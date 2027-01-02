@@ -136,6 +136,16 @@ class CheckLogicTest(unittest.TestCase):
             self.assertNotEqual(one["id"], two["id"])
             search.assert_called_once()
 
+    def test_explicit_raw_does_not_beat_subtitled_release(self):
+        from handbook import follow_policy as fp
+        raw = {"id": "a", "title": "简单的故事 04 [生肉][2160p]"}
+        sub = {"id": "b", "title": "简单的故事 04 [1080p][zh-Hans]"}
+        policy = fp.normalize({"language": "简"})
+        self.assertFalse(fp.score(raw, policy)[1])
+        self.assertTrue(fp.score(sub, policy)[1])
+        self.assertEqual(fp.choose([raw, sub], fp.normalize({}), "", [])["id"], "b")
+        self.assertTrue(fp.score({"title": "[Nix-Raws] 动画 [简繁内封]"}, policy)[1])
+
     def test_smart_choice_wait_and_fallback(self):
         sub, _ = self.run_check([item("01","A","")])
         self.service.set_policy(sub["id"], {"quality":"1080", "language":"简", "cross":True,
@@ -151,6 +161,7 @@ class CheckLogicTest(unittest.TestCase):
             self.run_check([low, good])
             notice.assert_called_once()
         self.assertEqual(self.downloaded[-1]["group_name"], "B")
+        self.assertTrue(self.downloaded[-1]["follow"]["ref"].endswith(":简"))
         self.store.create_job(anime_id=7, episode_key="0:2", status="failed")
         self.service.set_policy(sub["id"], {"cross":True,"fallback":True,"language":"简"})
         self.run_check([low, good])

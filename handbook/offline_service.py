@@ -1660,7 +1660,7 @@ class OfflineService:
         ref = str(job.get("source_ref") or "")
         upgrade = 0
         if ref.startswith("follow:") and key == job.get("episode_key"):
-            _, previous, season, number = ref.split(":")
+            _, previous, season, number, *_ = ref.split(":")
             upgrade = int(previous)
             if int(season):
                 label = f"S{int(season):02d}E{int(number):02d}"
@@ -1673,7 +1673,11 @@ class OfflineService:
             staging = Path(temporary)
             info = media_tools.probe(source)
             result = media_tools.remux(source, staging / video.name, codec=info["codec"])
-            extracted = media_tools.extract_subtitle(source, staging / subtitle.name)
+            extracted = media_tools.extract_subtitle(
+                source, staging / subtitle.name, language=self._subtitle_language(job), archive=True,
+            )
+            if extracted:
+                subtitle = target_dir / Path(extracted).name
             fonts = media_tools.extract_font_attachments(source, staging / "_fonts") if extract_fonts else []
 
             with _ARCHIVE_LOCK:
@@ -1719,6 +1723,68 @@ class OfflineService:
                                 continue  # Preserve existing fonts. Attachments are optional.
                     except OSError:
                         pass
+
+    @staticmethod
+    def _subtitle_language(job: dict[str, Any]) -> str:
+        parts = str(job.get("source_ref") or "").split(":")
+        return parts[4] if len(parts) == 5 and parts[0] == "follow" and parts[4] in ("简", "繁") else ""
+
+    def repair_subtitle(self, file_id: int) -> dict[str, Any]:
+        """旧订阅只从原任务的唯一视频补字幕，不替换视频、续播记录或已有字幕。"""
+        row = self.store.file(file_id)
+        job = self.store.job(row["media_id"]) if row and row.get("media_id") else None
+        if not job or not str(job.get("source_ref") or "").startswith("follow:") or (
+                job["anime_id"], job["episode_key"]) != (row["anime_id"], row["episode_key"]):
+            raise OfflineError("未找到匹配的单集订阅任务")
+        video = Path(row["file_path"])
+        paths = offline_config.resolved(self.config())
+        if not video.is_file() or video.resolve().parent.parent != Path(paths["media_root"]).resolve():
+            raise OfflineError("请先连接原媒体库")
+        if row["subtitle_path"] and Path(row["subtitle_path"]).is_file():
+            return {"ok": True, "subtitle_path": row["subtitle_path"]}
+        root = Path(job.get("save_path") or paths["download_root"]).resolve()
+        name = str(job.get("torrent_name") or "")
+        if not name or name in (".", "..") or Path(name).name != name or not _is_within((root / name).resolve(), root):
+            raise OfflineError("原下载任务的文件名不可用")
+        task = None
+        if job.get("source_kind") == "builtin":
+            digest = str(job.get("torrent_hash") or "")
+            if not re.fullmatch(r"[0-9a-fA-F]{40}", digest):
+                raise OfflineError("内置下载任务标识不可用")
+            folder = Builtin(root).root / digest
+            if folder.resolve() != folder:
+                raise OfflineError("原下载目录已变化")
+            task = {"save_path": str(folder)}
+        sources = self._resolve_files(task, job, str(root))
+        if len(sources) != 1 or not _is_within(sources[0].resolve(), root):
+            raise OfflineError("未找到原下载文件，无法补提字幕")
+        with tempfile.TemporaryDirectory(prefix=".subtitle-", dir=video.parent) as temp:
+            try:
+                extracted = media_tools.extract_subtitle(
+                    sources[0], Path(temp) / "track.ass", language=self._subtitle_language(job), archive=True,
+                )
+            except media_tools.MediaError as error:
+                raise OfflineError(str(error)) from error
+            if not extracted:
+                raise OfflineError("原片没有可提取的字幕，请检查画面是否自带字幕或更换版本")
+            target = video.with_suffix(Path(extracted).suffix)
+            with _ARCHIVE_LOCK:
+                published = []
+                try:
+                    with self.db.transaction():
+                        latest = self.store.file(file_id) or {}
+                        fields = ("media_id", "file_path", "subtitle_path", "anime_id", "episode_key")
+                        if (self._migration_running() or not video.is_file()
+                                or any(latest.get(k) != row.get(k) for k in fields)):
+                            raise OfflineError("媒体库已变化，请刷新后重试")
+                        self._publish_archive_file(Path(extracted), target)
+                        published.append(target)
+                        with self.db.connect() as db:
+                            db.execute("UPDATE local_files SET subtitle_path=? WHERE id=?", (str(target), file_id))
+                except Exception:
+                    self._rollback(published)
+                    raise
+        return {"ok": True, "subtitle_path": str(target)}
 
     def _web_sources(self, media_id: int) -> list[Path]:
         """网站资源任务的成品：直链是 video.mp4，HLS 是本地重建的 playlist.m3u8。"""
@@ -1891,9 +1957,11 @@ class OfflineService:
                         self.store.relink_file(error.file_id, media_id)
                     already += 1
                     continue
-                except media_tools.MediaError:
+                except media_tools.MediaError as error:
                     # 单个文件坏掉不该让整季任务失败，剩下的继续处理；但数量要记下来，
                     # 全是封装失败时不能报成「认不出集数」，那会把人引到错误的方向。
+                    if len(files) == 1 and isinstance(error, media_tools.SubtitleError):
+                        raise OfflineError(str(error)) from error
                     broken += 1
                     continue
                 # 同一个字幕组的合集里每集附件都一样，抽一次就够，别重复读十几遍原片。
@@ -2103,6 +2171,10 @@ class OfflineService:
         for item in files:
             key = str(item.get("episode_key") or "")
             linked = jobs_by_id.get(int(item.get("media_id") or 0))
+            item["can_repair_subtitle"] = bool(
+                linked and str(linked.get("source_ref") or "").startswith("follow:")
+                and linked["episode_key"] == key and not item["has_subtitle"]
+            )
             if linked:
                 title = str(linked.get("source_title") or linked.get("torrent_name") or "").strip()
                 group = str(linked.get("group_name") or "").strip()
@@ -2713,6 +2785,8 @@ class OfflineService:
                     season = min(match.seasons or {1}) if policy["server"] else 0
                     follow = dict(engine=policy["engine"], payload=payload,
                                   ref=f"follow:{previous_id}:{season}:{number-match.start+1}")
+                    if policy["language"]:
+                        follow["ref"] += ":" + policy["language"]
                     result = self.download(
                         follow=follow,
                         anime_id=anime_id, torrent_url=item["torrent_url"], title=item.get("title") or "",

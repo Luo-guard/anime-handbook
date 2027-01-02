@@ -311,6 +311,8 @@ class PostRoutes:
                     str(body.get("target") or ""),
                     delete_source=bool(body.get("delete_source")),
                 ))
+            elif path == "/api/offline/repair-subtitle":
+                self.send_json(OfflineService(self.database).repair_subtitle(int(body.get("file_id") or 0)))
             elif path == "/api/offline/retry":
                 self.send_json(OfflineService(self.database).retry_archive(
                     int(body.get("media_id") or 0)

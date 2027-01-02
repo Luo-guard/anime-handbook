@@ -685,13 +685,14 @@ function playLocalFile(fileId, startAt = null) {
   pcSetTitle(offlineView.animeName || "本地文件", pcLocalEpisodeLabel(file.episode_key), file.source_title);
   clearSubtitleSession();
   const toggle = $("#offlineSubtitleToggle");
-  toggle.classList.toggle("hidden", !file.subtitle_path);
+  const hasSubtitle = file.subtitle_path && file.has_subtitle !== false;
+  toggle.classList.add("hidden");
   toggle.classList.remove("is-off");
   toggle.textContent = "字幕 · 开";
   toggle.setAttribute("aria-pressed", "true");
-  $("#offlinePlayerMeta").textContent = file.subtitle_path
+  $("#offlinePlayerMeta").textContent = hasSubtitle
     ? "页面内字幕加载中（第一次约需十几秒，之后切集是即时的）…"
-    : "这一集没有内封字幕。";
+    : file.subtitle_path ? "字幕文件已丢失。" : "未找到独立字幕，视频画面可能已带字幕。";
   pcSetPlaybackState("loading", "正在读取本地视频…");
   const reportFailure = () => pcSetPlaybackState("error", "本地视频无法播放。", () => playLocalFile(file.id));
   const loading = pcLoadVideo(`/api/offline/stream/${file.id}.mp4`, startAt == null ? file.resume_ms / 1000 : { sceneSeconds: startAt });
@@ -705,7 +706,18 @@ function playLocalFile(fileId, startAt = null) {
   video.addEventListener("playing", () => window.playbackHistory?.record(history), {
     once: true, signal: pcMediaLoad.signal,
   });
-  if (file.subtitle_path) setupSubtitleRenderer(file, video);
+  if (hasSubtitle) setupSubtitleRenderer(file, video);
+  else if (file.can_repair_subtitle && /PGS/i.test(file.source_title)) {
+    const token = offlineView.subtitleToken;
+    $("#offlinePlayerMeta").textContent = "正在从原下载文件补提图形字幕…";
+    repairOfflineSubtitle(file.id).then(data => {
+      if (token !== offlineView.subtitleToken) return;
+      Object.assign(file, {subtitle_path:data.subtitle_path, has_subtitle:true, can_repair_subtitle:false});
+      setupSubtitleRenderer(file, video);
+    }).catch(error => {
+      if (token === offlineView.subtitleToken) $("#offlinePlayerMeta").textContent = error.message;
+    });
+  }
   openOfflinePlayerDialog();
   // 弹幕层：浮在 video 上的 canvas，不碰播放内核。
   if (typeof dmLoadFor === "function") dmLoadFor(file, offlineView.animeName, offlineView.animeId);
@@ -1540,7 +1552,7 @@ function pcUpscaleCanvas(video) {
   for (const root of roots) {
     if (!root) continue;
     root.querySelectorAll("canvas").forEach((node) => {
-      if (node.id === "danmakuCanvas" || node.classList.contains("JASSUB") || node.classList.contains("pc-native-upscale")) return;
+      if (node.matches("#danmakuCanvas, .JASSUB, .pc-pgs, .pc-native-upscale")) return;
       if (!node.width || !node.height) return;
       if (!found.includes(node)) found.push(node);
     });
@@ -2624,9 +2636,23 @@ function warmSubtitleRenderer() {
   return offlineView.subtitleBoot;
 }
 
+function repairOfflineSubtitle(id) {
+  return api("/api/offline/repair-subtitle", {method:"POST", body:JSON.stringify({file_id:id})});
+}
+
 async function setupSubtitleRenderer(file, video) {
   const token = ++offlineView.subtitleToken;
   try {
+    if (/\.sup$/i.test(file.subtitle_path)) {
+      const response = await fetch(`/api/offline/subtitle/${file.id}`);
+      if (!response.ok) throw new Error("图形字幕读取失败");
+      const bytes = await response.arrayBuffer();
+      if (token !== offlineView.subtitleToken) return;
+      offlineView.subtitle = mountPgs(video, bytes);
+      $("#offlineSubtitleToggle").classList.remove("hidden");
+      $("#offlinePlayerMeta").textContent = "PGS 图形字幕已开启";
+      return;
+    }
     const [response, fontData] = await Promise.all([
       fetch(`/api/offline/subtitle/${file.id}`),
       fetch(`/api/offline/fonts/${file.id}`)
@@ -2649,31 +2675,34 @@ async function setupSubtitleRenderer(file, video) {
     const fontUrls = (fontData.items || []).map((item) => item.url).filter(Boolean);
     const fontKey = fontUrls.join("|");
     if (fontUrls.length && session.loadedFontKey !== fontKey) {
-      await session.instance.renderer.addFonts(fontUrls);
-      session.loadedFontKey = fontKey;
+      try {
+        await session.instance.renderer.addFonts(fontUrls);
+        session.loadedFontKey = fontKey;
+      } catch (error) { console.warn("片源字体不可用，使用内置字体", error); }
     }
     if (token !== offlineView.subtitleToken) return;
-    if (session.fileId !== file.id) {
-      await session.instance.renderer.setTrack(subContent);
-      session.fileId = file.id;
-    }
+    await session.instance.renderer.setTrack(subContent);
     if (token !== offlineView.subtitleToken) return;
     session.enabled = true;
     if (session.canvas) session.canvas.style.display = "";
     offlineView.subtitle = session;
-    const fontNote = fontUrls.length ? ` · 已加载 ${fontUrls.length} 个片源字体` : "";
+    $("#offlineSubtitleToggle").classList.remove("hidden");
+    const fontNote = fontUrls.length && session.loadedFontKey === fontKey ? ` · 已加载 ${fontUrls.length} 个片源字体` : "";
     $("#offlinePlayerMeta").textContent = `页面内字幕已开启${fontNote}，右侧可随时关闭；视频播放不受字幕影响。`;
   } catch (error) {
     if (token !== offlineView.subtitleToken) return;
     console.warn("字幕渲染器初始化失败：", error);
     $("#offlineSubtitleToggle").classList.add("hidden");
-    $("#offlinePlayerMeta").textContent = "页面内字幕没起来，可用外部播放器打开这一集；视频播放不受影响。";
+    $("#offlinePlayerMeta").textContent = "字幕加载失败：" + error.message;
   }
 }
 
 // 只结束这一集的会话，渲染器实例留着给下一集复用。
 function clearSubtitleSession() {
   offlineView.subtitleToken += 1;
+  offlineView.subtitle?.dispose?.();
+  const canvas = $("#offlineVideo")?.parentElement?.querySelector("canvas.JASSUB");
+  if (canvas) canvas.style.display = "none";
   offlineView.subtitle = null;
   $("#offlineSubtitleToggle")?.classList.add("hidden");
 }

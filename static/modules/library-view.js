@@ -673,7 +673,10 @@ function renderLibraryDetail() {
         const minutes = Math.floor(resume / 60000);
         const seconds = String(Math.floor((resume % 60000) / 1000)).padStart(2, "0");
         const bits = [group || "来源未知", libBytes(file.file_size)];
-        if (file.subtitle_path) bits.push("内封字幕");
+        if (file.subtitle_path && file.has_subtitle !== false) {
+          bits.push(/\.sup$/i.test(file.subtitle_path) ? "PGS 图形字幕" : "文本字幕");
+        } else if (file.subtitle_path) bits.push("字幕文件丢失");
+        else if (file.can_repair_subtitle) bits.push(/内嵌|內嵌/.test(file.source_title) ? "画面内嵌字幕" : "无独立字幕");
         if (resume > 0) bits.push(`看到 ${minutes}:${seconds}`);
         const picking = librarySidebar.selecting;
         const picked = picking && librarySidebar.selected.has(String(file.episode_key));
@@ -686,6 +689,7 @@ function renderLibraryDetail() {
           </div>
           ${picking ? "" : `<div class="lib-ep-actions">
             <button type="button" class="pc-btn pc-text lib-play" data-id="${file.id}">${resume > 0 ? "继续" : "播放"}</button>
+            ${file.can_repair_subtitle && !/内嵌|內嵌/.test(file.source_title) ? `<button type="button" class="pc-btn pc-text lib-subtitle" data-id="${file.id}" title="从保留的原下载文件重新提取字幕">补字幕</button>` : ""}
             <button type="button" class="pc-btn pc-text lib-delete danger" data-id="${file.id}">删除</button>
           </div>`}
         </div>`;
@@ -1730,6 +1734,20 @@ function initLibraryView() {
     }
     const play = event.target.closest(".lib-play");
     if (play) { libPlay(Number(play.dataset.id)); return; }
+    const repair = event.target.closest(".lib-subtitle");
+    if (repair) {
+      const detail = librarySidebar.detail;
+      repair.disabled = true;
+      repair.textContent = "提取中…";
+      repairOfflineSubtitle(Number(repair.dataset.id)).then(() => {
+        toast("已补回字幕，重新播放即可显示");
+        if (detail === librarySidebar.detail) return refreshLibraryDetail();
+      }).catch(error => toast(error.message, "error")).finally(() => {
+        repair.disabled = false;
+        repair.textContent = "补字幕";
+      });
+      return;
+    }
     const remove = event.target.closest(".lib-delete");
     if (remove) libDelete(Number(remove.dataset.id));
   });
