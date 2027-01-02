@@ -46,7 +46,14 @@ class BuiltinTest(unittest.TestCase):
             from handbook.torrent_meta import torrent_infohash
             key = torrent_infohash(raw)
             seed = lt.session(settings)
-            seed.add_torrent({"ti":info, "save_path":tmp})
+            source = seed.add_torrent({"ti":info, "save_path":tmp})
+            # 监听端口和种子校验异步完成。避免首次连接过早而进入重连退避。
+            for _ in range(100):
+                if seed.listen_port() and source.status().is_seeding:
+                    break
+                time.sleep(.05)
+            self.assertGreater(seed.listen_port(), 0)
+            self.assertTrue(source.status().is_seeding, "回环测试的种子尚未就绪")
             from handbook import database, offline_config
             from handbook.offline_service import OfflineService
             db = database.HandbookDB(path / "test.db", asset_root=path)
@@ -63,6 +70,11 @@ class BuiltinTest(unittest.TestCase):
                 client.pause([key])
                 self.assertTrue((client.root/key/"paused").exists())
                 client.resume([key])
+                for _ in range(100):
+                    if not handle.status().paused and bt._sessions[client.root].listen_port():
+                        break
+                    time.sleep(.05)
+                self.assertFalse(handle.status().paused)
                 for i in range(150):
                     if i % 10 == 0:
                         handle.connect_peer(("127.0.0.1", seed.listen_port()))
@@ -77,4 +89,4 @@ class BuiltinTest(unittest.TestCase):
             finally:
                 client.delete([key])
                 bt._sessions.pop(client.root)
-                del seed
+                del source, seed

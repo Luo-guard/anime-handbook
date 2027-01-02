@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import json
 import shutil
@@ -20,7 +21,7 @@ from typing import Any
 from . import media as media_tools
 from . import follow_policy as fp
 from .builtin_bt import Builtin
-from . import mikan, offline_config, web_download
+from . import mikan, offline_config, offline_tasks as tasks, web_download
 from .torrent_meta import TorrentMetaError, torrent_infohash, torrent_name
 from .offline import ACTIVE_STATUSES, OfflineStore
 from .subscription_match import SubscriptionMatch
@@ -112,17 +113,7 @@ CHECK_INTERVAL_SECONDS = 6 * 3600
 # 归档失败的自动重试上限：文件晚就绪、qB 慢半拍这类临时问题几次内就能恢复；
 # 真正坏掉的（文件缺失、名字认不出）重试再多次也没用，到顶后停下来等手动重试。
 MAX_ARCHIVE_RETRIES = 5
-# 这些归档错误重试也不会变好：文件已在库里、目标被占、名字认不出集数、封装失败。
-# 早先它们也进自动重试，5 次空转后才把「已入库」这种成功状态显示成失败。
-# 「这一集已入库」不在这里：它现在会被识别成成功（ArchiveAlreadyInLibrary），
-# 重试一次就会把任务收干净，老库里那些历史失败行也靠这一次自愈。
-_ARCHIVE_ERRORS_NO_RETRY = (
-    "归档失败：归档冲突",
-    "归档失败：归档目录",
-    "归档失败：媒体库里有多",
-    "归档失败：这些文件名里认不出集数",
-    "归档失败：1 个文件封装失败",
-)
+
 
 # 后台心跳的间隔：下载进度 5 秒刷新一次足够顺滑，qB 的压力也可忽略。
 WORKER_INTERVAL_SECONDS = 5.0
@@ -377,6 +368,10 @@ class OfflineService:
             if not fresh:
                 return {"ok": True, "job": job, "reused": True}
             self._clear_archive_abort(int(job["id"]))
+            if tasks.web_ref(job):
+                until = self._cooldown(tasks.web_ref(job)["rule"])
+                if until > time.time() and self._defer_web(job, until, attempted=False):
+                    return {"ok": True, "job": self.store.job(job["id"]), "reused": False}
             try:
                 web_download.set_segment_workers(self._segment_workers())
                 web_download.start(
@@ -401,15 +396,28 @@ class OfflineService:
             raise OfflineError("这条任务没有留下片源信息，请回到播放器重新点一次「下载」")
         return ref
 
-    @staticmethod
-    def _parse_web_ref(job):
-        try:
-            ref = json.loads(str(job.get("source_ref") or "{}"))
-        except ValueError:
-            return None
-        if isinstance(ref, dict) and all(str(ref.get(k) or "").strip() for k in ("rule", "episode")):
-            return ref
-        return None
+    _parse_web_ref = staticmethod(tasks.web_ref)
+
+    def _cooldown(self, rule_id):
+        return max((tasks.waiting_until(j) for j in self.store.active_jobs()
+                    if tasks.waiting_until(j) and tasks.web_ref(j)["rule"] == rule_id), default=0)
+
+    def _defer_web(self, job, deadline, *, attempted=True):
+        ref = tasks.web_ref(job)
+        if not ref:
+            return False
+        count = int(ref.get("limit_count") or 0) + int(attempted)
+        if count > 3:
+            return False
+        ref.update(retry_at=int(deadline), limit_count=count)
+        with self.db.connect() as db:
+            changed = db.execute(
+                "UPDATE local_media SET status='queued', source_ref=?, error='', updated_at=? "
+                "WHERE id=? AND status IN ('queued','downloading') AND source_ref=?",
+                (json.dumps(ref), now_iso(), job["id"], job["source_ref"]),
+            ).rowcount
+        return bool(changed)
+
 
     def _can_rearchive_web(self, job):
         if (job.get("source_kind") != "web" or job.get("status") != "failed"
@@ -457,6 +465,8 @@ class OfflineService:
         if existing and str(existing.get("status") or "") in ("queued", "downloading", "processing"):
             current = str(existing.get("status") or "")
             if current == "queued":
+                if tasks.waiting_until(existing):
+                    return existing, False
                 # 排队中、但已经不在任何活批次名单里（重启/崩溃遗留）：用户这次主动点下载
                 # 就直接接管重排，别让他在 90 秒宽限期里看到一句「已经在下载了」。
                 with _BATCH_LOCK:
@@ -465,7 +475,7 @@ class OfflineService:
                     return existing, False
             else:
                 return existing, False
-        if existing and str(existing.get("status") or "") == "ready":
+        if existing and str(existing.get("status") or "") in ("ready", "failed"):
             # 「已完成」必须有文件撑腰：任务行可能是删掉文件后留下的空壳，
             # 这种任务一旦被复用，用户点了下载却什么都不发生，只得到一句
             # 「已经下载或已入库」。空壳就当没完成，走下面的重下分支。
@@ -543,6 +553,11 @@ class OfflineService:
         anime_id = int(anime_id or 0)
         if anime_id <= 0:
             raise OfflineError("缺少番剧信息，没法归档到媒体库")
+        # 后台心跳也会接手排队任务，写入到登记批次之间不能被抢走。
+        with _WEB_JOB_LOCK:
+            return self._queue_web_downloads(anime_id, items, resolve, title, group_name)
+
+    def _queue_web_downloads(self, anime_id, items, resolve, title, group_name):
         queue: list[dict[str, Any]] = []
         skipped = 0
         for item in items or []:
@@ -551,11 +566,10 @@ class OfflineService:
             if not key or not episode_id:
                 continue
             item_title = str((item or {}).get("title") or "").strip() or self._episode_title(title, key)
-            with _WEB_JOB_LOCK:
-                job, fresh = self._web_job_for(
-                    anime_id, key, item_title, group_name,
-                    status="queued", ref=(item or {}).get("ref") or None,
-                )
+            job, fresh = self._web_job_for(
+                anime_id, key, item_title, group_name,
+                status="queued", ref=(item or {}).get("ref") or None,
+            )
             if not fresh:
                 skipped += 1
                 continue
@@ -598,7 +612,9 @@ class OfflineService:
         skipped = 0
         # jobs_for_anime 是「新→旧」，重试要按当初的入队顺序来（旧→新），
         # 否则会从最后一集往前下，看着像倒着补番。
-        for job in sorted(self.store.jobs_for_anime(anime_id), key=lambda row: int(row["id"])):
+        jobs = self.store.jobs_for_anime(anime_id)
+        self._classify_jobs(anime_id, jobs, self._annotate_files(self.store.files_for_anime(anime_id)))
+        for job in sorted(jobs, key=lambda row: int(row["id"])):
             media_id = int(job["id"])
             if only_id is not None and media_id != only_id:
                 continue
@@ -610,12 +626,17 @@ class OfflineService:
                 if media_id in self._web_batch_pending:
                     skipped += 1
                     continue
-            if self._can_rearchive_web(job):
+            if self._can_rearchive_web(job) or (job.get("history_reason") and not (
+                    only_id and job["history_reason"] == "同集其他尝试")):
                 continue
             ref = self._parse_web_ref(job)
             if not ref:
                 skipped += 1
                 continue
+            if "limit_count" in ref:
+                ref.pop("limit_count", None)
+                ref.pop("retry_at", None)
+                self.store.update_job(media_id, source_ref=json.dumps(ref))
             updated = self.store.set_status(
                 media_id, "queued", error="", progress=0, archive_retries=0, allow_from=("failed",),
             )
@@ -667,7 +688,7 @@ class OfflineService:
                 continue
             if str(job.get("source_kind") or "") != "web":
                 continue
-            if str(job.get("status") or "") != "queued":
+            if str(job.get("status") or "") != "queued" or tasks.waiting_until(job) > time.time():
                 continue
             try:
                 ref = self.web_ref(media_id)
@@ -784,18 +805,47 @@ class OfflineService:
             # 排队期间被用户移除或改过状态：跳过，不把删掉的任务又拉起来。
             if not job or str(job.get("status") or "") != "queued":
                 return True
-            # 线路候选：当前线路 + 入队时算好的备选线路。一条解析不了或下到一半挂了，
-            # 就换下一条接着下（每集从 0 重下：不同线路的分片不是同一套，没法跨源续传）。
             folder = self._web_folder(media_id)
+            original = tasks.web_ref(job) or {}
+            rule = original.get("rule")
+            deadline = self._cooldown(rule) if rule else 0
+            if deadline > time.time():
+                self._defer_web(job, deadline, attempted=False)
+                return True
+            if tasks.waiting_until(job):
+                row = self.store.file_for(job["anime_id"], job["episode_key"])
+                if row and Path(row["file_path"]).is_file():
+                    self.store.set_status(media_id, "failed", error="等待期间本集已由其他任务入库",
+                                          allow_from=("queued",))
+                    return True
+            limited = 0
 
             def attempts():
-                yield lambda: resolve(item if by_item else item["episode_id"])
-                for ref in self._web_candidates(item):
-                    yield lambda ref=ref: web_resolver(ref)("")
+                nonlocal limited, last_error
+                yield original, "", lambda: resolve(item if by_item else item["episode_id"])
+                if not limited:
+                    try:
+                        alternatives = self._web_candidates(item)
+                    except Exception as error:
+                        wait = tasks.limit_seconds(error)
+                        if not wait:
+                            raise
+                        limited = time.time() + wait + 1
+                        last_error = str(error)
+                        alternatives = []
+                    for ref in alternatives:
+                        if limited:
+                            break
+                        yield ref, "", lambda ref=ref: web_resolver(ref)("")
+                if rule and self.config().get("web_fallback") and epoch == self._batch_epoch and owner.exists():
+                    anime = self.db.get_anime(job["anime_id"]) or {}
+                    for alt, name in tasks.other_sites(anime, job["episode_key"], rule,
+                                                        lambda r: self._cooldown(r) > time.time()):
+                        yield alt, name, lambda alt=alt: web_resolver(alt)("")
 
             last_error = ""
             tried = 0
-            for attempt in attempts():
+            for candidate, name, attempt in attempts():
                 if epoch != self._batch_epoch or not owner.exists():
                     return False
                 if not self.store.job(media_id):
@@ -805,8 +855,13 @@ class OfflineService:
                 except Exception as error:  # noqa: BLE001 - 单集失败不该中断整批
                     last_error = f"解析这一集失败：{error}"
                     tried += 1
-                    if getattr(error, "code", "") in {"site_limited", "captcha"}:
+                    if getattr(error, "code", "") == "captcha":
                         break
+                    wait = tasks.limit_seconds(error)
+                    if wait and not name:
+                        if not rule:
+                            break
+                        limited = time.time() + wait + 1
                     continue
                 if epoch != self._batch_epoch or not owner.exists():
                     return False
@@ -816,6 +871,11 @@ class OfflineService:
                     )
                     if (updated or {}).get("status") != "downloading":
                         return True
+                    if name:
+                        if original.get("limit_count"):
+                            candidate = dict(candidate, limit_count=original["limit_count"])
+                        job = self.store.update_job(media_id, source_ref=json.dumps(candidate), group_name=name)
+                        limited = 0
                     web_download.set_segment_workers(self._segment_workers())
                     web_download.clear_folder(folder)
                     web_download.start(
@@ -825,8 +885,13 @@ class OfflineService:
                     return True
                 tried += 1
                 last_error = self._web_failure_reason(media_id) or last_error or "下载中断"
+                wait = tasks.limit_seconds(last_error)
+                if wait:
+                    limited = time.time() + wait + 1
             if epoch != self._batch_epoch or not owner.exists():
                 return False
+            if limited and self._defer_web(job, limited):
+                return True
             self.store.set_status(
                 media_id, "failed",
                 error=(f"已试 {tried} 条线路都失败：{last_error}" if tried > 1 else last_error or "下载失败"),
@@ -854,7 +919,9 @@ class OfflineService:
         try:
             rule = playback_rules.installed_rule(rule_id)
             alternatives = playback_rules.alternative_lines(rule_id, rule, catalogue, source, episode)
-        except Exception:  # noqa: BLE001 - 保留已知的下载失败原因
+        except Exception as error:  # noqa: BLE001 - 限流需要交给队列，其余保留原失败原因
+            if tasks.limit_seconds(error):
+                raise
             return []
         return [{"rule": rule_id, "catalogue": catalogue, "source": str(alt["source"]),
                  "episode": str(alt["episode"])} for alt in alternatives]
@@ -1254,6 +1321,9 @@ class OfflineService:
         # 网站资源的进度来自进程内线程，和 qBittorrent 没有关系，先单独推进。
         web_jobs = [job for job in active if str(job.get("source_kind") or "") == "web"]
         for job in web_jobs:
+            # 限流的任务持久化为排队中；由心跳到期后重新派发。旧下载线程的快照不能覆盖它。
+            if tasks.waiting_until(job):
+                continue
             media_id = int(job["id"])
             task = web_download.get(self._web_owner(), media_id)
             if task is None:
@@ -1321,6 +1391,12 @@ class OfflineService:
                 with self._web_batch_lock:
                     # 批次可能还有备用线路，只有负责换线的线程知道何时最终失败。
                     if media_id not in self._web_batch_pending and web_download.get(self._web_owner(), media_id) is task:
+                        wait = tasks.limit_seconds(snap.get("error"))
+                        if wait and self._defer_web(job, time.time() + wait + 1):
+                            continue
+                        if not wait and self.config().get("web_fallback") and tasks.web_ref(job):
+                            if self._defer_web(job, time.time(), attempted=False):
+                                continue
                         self.store.set_status(
                             media_id, "failed",
                             error=str(snap.get("error") or "下载失败"),
@@ -1368,12 +1444,23 @@ class OfflineService:
             if (
                 job.get("status") == "failed"
                 and str(job.get("error") or "").startswith("归档失败")
-                and not str(job.get("error") or "").startswith(_ARCHIVE_ERRORS_NO_RETRY)
+                and not tasks.archive_blocked(job.get("error"))
                 and _seconds_stale(job.get("updated_at") or "") > 30
             ):
+                if job.get("anime_id") and job.get("episode_key"):
+                    recorded = self.store.file_for(job["anime_id"], job["episode_key"])
+                    if recorded and Path(recorded["file_path"]).is_file() and not re.match(
+                            r"follow:[1-9]\d*:", job.get("source_ref") or ""):
+                        continue
                 attempts = int(job.get("archive_retries") or 0)
                 if attempts >= MAX_ARCHIVE_RETRIES:
                     continue
+                if job.get("anime_id") and not job.get("episode_key"):
+                    files = self._annotate_files(self.store.files_for_anime(job["anime_id"]))
+                    probe = dict(job)
+                    self._classify_jobs(job["anime_id"], [probe], files)
+                    if probe.get("history_reason"):
+                        continue
                 updated = self.store.set_status(
                     job["id"], "processing", error="", archive_retries=attempts + 1,
                     allow_from=("failed",),
@@ -1383,6 +1470,10 @@ class OfflineService:
         if not active:
             return live
         for job in active:
+            if job["status"] == "processing":
+                with _ARCHIVE_LOCK:
+                    if self._archive_slot(job["id"]) in _ARCHIVING:
+                        continue
             client = self._task_client(job)
             torrent_hash = str(job.get("torrent_hash") or "")
             if not torrent_hash:
@@ -1560,7 +1651,9 @@ class OfflineService:
         if str((job or {}).get("status") or "") == "ready":
             return
         attempts = int((job or {}).get("archive_retries") or 0)
-        if attempts >= MAX_ARCHIVE_RETRIES:
+        if tasks.archive_blocked(f"归档失败：{error}"):
+            suffix = "（已停止自动重试，处理后可手动重试归档）"
+        elif attempts >= MAX_ARCHIVE_RETRIES:
             suffix = (
                 f"（已自动重试 {MAX_ARCHIVE_RETRIES} 次仍未成功，自动重试已停止："
                 "按上面的提示处理后点「重试归档」）"
@@ -1727,7 +1820,7 @@ class OfflineService:
     @staticmethod
     def _subtitle_language(job: dict[str, Any]) -> str:
         parts = str(job.get("source_ref") or "").split(":")
-        return parts[4] if len(parts) == 5 and parts[0] == "follow" and parts[4] in ("简", "繁") else ""
+        return parts[4] if len(parts) >= 5 and parts[0] == "follow" and parts[4] in ("简", "繁") else ""
 
     def repair_subtitle(self, file_id: int) -> dict[str, Any]:
         """旧订阅只从原任务的唯一视频补字幕，不替换视频、续播记录或已有字幕。"""
@@ -1756,6 +1849,9 @@ class OfflineService:
                 raise OfflineError("原下载目录已变化")
             task = {"save_path": str(folder)}
         sources = self._resolve_files(task, job, str(root))
+        parts = job["source_ref"].split(":")
+        if len(parts) == 6:
+            sources = [f for f in sources if hashlib.sha256(f.name.encode()).hexdigest() == parts[-1]]
         if len(sources) != 1 or not _is_within(sources[0].resolve(), root):
             raise OfflineError("未找到原下载文件，无法补提字幕")
         with tempfile.TemporaryDirectory(prefix=".subtitle-", dir=video.parent) as temp:
@@ -1868,7 +1964,7 @@ class OfflineService:
                 "文件还在下载目录（被移走或改名过就放回原处），再点「重试归档」"
             )
         self._archive_into_library(job, files, paths)
-        if not config.get("seed_after_done"):
+        if not config.get("seed_after_done") and not (len(files) > 1 and tasks.origin(job) == "自动订阅"):
             # 不保留做种时，归档完就清掉原始文件，免得同一集占两份空间。
             try:
                 client.delete([torrent_hash], delete_files=True)
@@ -1895,7 +1991,19 @@ class OfflineService:
         explicit_key = str(job.get("episode_key") or "").strip()
         title_key = ""
         if str(job.get("source_ref") or "").startswith("follow:") and len(files) != 1:
-            raise OfflineError("订阅命中多视频合集，请核对后手动选择单集")
+            subs = self.store.subscriptions(anime_id)
+            sub = next((s for s in subs if s["enabled"]), subs[0] if subs else None)
+            policy = self.store.follow_state(sub["id"]).get("policy", {}) if sub else {}
+            parts = job["source_ref"].split(":")[:5]
+            expected = {int(n) for n in [explicit_key[2:], *parts[3:4]] if n.isdigit()}
+            selected = tasks.episode_variant(files, policy, expected)
+            if not selected:
+                raise OfflineError("订阅命中多视频，无法唯一确认同集版本。请调整追番偏好或手动选择单集")
+            files = [selected]
+            # 补字幕也要使用相同版本，避免后续修改偏好导致时间轴错位。
+            if len(parts) == 4:
+                parts.append("")
+            self.store.update_job(media_id, source_ref=":".join(parts + [hashlib.sha256(selected.name.encode()).hexdigest()]))
         if not explicit_key:
             from_title = media_tools.episode_number(
                 str(job.get("source_title") or job.get("torrent_name") or "")
@@ -2030,26 +2138,19 @@ class OfflineService:
 
         # 正在下载的任务也要进媒体库：否则从动漫库进来只看到「已入库」的番，
         # 刚点完批量下载反而什么都没有，用户会以为没开始。
-        active: dict[int, list[dict[str, Any]]] = {}
-        failed: dict[int, dict[str, Any]] = {}
+        pending: dict[int, list[dict[str, Any]]] = {}
         items: list[dict[str, Any]] = []
         with self.store.db.connect() as db:
-            # 同一份快照统计活动与失败，避免状态刚切换就漏掉或重复计数。
             for row in db.execute(
-                "SELECT anime_id, status, progress, updated_at FROM local_media "
-                "WHERE anime_id > 0 AND status IN ('queued', 'downloading', 'processing', 'failed')"
+                "SELECT id, anime_id, episode_key, status, progress, updated_at, source_kind, source_ref, error "
+                "FROM local_media WHERE anime_id > 0 AND status IN ('queued','downloading','processing','failed')"
             ):
-                anime_id = int(row["anime_id"])
-                if row["status"] == "failed":
-                    group = failed.setdefault(anime_id, {"n": 0, "updated": ""})
-                    group["n"] += 1
-                    group["updated"] = max(group["updated"], str(row["updated_at"] or ""))
-                else:
-                    active.setdefault(anime_id, []).append(dict(row))
+                pending.setdefault(int(row["anime_id"]), []).append(dict(row))
 
-            for anime_id in sorted(set(grouped) | set(active) | set(failed)):
+            for anime_id in sorted(set(grouped) | set(pending)):
                 rows = grouped.get(anime_id, [])
-                jobs = active.get(anime_id, [])
+                attempts = pending.get(anime_id, [])
+                jobs = [j for j in attempts if j["status"] != "failed"]
                 anime = db.execute(
                     "SELECT name, name_cn, image_url, collection_type, episode_count, watched_episodes, episodes"
                     " FROM anime WHERE id = ?",
@@ -2058,7 +2159,9 @@ class OfflineService:
                 info = dict(anime) if anime else {}
                 ordered = sorted(rows, key=lambda row: media_tools.key_sort_value(row.get("episode_key")))
                 playable = [row for row in ordered if Path(str(row.get("file_path") or "")).is_file()]
-                if not playable and not jobs and anime_id not in failed:
+                tasks.classify(attempts, playable, int(info.get("episode_count") or 0))
+                failed = [j for j in attempts if j["status"] == "failed" and not j["history_reason"]]
+                if not playable and not jobs and not failed:
                     continue  # 文件全不在了、也没在下载的番不进媒体库
 
                 # 已看集合：watched_episodes 里混着旧格式（bgm:123），用该番的
@@ -2114,15 +2217,46 @@ class OfflineService:
                     "processing_count": sum(job["status"] == "processing" for job in jobs),
                     "active_progress": progress,
                     # 失败的集数：卡片 meta 行红字提示，别等进了详情才发现
-                    "failed_count": failed.get(anime_id, {}).get("n", 0),
+                    "failed_count": len(failed),
+                    "failed_tasks": sum(not j["episode_key"] for j in failed),
+                    "waiting_count": sum(bool(j["retry_at"]) for j in jobs),
+                    "retry_at": min((j["retry_at"] for j in jobs if j["retry_at"]), default=0),
                     "last_updated": max(
                         [str(row.get("updated_at") or "") for row in rows]
                         + [str(job.get("updated_at") or "") for job in jobs]
-                        + [str(failed.get(anime_id, {}).get("updated") or "")]
+                        + [j["updated_at"] for j in failed] + [""]
                     ),
                 })
         items.sort(key=lambda item: item["last_updated"], reverse=True)
         return {"ok": True, "items": items, "disk": disk}
+
+    def _classify_jobs(self, anime_id, jobs, files):
+        total = int((self.db.get_anime(anime_id) or {}).get("episode_count") or 0)
+        tasks.classify(jobs, [row for row in files if row["exists"]], total)
+        owners = {row.get("media_id") for row in files}
+        for job in jobs:
+            if job["id"] in owners:
+                job["cleanable"] = False
+
+    def clear_history(self, anime_id, ids):
+        """只删用户确认过、仍符合条件的失败行，不调用下载器或删文件。"""
+        if not isinstance(ids, list) or not ids or any(type(i) is not int for i in ids):
+            raise OfflineError("请先选择要整理的历史任务")
+        chosen = set(ids)
+        count = 0
+        with _WEB_JOB_LOCK, _ARCHIVE_LOCK, self.db.transaction():
+            jobs = self.store.jobs_for_anime(anime_id)
+            self._classify_jobs(anime_id, jobs, self._annotate_files(self.store.files_for_anime(anime_id)))
+            with self.db.connect() as db:
+                for job in jobs:
+                    if job["id"] not in chosen or not job.get("cleanable"):
+                        continue
+                    count += db.execute(
+                        "DELETE FROM local_media WHERE id=? AND anime_id=? AND status='failed' "
+                        "AND NOT EXISTS (SELECT 1 FROM local_files WHERE media_id=local_media.id)",
+                        (job["id"], anime_id),
+                    ).rowcount
+        return {"ok": True, "removed": count}
 
     def state(self, anime_id: int, *, refresh: bool = True) -> dict[str, Any]:
         jobs = self.store.jobs_for_anime(int(anime_id))
@@ -2139,6 +2273,7 @@ class OfflineService:
             )
         self.maybe_auto_check()
         files = self._annotate_files(self.store.files_for_anime(int(anime_id)))
+        self._classify_jobs(anime_id, jobs, files)
         # 文件不在了不算「可以播放」：详情页的手势、面板的播放按钮都据此判断，
         # 否则点下去只会拿到 404「本地文件不在了」。
         # 把下载任务的原始种子标题带给前端：播放器标题下能显示「原视频原名」，
@@ -2192,6 +2327,7 @@ class OfflineService:
                     hit = next((entry for entry in fallback if entry[0] == number), None)
                     if hit:
                         title, group = hit[1], hit[2]
+            item["origin"] = linked["origin"] if linked else ""
             item["source_title"] = title
             item["group_name"] = group
         ready = {str(item.get("episode_key")) for item in files if item.get("exists")}
@@ -2702,6 +2838,7 @@ class OfflineService:
             present = {row["episode_key"]: row for row in self.store.files_for_anime(anime_id)
                        if Path(row["file_path"]).is_file()}
             busy = set()
+            blocked = set()
             stalls = progress.setdefault("stalls", {})
             for job in self.store.jobs_for_anime(anime_id):
                 key = job.get("episode_key")
@@ -2734,6 +2871,8 @@ class OfflineService:
                     busy.add(key)
                 elif job["status"] in ("failed", "missing"):
                     failed.add(key)
+                    if tasks.origin(job) == "自动订阅" and tasks.archive_blocked(job.get("error")):
+                        blocked.add(key)
             for number in sorted(releases):
                 key = media_tools.episode_key(number)
                 if key in excluded or (key in present and not policy["upgrade"]):
@@ -2746,6 +2885,9 @@ class OfflineService:
                     continue
                 options = releases[number]
                 avoid = skipped.get(key, []) if policy["fallback"] else []
+                if key in blocked and not (avoid and any(fp.identity(o) not in avoid for o in options)):
+                    decisions.append(f"第 {number} 集需在媒体库处理归档")
+                    continue
                 item = fp.choose(options, policy, sub["group_name"], avoid)
                 previous_id = 0
                 if key in present:

@@ -12,7 +12,7 @@
         document.documentElement.classList.add("quick-native");
       }
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20270102-subtitles" />
+    <link rel="stylesheet" href="/styles.css?v=20270103-queue" />
     <link rel="stylesheet" href="/feelings.css?v=20270101-detail-scroll" />
   </head>
   <body>
@@ -420,6 +420,10 @@
               </div>
             </div>
             <div class="lib-downloads hidden" id="libDownloads"></div>
+            <details class="lib-history hidden" id="libHistory">
+              <summary>历史任务</summary>
+              <div id="libHistoryRows"></div>
+            </details>
             <div class="lib-episodes" id="libEpisodes"></div>
             <div class="lib-bulk hidden" id="libBulkBar">
               <span class="lib-bulk-count" id="libBulkCount">已选 0 集</span>
@@ -1738,6 +1742,10 @@
 
             <h3 class="settings-subsection-title">网站资源下载</h3>
             <label class="offline-field offline-choice">
+              <span><strong>下载失败时尝试其他网站</strong><small>同站换线无效后，最多检索 3 个其他已安装站点。仅匹配同名番剧和明确的正片集号，会向这些站点发送番名。限流时自动等待，最多重试 3 次。</small></span>
+              <input type="checkbox" id="offlineWebFallback" />
+            </label>
+            <label class="offline-field offline-choice">
               <span><strong>同时下载集数</strong><small>批量下载时的并行集数，最多 2 集。网络不稳时可选 1 集。</small></span>
               <select id="offlineParallelEpisodes" data-numeric="1"><option value="1">1 集</option><option value="2">2 集</option></select>
             </label>
@@ -2426,10 +2434,10 @@
     <script src="/modules/jump-history.js?v=20261119-journal-tools" defer></script>
     <script src="/modules/danmaku.js?v=20261218-dm-sources" defer></script>
     <script src="/modules/pgs.js?v=20270102-subtitles" defer></script>
-    <script src="/modules/offline.js?v=20270102-subtitles" defer></script>
+    <script src="/modules/offline.js?v=20270103-queue" defer></script>
     <script src="/modules/scenes.js?v=20270101-review" defer></script>
     <script src="/modules/online-playback.js?v=20261222-scenes" defer></script>
-    <script src="/modules/library-view.js?v=20270102-subtitles" defer></script>
+    <script src="/modules/library-view.js?v=20270103-queue" defer></script>
     <script src="/app.js?v=20261212-perf1" defer></script>
   </body>
 </html>

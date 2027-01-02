@@ -42,6 +42,7 @@ DEFAULTS: dict[str, Any] = {
     "playback_hosts": "",
     # 网站资源下载的并发：一次批量同时下几集（1 = 串行，最稳）、
     # 单集内同时抓几个分片。都只影响「网站资源」，qB 任务不受影响。
+    "web_fallback": False,
     "parallel_episodes": 1,
     "segment_workers": 4,
     "font_dir": "",
@@ -51,7 +52,7 @@ DEFAULTS: dict[str, Any] = {
     "low_space_gb": 20,
 }
 
-_BOOLS = ("seed_after_done", "auto_follow")
+_BOOLS = ("seed_after_done", "auto_follow", "web_fallback")
 _INTS = {
     "follow_retries": (0, 5),
     "qb_port": (1, 65535),

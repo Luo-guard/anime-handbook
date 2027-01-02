@@ -373,6 +373,10 @@ async function openLibraryDetail(animeId, name) {
   $("#libDetailMeta").textContent = "加载中…";
   $("#libDetailHint").textContent = "";
   renderLibDownloads([], []);
+  if ($("#libHistory")) {
+    $("#libHistory").open = false;
+    $("#libHistory").classList.add("hidden");
+  }
   $("#libRetryFailed")?.classList.add("hidden");
   $("#libEpisodes").innerHTML = "";
   $("#libSourceChips").classList.add("hidden");
@@ -414,11 +418,56 @@ function libJobSummary(active, failed) {
   const counts = new Map();
   for (const job of active) {
     const paused = job.live?.paused ?? /^(paused|stopped)/i.test(job.live?.state || "");
-    const label = job.status === "queued" ? "排队中" : job.status === "processing" ? "整理中" : paused ? "已暂停" : "下载中";
-    counts.set(label, (counts.get(label) || 0) + 1);
+    const label = job.retry_at ? "等待重试" : job.status === "queued" ? "排队中" : job.status === "processing" ? "整理中" : paused ? "已暂停" : "下载中";
+    const unit = job.episode_key ? "集" : "个任务";
+    const suffix = unit + label;
+    counts.set(suffix, (counts.get(suffix) || 0) + 1);
   }
-  if (failed.length) counts.set("失败", failed.length);
-  return Array.from(counts, ([label, count]) => `${count} 集${label}`);
+  const bits = Array.from(counts, ([suffix, count]) => `${count} ${suffix}`);
+  const tasks = failed.filter(j => !j.episode_key).length;
+  if (failed.length > tasks) bits.push(`${failed.length - tasks} 集失败`);
+  if (tasks) bits.push(`${tasks} 个任务失败`);
+  return bits;
+}
+
+function libJobTitle(job) {
+  const label = job.episode_key ? episodeLabelOf(job.episode_key) : job.source_title || job.torrent_name || "下载任务";
+  return `<b>${escapeHtml(label)}</b> <small class="lib-job-origin">${escapeHtml([job.origin, job.group_name].filter(Boolean).join(" · "))}</small>`;
+}
+
+function renderLibHistory() {
+  const panel = $("#libHistory");
+  if (!panel) return;
+  const rows = librarySidebar.jobs.filter(j => j.history_reason || j.cleanable);
+  const count = rows.filter(j => j.cleanable).length;
+  panel.classList.toggle("hidden", !rows.length);
+  if (!rows.length) {
+    $("#libHistoryRows").innerHTML = "";
+    panel.lastRender = "";
+    panel.open = false;
+    return;
+  }
+  panel.querySelector("summary").textContent = `历史与失效任务 · ${rows.length} 项`;
+  const html = rows.map(j => `<div class="lib-history-item">
+    <div>${libJobTitle(j)}</div><small>${escapeHtml(j.history_reason || "下载器中已找不到任务")} · ${escapeHtml(j.error || "")}</small>
+    ${j.history_reason === "同集其他尝试" && (j.retryable || j.retry_archive || j.error?.startsWith("归档失败")) ? `<button class="pc-btn pc-text" data-lib-retry="${j.id}">重试此来源</button>` : ""}
+  </div>`).join("") + (count ? `<button class="pc-btn pc-text" data-clear-history>清理已替代和失效记录（${count}）</button>` : "");
+  if (panel.lastRender !== html) {
+    $("#libHistoryRows").innerHTML = html;
+    panel.lastRender = html;
+  }
+}
+
+async function clearLibHistory() {
+  const detail = librarySidebar.detail;
+  const ids = librarySidebar.jobs.filter(j => j.cleanable).map(j => j.id);
+  if (!detail || !ids.length || !window.confirm(`清理本番的 ${ids.length} 条已替代或失效的任务记录？保留视频、下载文件、观看进度和下载器任务。`)) return;
+  try {
+    const data = await api("/api/offline/clear-history", {method:"POST", body:JSON.stringify({anime_id:detail.animeId, ids})});
+    toast(`已清理 ${data.removed} 条记录`);
+    if (detail === librarySidebar.detail) await refreshLibraryDetail();
+    await loadLibrarySidebar(true);
+  } catch (error) { toast(error.message, "error"); }
 }
 
 function renderLibDownloads(active, failed = []) {
@@ -462,9 +511,9 @@ function libDownloadRow(job) {
   return `<div class="lib-download-row">
       <span class="lib-download-badge" data-state="${badge}" style="--p:${percent}"></span>
       <div class="lib-download-main">
-        <b>${escapeHtml(episodeLabelOf(job.episode_key))}</b>
-        <small>${escapeHtml([state, ...detail].filter(Boolean).join(" · "))}</small>
-        <div class="library-bar"><i style="width:${percent}%"></i></div>
+        ${libJobTitle(job)}
+        <small>${job.retry_at ? "站点限流 · " + retryClock(job.retry_at) : escapeHtml([state, ...detail].filter(Boolean).join(" · "))}</small>
+        ${job.retry_at ? "" : `<div class="library-bar"><i style="width:${percent}%"></i></div>`}
       </div>
       <div class="lib-download-actions">
         ${job.source_kind === "builtin" && canPause && !paused && /\.(mp4|webm|m4v)$/i.test(job.torrent_name) ? `<button class="pc-btn pc-text" data-stream-job="${job.id}">试播</button>` : ""}
@@ -484,7 +533,7 @@ function libFailedRow(job) {
   return `<div class="lib-download-row is-failed">
       <span class="lib-download-badge" data-state="failed"></span>
       <div class="lib-download-main">
-        <b>${escapeHtml(job.episode_key ? episodeLabelOf(job.episode_key) : job.source_title || job.torrent_name || "下载任务")}</b>
+        ${libJobTitle(job)}
         <small class="lib-download-error">${escapeHtml(reason)}</small>
         ${hint ? `<small>${escapeHtml(hint)}</small>` : ""}
       </div>
@@ -648,7 +697,8 @@ function renderLibraryDetail() {
   if (multiple) metaParts.push(`${groups.length} 个来源`);
   meta.textContent = metaParts.join(" · ");
   const active = libActiveJobs(librarySidebar.jobs);
-  const failed = (librarySidebar.jobs || []).filter((job) => String(job.status || "") === "failed");
+  const failed = (librarySidebar.jobs || []).filter(job => job.status === "failed" && !job.history_reason);
+  renderLibHistory();
   const retryButton = $("#libRetryFailed");
   if (retryButton) {
     const retryable = failed.filter(job => job.source_kind === "web" && job.retryable && !job.retry_archive);
@@ -672,7 +722,7 @@ function renderLibraryDetail() {
         const resume = Number(file.resume_ms) || 0;
         const minutes = Math.floor(resume / 60000);
         const seconds = String(Math.floor((resume % 60000) / 1000)).padStart(2, "0");
-        const bits = [group || "来源未知", libBytes(file.file_size)];
+        const bits = [file.origin, group, libBytes(file.file_size)].filter(Boolean);
         if (file.subtitle_path && file.has_subtitle !== false) {
           bits.push(/\.sup$/i.test(file.subtitle_path) ? "PGS 图形字幕" : "文本字幕");
         } else if (file.subtitle_path) bits.push("字幕文件丢失");
@@ -870,6 +920,11 @@ function openFollowOptions(sub, episodes) {
           <label>最长等待时间（小时）<input type="number" name="wait" min="0" max="72" required value="${Number(p.wait || 0)}"></label>
         </div>
         <small class="follow-wait-note" aria-live="polite"></small>
+        <div class="follow-fields">
+          ${select("version","同集多个版本时入库",[["tv","TV 放送版"],["uncut","无修 / 解除版"],["custom","指定版本标记"],["ask","暂停，手动确认"]])}
+          <label hidden>文件名中的版本标记<input name="version_tag" maxlength="32" placeholder="例如 导演剪辑版" value="${escapeHtml(p.version_tag || "")}"></label>
+        </div>
+        <small>仅用于同一份种子中的同集多版本。保留原文件，不能唯一匹配时暂停归档。更改偏好后可重试归档。</small>
         ${toggle("cross")}
       </section>
       <section hidden>${["fallback","adaptive","probe","notify","server","upgrade"].map(toggle).join("")}</section>
@@ -895,14 +950,18 @@ function openFollowOptions(sub, episodes) {
   }
   tabs.forEach((tab,i) => { tab.onclick = () => switchGroup(i); });
   form.addEventListener("invalid", event => switchGroup(sections.indexOf(event.target.closest("section"))), true);
-  const {wait,engine} = form.elements;
+  const {wait,engine,version,version_tag} = form.elements;
   function updateNotes() {
+    const custom = version.value === "custom";
+    version_tag.closest("label").hidden = !custom;
+    version_tag.disabled = !custom;
+    version_tag.required = custom;
     form.querySelector(".follow-engine-note").hidden = engine.value !== "builtin";
     form.querySelector(".follow-wait-note").textContent = !wait.validity.valid ? "请输入 0 到 72 之间的整数。" :
       Number(wait.value) ? `首次发现该集后，优选版本一到就下载。等满 ${Number(wait.value)} 小时后，从现有资源中选择。` :
         "填 0 表示发现资源就选种。想等更合适的版本，可设置最多 72 小时。";
   }
-  wait.oninput = engine.onchange = updateNotes;
+  wait.oninput = engine.onchange = version.onchange = updateNotes;
   updateNotes();
   form.onsubmit = async event => {
     event.preventDefault();
@@ -1709,6 +1768,11 @@ function initLibraryView() {
     renderLibraryDetail();
   });
   $("#libSelectToggle")?.addEventListener("click", () => libToggleSelecting(!librarySidebar.selecting));
+  $("#libHistory")?.addEventListener("click", event => {
+    if (event.target.closest("[data-clear-history]")) clearLibHistory();
+    const retry = event.target.closest("[data-lib-retry]");
+    if (retry) libRetryJob(retry.dataset.libRetry);
+  });
   $("#libRetryFailed")?.addEventListener("click", () => libRetryJob());
   $("#libBulkCancel")?.addEventListener("click", () => libToggleSelecting(false));
   $("#libBulkAll")?.addEventListener("click", () => {

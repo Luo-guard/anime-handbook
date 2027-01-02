@@ -361,6 +361,27 @@ function renderLibrary() {
   }
 }
 
+// 由后台心跳调度重试，页面只负责显示剩余时间。
+if (window.customElements && !customElements.get("offline-retry-time")) customElements.define("offline-retry-time", class extends HTMLElement {
+  connectedCallback() {
+    const tick = () => {
+      const t = Math.ceil(Number(this.dataset.until) - Date.now() / 1000);
+      this.textContent = t > 0 ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")} 后重试` : "等待调度";
+      if (t > 0) this.timer = setTimeout(tick, 1000);
+    };
+    tick();
+  }
+  disconnectedCallback() { clearTimeout(this.timer); }
+});
+
+function retryClock(until) {
+  return `<offline-retry-time data-until="${Number(until)}"></offline-retry-time>`;
+}
+
+function failureSummary(episodes, tasks) {
+  return [episodes && `${episodes} 集失败`, tasks && `${tasks} 个任务失败`].filter(Boolean).join(" · ");
+}
+
 function libraryCard(item) {
   const total = Math.max(item.episode_count || 0, item.file_count, 1);
   const downloadPct = Math.min(100, Math.round((item.file_count / total) * 100));
@@ -374,9 +395,12 @@ function libraryCard(item) {
   const processing = Number(item.processing_count || 0);
   const running = activeCount - queued - processing;
   if (running > 0) downloadBits.push(`正在下载 ${running} 集`);
-  if (queued) downloadBits.push(`${queued} 集排队中`);
-  if (processing) downloadBits.push(`${processing} 集整理中`);
-  if (failedCount) downloadBits.push(`<span class="library-failed" title="有 ${failedCount} 集下载失败，点开详情可以重试">${failedCount} 集失败</span>`);
+  const waiting = Number(item.waiting_count || 0);
+  if (queued > waiting) downloadBits.push(`${queued - waiting} 集排队中`);
+  if (waiting) downloadBits.push(`${waiting} 集限流 · ${retryClock(item.retry_at)}`);
+  if (processing) downloadBits.push(`${processing} 个任务整理中`);
+  const failedTasks = Number(item.failed_tasks || 0);
+  if (failedCount) downloadBits.push(`<span class="library-failed" title="点开详情查看原因和处理方式">${failureSummary(failedCount - failedTasks, failedTasks)}</span>`);
   const size = item.size_bytes
     ? (item.size_bytes >= (1 << 30)
       ? `${(item.size_bytes / (1 << 30)).toFixed(1)} GB`
@@ -392,7 +416,7 @@ function libraryCard(item) {
       <div class="library-cover">
         <img src="/api/covers/${item.anime_id}" loading="lazy" alt="" onerror="this.style.visibility='hidden'" />
         ${category ? `<span class="library-badge">${escapeHtml(category.name)}</span>` : ""}
-        ${activeCount ? `<span class="library-size library-downloading">${running ? `下载中 ${activePct}%` : processing ? "整理中" : "排队中"}</span>` : failedCount && !item.file_count ? `<span class="library-size">下载失败</span>` : `<span class="library-size">${escapeHtml(size)}</span>`}
+        ${activeCount ? `<span class="library-size library-downloading">${running ? `下载中 ${activePct}%` : processing ? "整理中" : waiting ? "等待重试" : "排队中"}</span>` : failedCount && !item.file_count ? `<span class="library-size">下载失败</span>` : `<span class="library-size">${escapeHtml(size)}</span>`}
         ${item.continue_file_id ? `<button type="button" class="library-play-fab" data-continue="${item.continue_file_id}" data-anime="${item.anime_id}" title="继续播放" aria-label="继续播放"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg></button>` : ""}
       </div>
       <div class="library-body">
@@ -478,7 +502,7 @@ function renderOfflineLocal() {
   const playable = files.filter((file) => file.exists !== false);
   const gone = files.filter((file) => file.exists === false);
   const active = jobs.filter((job) => ["queued", "downloading", "processing"].includes(job.status));
-  const failed = jobs.filter((job) => job.status === "failed");
+  const failed = jobs.filter((job) => job.status === "failed" && !job.history_reason);
   $("#offlineLocalCount").textContent = playable.length ? String(playable.length) : "";
   const blocks = [];
   if (playable.length) {
@@ -492,7 +516,7 @@ function renderOfflineLocal() {
           <article class="offline-row" data-file="${file.id}">
             <div class="offline-row-main">
               <p class="offline-row-title">${escapeHtml(label)}</p>
-              <p class="offline-row-meta"><span class="offline-size">${escapeHtml(size)}</span><span class="offline-date">${escapeHtml(progress)}</span>${file.has_subtitle ? '<span class="offline-tag">字幕</span>' : ""}</p>
+              <p class="offline-row-meta">${file.origin ? `<span>${escapeHtml(file.origin)}</span>` : ""}<span class="offline-size">${escapeHtml(size)}</span><span class="offline-date">${escapeHtml(progress)}</span>${file.has_subtitle ? '<span class="offline-tag">字幕</span>' : ""}</p>
             </div>
             <div class="offline-row-actions">
               <button type="button" class="offline-play" data-file="${file.id}">播放</button>
@@ -544,7 +568,9 @@ function renderOfflineLocal() {
             <div class="offline-row-main">
               <p class="offline-row-title" title="${escapeHtml(job.source_title || job.torrent_name)}">${escapeHtml(job.torrent_name || job.source_title || "未命名任务")}</p>
               <div class="offline-bar"><span style="width:${percent}%"></span></div>
-              <p class="offline-row-meta"><span class="offline-tag">${escapeHtml(label)}</span>${pausedDetail ? `<span>${escapeHtml(pausedDetail)}</span>` : ""}${job.error ? `<span class="offline-error">${escapeHtml(job.error)}</span>` : ""}</p>
+              <p class="offline-row-meta"><span class="offline-tag">${job.retry_at ? retryClock(job.retry_at) : escapeHtml(label)}</span>
+                <span>${escapeHtml([job.origin, job.group_name, pausedDetail].filter(Boolean).join(" · "))}</span>
+                ${job.error ? `<span class="offline-error">${escapeHtml(job.error)}</span>` : ""}</p>
             </div>
             <div class="offline-row-actions">
               ${canPause ? `<button type="button" class="offline-play" data-task="${job.id}" data-action="${paused ? "resume" : "pause"}">${paused ? "继续" : "暂停"}</button>` : ""}
@@ -565,7 +591,7 @@ function renderOfflineLocal() {
         // 否则用户会以为是去整理一个已经下好的文件。
         const isWeb = String(job.source_kind || "") === "web";
         // 提示要能指导下一步：还在自动重试就说明会自己再试，到顶了就说要人处理什么。
-        const hint = stopped
+        const hint = job.archive_blocked ? "处理原因后可手动重试归档" : stopped
           ? "自动重试已用完：按上面的原因处理后点「重试归档」"
           : attempts
             ? `还会自动再试（已用 ${attempts}/${limit} 次）；也可以现在点「重试归档」`
@@ -576,7 +602,7 @@ function renderOfflineLocal() {
         const actionLabel = canRetryWeb ? "重试下载" : "重试归档";
         // 老任务没有片源信息：内存里也没有可续的线程，重试只会弹「地址已失效」，
         // 所以不给按钮，只留一句能照做的说明。
-        const deadEnd = isWeb && !job.retry_archive && !canRetryWeb;
+        const deadEnd = isWeb ? !job.retry_archive && !canRetryWeb : !String(job.error || "").startsWith("归档失败");
         const actionHint = isWeb && !job.retry_archive
           ? (canRetryWeb ? "用记录下来的片源信息重新解析并下载这一集" : "地址失效就回播放器重新点「下载」")
           : hint;
@@ -585,8 +611,8 @@ function renderOfflineLocal() {
           ${taskBadge("failed")}
           <div class="offline-row-main">
             <p class="offline-row-title" title="${escapeHtml(job.source_title || job.torrent_name)}">${escapeHtml(job.torrent_name || job.source_title || "未命名任务")}</p>
-            <p class="offline-row-meta"><span class="offline-error">${escapeHtml(job.error || "未知原因")}</span></p>
-            <p class="offline-row-hint">${escapeHtml(deadEnd ? "回到播放器重新播放这一集，再点「下载」；已入库的集会跳过" : `${actionHint}｜已入库的集会跳过，只补缺的`)}</p>
+            <p class="offline-row-meta"><span class="offline-error">${escapeHtml([job.origin, job.group_name, job.error || "未知原因"].filter(Boolean).join(" · "))}</span></p>
+            <p class="offline-row-hint">${escapeHtml(deadEnd ? (isWeb ? "回到播放器重新选择片源" : "请检查下载器中的任务或重新选种") : `${actionHint}｜已入库的集会跳过，只补缺的`)}</p>
           </div>
           <div class="offline-row-actions">
             ${deadEnd ? "" : `<button type="button" class="offline-play" data-retry="${job.id}" data-retry-kind="${canRetryWeb ? "web" : "archive"}" title="${escapeHtml(actionHint)}">${actionLabel}</button>`}
@@ -895,7 +921,7 @@ function offlinePollDelay() {
     if (["queued", "downloading", "processing"].includes(job.status)) return true;
     // 归档失败但自动重试还没到上限的任务仍会自己恢复，值得按快节奏盯着。
     return (
-      job.status === "failed" &&
+      job.status === "failed" && !job.archive_blocked && !job.history_reason &&
       String(job.error || "").startsWith("归档失败") &&
       Number(job.archive_retries || 0) < limit
     );
@@ -2271,6 +2297,7 @@ const OFFLINE_EDIT_FIELDS = {
   follow_mode: ["offlineFollowMode", "new"],
   follow_retries: ["offlineFollowRetries", 3],
   // 网站资源下载的并发（设置 › 媒体库）：和目录一起走「保存媒体库设置」。
+  web_fallback: ["offlineWebFallback", false],
   parallel_episodes: ["offlineParallelEpisodes", 1],
   segment_workers: ["offlineSegmentWorkers", 4],
   media_root: ["offlineMediaRoot", ""],

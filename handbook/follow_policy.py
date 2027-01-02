@@ -13,6 +13,7 @@ OPTIONS = {
     "quality": ("", "1080", "720", "2160"),
     "language": ("", "简", "繁"),
     "engine": ("qb", "builtin"),
+    "version": ("tv", "uncut", "custom", "ask"),
     "mode": ("", "new", "latest", "season"),
 }
 FLAGS = ("cross", "adaptive", "fallback", "upgrade", "notify", "probe", "server")
@@ -36,6 +37,11 @@ def normalize(raw):
         result[flag] = raw.get(flag) is True
     result["wait"] = max(0, min(72, int(raw.get("wait", 0))))
     result["groups"] = str(raw.get("groups", ""))[:300].strip()
+    if result["version"] == "custom":
+        tag = str(raw.get("version_tag") or "").strip()
+        if not 1 <= len(tag) <= 32 or not any(c.isalpha() for c in tag):
+            raise ValueError("请填写文件名中的版本标记，不能只填数字")
+        result["version_tag"] = tag
     feeds = list(dict.fromkeys(str(raw.get("feeds", "")).split()))
     if len(feeds) > 5:
         raise ValueError("最多添加 5 个 RSS 地址")

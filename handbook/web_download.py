@@ -109,6 +109,14 @@ def _open(url: str, headers: dict[str, str] | None = None, *, timeout: float = T
                 path += "?" + quote(parts.query, safe="/?%:@!$&'()*+,;=-._~")
             conn.request(method, path, headers=current_headers)
             response = conn.getresponse()
+            if response.status == 429:
+                from email.utils import parsedate_to_datetime
+                retry = (response.getheader("Retry-After") or "").strip()
+                try:
+                    wait = int(retry) if retry.isdigit() else math.ceil(parsedate_to_datetime(retry).timestamp() - time.time())
+                except (ValueError, TypeError, OverflowError, OSError):
+                    wait = 60
+                raise WebDownloadError(f"片源返回 HTTP 429，请约 {max(1, wait)} 秒后再试")
             location = response.getheader("Location")
             if response.status in {301, 302, 303, 307, 308} and location:
                 target = urljoin(target, location)
@@ -629,7 +637,11 @@ class WebTask:
                         self.done += 1
                 except WebDownloadError as error:
                     with lock:
-                        failures.append(str(error))
+                        if "HTTP 429" in str(error):
+                            failures.insert(0, str(error))
+                            queue.clear()
+                        else:
+                            failures.append(str(error))
 
         threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(self._segment_workers, len(pending)))]
         for thread in threads:
@@ -681,6 +693,8 @@ class WebTask:
                 self._progress(added=-size)
                 last = str(error)
                 temporary.unlink(missing_ok=True)
+                if "HTTP 429" in last:
+                    break
                 if attempt + 1 < SEGMENT_RETRIES:
                     time.sleep(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)])
         raise WebDownloadError(last or "分片下载失败")
