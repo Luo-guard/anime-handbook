@@ -95,7 +95,7 @@ def connect_public(host, port, timeout=TIMEOUT):
 
 
 def _system_proxy(host, port):
-    """Only delegate rule HTTPS to an explicitly configured local HTTP tunnel."""
+    """Only use an explicitly configured local HTTP tunnel for eligible HTTPS requests."""
     if port != 443 or ":" in host or not host.isascii():
         return None
     try:
@@ -136,11 +136,11 @@ def _tunnel(host, port, proxy, *, browser=False):
         return None
 
 
-def _connection(url, port, rule_request):
+def _connection(url, port, rule_request, *, prefer_system_proxy=False):
     host = url.hostname
     https = url.scheme == "https"
-    proxy = _system_proxy(host, port) if rule_request and https else None
-    if proxy and _prefer_proxy(host, proxy):
+    proxy = _system_proxy(host, port) if (rule_request or prefer_system_proxy) and https else None
+    if proxy and (prefer_system_proxy or _prefer_proxy(host, proxy)):
         tunnel = _tunnel(host, port, proxy)
         if tunnel:
             return tunnel
@@ -190,7 +190,8 @@ def _browser_connection(host, port, rule_host):
 
 
 @contextmanager
-def request_public(value, *, method="GET", headers=None, body=None, follow=True, rule_request=False):
+def request_public(value, *, method="GET", headers=None, body=None, follow=True, rule_request=False,
+                   prefer_system_proxy=False):
     headers = dict(headers or {})
     for _ in range(6):
         url, port = public_url(value)
@@ -200,7 +201,7 @@ def request_public(value, *, method="GET", headers=None, body=None, follow=True,
             if url.query:
                 path += "?" + quote(url.query, safe="/?%:@!$&'()*+,;=-._~")
             try:
-                conn = _connection(url, port, rule_request)
+                conn = _connection(url, port, rule_request, prefer_system_proxy=prefer_system_proxy)
                 conn.request(method, path, body=body, headers=headers)
                 response = conn.getresponse()
             except ssl.SSLCertVerificationError:
@@ -216,6 +217,7 @@ def request_public(value, *, method="GET", headers=None, body=None, follow=True,
             new_url, _ = public_url(destination)
             if new_url.netloc != url.netloc or new_url.scheme != url.scheme:
                 rule_request = False
+                prefer_system_proxy = False
                 headers = {key: val for key, val in headers.items()
                            if key.lower() in {"accept", "accept-encoding", "user-agent", "range", "referer", "origin"}}
                 if body is not None:

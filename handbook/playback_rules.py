@@ -486,6 +486,22 @@ def _link(base, node):
     return _link_info(base, node)[0]
 
 
+def _age_search_names(row):
+    """AGE 把原名、别名放在每条搜索结果内，展示标题有时会额外带「新」字。"""
+    names = {}
+    for label in _xpath(row, '//div[@class="video_detail_info"]/span', relative=True):
+        key = _node_text(label).rstrip("：:")
+        value = _text(label.tail)
+        if not value:
+            continue
+        if key == "原版名称":
+            names["original"] = value
+        elif key == "其他名称":
+            # 保留番名中的斜杠和顿号，避免把「乱马1/2」之类的标题拆开。
+            names["aliases"] = [s.strip() for s in re.split(r"[；;]", value) if s.strip()]
+    return names
+
+
 def search(rule_id, rule, title):
     """按番名搜索。
 
@@ -533,6 +549,8 @@ def search(rule_id, rule, title):
             if not name:
                 continue
             item = {"id": target, "title": name, "playable": bool(target)}
+            if rule_id == "age":
+                item.update(_age_search_names(row))
             if not target:
                 item["reason"] = reason
             items.append(item)
@@ -707,7 +725,7 @@ def _discover_hosts(rule_id, rule):
     return found
 
 
-def _html_roads(rule, provider, rule_id=""):
+def _html_roads(rule, provider, rule_id="", meta=None):
     url, _ = public_url(provider)
     # Previously saved providers can still contain an old HTTP detail link.
     provider, _ = _link_info(rule["baseURL"], provider)
@@ -724,6 +742,9 @@ def _html_roads(rule, provider, rule_id=""):
     _remember_host(rule_id, provider)
     page, base = _page(rule, provider)
     _remember_host(rule_id, base)
+    if rule_id == "age" and meta is not None:
+        # 从已存的播放链接进入时没有搜索结果可提供标题。
+        meta["title"] = _node_text(next(iter(_xpath(page, '//h2[@class="video_detail_title"]')), ""))
     for road in _xpath(page, rule["chapterRoads"])[:30]:
         pairs = []
         for row in _xpath(road, rule["chapterResult"], relative=True)[:2000]:
@@ -741,7 +762,8 @@ def catalogue(rule_id, rule, provider):
     if cached and time.monotonic() < expiry:
         return cached
     meta: dict[str, Any] = {}
-    roads = _api_roads(rule, provider, meta) if rule.get("chapterMode") == "api" else _html_roads(rule, provider, rule_id)
+    roads = (_api_roads(rule, provider, meta) if rule.get("chapterMode") == "api"
+             else _html_roads(rule, provider, rule_id, meta))
     sources = []
     for index, road in enumerate(roads, 1):
         name, pairs = road[0], road[1]
@@ -900,7 +922,11 @@ def play(rule_id, rule, provider, source_id, episode_id):
         return playback_stream.issue(media, kind, headers, expires=expires)
     if kind := playback_stream.media_format(url):
         return playback_stream.issue(url, kind, headers)
-    return playback_stream.issue(*playback_stream.resolve_in_browser(url, rule))
+    media, kind, browser_headers = playback_stream.resolve_in_browser(url, rule)
+    # AGE 的直链有时能连通但带宽不足，按浏览器已配置的本机代理读取视频分段。
+    if rule_id == "age" and kind == "file":
+        return playback_stream.issue(media, kind, browser_headers, prefer_system_proxy=True)
+    return playback_stream.issue(media, kind, browser_headers)
 
 
 def serve(handler, path, query):

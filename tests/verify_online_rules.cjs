@@ -222,7 +222,10 @@ async function verify() {
       peak = Math.max(peak, ++concurrent);
       await new Promise(resolve => setTimeout(resolve, id === "c" ? 140 : 30));
       concurrent--;
-      await route.fulfill({json:{items:[{id:"series", title:"Example anime"}]}});
+      // 站点标题多一个「新」字，只有别名精确匹配。
+      await route.fulfill({json:{items:[
+        {id:"series", title:"新 Example anime", aliases:["Example anime"]},
+      ]}});
     });
     await page.route("**/api/playback/catalogue*", route => {
       openings.push(new URL(route.request().url()).searchParams.get("rule"));
@@ -302,6 +305,16 @@ async function verify() {
     await waitResults(2);
     await page.waitForFunction(() => !document.querySelector("#onlineRuleStatus").textContent.includes("正在检索"));
     assert.deepEqual(openings,["c"]);
+    // 两季同时命中同一别名时，保留选择权，不直接播放第一条。
+    await change("sourceScope","first");
+    openings.length = 0;
+    await page.route("**/api/playback/search*", route => route.fulfill({json:{items:[
+      {id:"s2", title:"Example anime 第二季", aliases:["Example anime"]},
+      {id:"s3", title:"Example anime 第三季", aliases:["Example anime"]},
+    ]}}),{times:1});
+    await open();
+    await waitResults(2);
+    assert.deepEqual(openings,[]);
     await change("sourceScope","all");
     await page.route("**/api/playback/catalogue?*", route => {
       const rule = new URL(route.request().url()).searchParams.get("rule");
@@ -316,6 +329,29 @@ async function verify() {
     assert.equal(params.get("episode"),episode.id);
     await page.waitForFunction(() => document.querySelector("#pcPlaybackMessage").textContent === "Fixture stream unavailable");
     assert.deepEqual(openings,["c"]);
+    await page.evaluate(() => closeOfflinePlayer({reopenPicker:false}));
+    await page.route("**/api/playback/rules*", route => route.fulfill({json:{items:[
+      {id:"age", name:"AGE", host:"www.agedm.io", installed:true},
+    ]}}));
+    await page.evaluate(() => window.onlinePlayback.loadRuleCatalogue());
+    const ageBase = "https://www.agedm.io";
+    const ageDetail = ageBase + "/detail/123";
+    const lines = [1,2].map(id => ({ id, name:"线路"+id, episodes:[
+      {id:"episode-1", number:"1", url:ageBase + "/play/123/"+id+"/1"},
+      {id:"episode-5", number:"5", url:ageBase + "/play/123/"+id+"/5"},
+    ]}));
+    await page.route("**/api/playback/catalogue?*", route => {
+      assert.equal(new URL(route.request().url()).searchParams.get("anime"),ageDetail);
+      return route.fulfill({json:{id:ageDetail, rule:"age", ruleName:"AGE", sources:lines}});
+    });
+    assert.equal(await page.evaluate(() => isOnlinePlaybackLink("https://www.agedm.io.example.org/play/123/1/5")),false);
+    await page.evaluate(url => onlinePlayback.open(url),ageBase + "/play/123/9/5");
+    assert.equal(await page.evaluate(() => onlinePlayback.current),null,"missing line must not start episode one");
+    const fromLink = page.waitForRequest("**/api/playback/play?*");
+    await page.evaluate(url => onlinePlayback.open(url),ageBase + "/play/123/2/5?from=share");
+    const chosen = new URL((await fromLink).url()).searchParams;
+    assert.equal(chosen.get("source"),"2");
+    assert.equal(chosen.get("episode"),"episode-5");
     assert.deepEqual(pageErrors, []);
     console.log("Online rules: explicit download, line fallback, rule switching and removal.");
   } finally {

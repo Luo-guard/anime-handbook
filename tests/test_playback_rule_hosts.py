@@ -29,6 +29,29 @@ class RuleHostTest(unittest.TestCase):
     def test_configured_hosts_are_read_from_the_rule(self):
         self.assertEqual(playback_rules._configured_hosts(RULE), {"www.baimaodm.com"})
 
+    def test_age_search_keeps_names_scoped_to_one_season(self):
+        from lxml import html
+
+        rule = dict(RULE, searchList="//article", searchName="//a", searchResult="//a")
+        page = html.fromstring("""
+            <main>
+              <article><a href="/detail/123">新 乱马1/2 第3期</a>
+                <div class="video_detail_info"><span>原版名称：</span>らんま1/2 第3期</div>
+                <div class="video_detail_info"><span>其他名称：</span>乱马1/2 第三季</div>
+              </article>
+              <article><a href="/detail/456">乱马1/2 第二季</a>
+                <div class="video_detail_info"><span>剧情简介：</span>乱马1/2 第三季</div>
+              </article>
+            </main>""")
+        with patch.object(playback_rules, "_page", return_value=(page, "https://www.agedm.io/search")):
+            first, second = playback_rules.search("age", rule, "乱马1/2 第三季")["items"]
+            other = playback_rules.search("other", rule, "乱马1/2 第三季")["items"]
+        self.assertEqual(first["original"], "らんま1/2 第3期")
+        self.assertEqual(first["aliases"], ["乱马1/2 第三季"])
+        self.assertNotIn("aliases", second)
+        self.assertNotIn("original", second)
+        self.assertNotIn("aliases", other[0])
+
     def test_search_landing_host_is_remembered(self):
         playback_rules._remember_host("baimao", "https://www.bmddm.com/s_all?ex=1&kw=x")
         self.assertIn("www.bmddm.com", playback_rules._rule_hosts("baimao", RULE))

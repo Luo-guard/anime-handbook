@@ -51,6 +51,34 @@ class RuleTransportTest(unittest.TestCase):
             bypass.return_value = True
             self.assertIsNone(network._system_proxy("example.org", 443))
 
+    def test_media_proxy_preference_is_local_to_age_files(self):
+        page = "https://example.org/play/123/1/5"
+        catalogue = {"sources": [{"id": 1, "episodes": [{"id": "five", "url": page}]}]}
+        streams = rules.playback_stream
+        with patch.object(rules, "catalogue", return_value=catalogue), \
+                patch.object(streams, "resolve_in_browser") as resolve, \
+                patch.object(streams, "_PLAYBACKS", {}):
+            for rule, kind, expected in [("age", "file", True), ("age", "hls", False), ("other", "file", False)]:
+                resolve.return_value = ("https://cdn.example.org/video", kind, {})
+                result = rules.play(rule, {"baseURL": "https://example.org/"}, "123", "1", "five")
+                ticket = streams.lookup(result["url"].split("/")[-2])
+                self.assertEqual(ticket.prefer_system_proxy, expected)
+
+    def test_media_range_prefers_local_proxy_and_drops_preference_on_redirect(self):
+        first, final = MagicMock(), MagicMock()
+        first.getresponse.return_value.status = 302
+        first.getresponse.return_value.getheader.return_value = "https://other.org/file"
+        final.getresponse.return_value.status = 206
+        with patch.object(network, "_system_proxy", return_value=("127.0.0.1", 8888)) as lookup, \
+                patch.object(network, "_tunnel", return_value=first) as tunnel, \
+                patch.object(network, "HTTPSConnection", return_value=final):
+            with network.request_public("https://example.org/video", prefer_system_proxy=True,
+                                        headers={"Range": "bytes=123-"}) as (response, _):
+                self.assertEqual(response.status, 206)
+            lookup.assert_called_once_with("example.org", 443)
+            tunnel.assert_called_once()
+            self.assertEqual(final.request.call_args.kwargs["headers"], {"Range": "bytes=123-"})
+
     def test_tls_fallback_before_post_and_reuse(self):
         direct, tunnel = MagicMock(), MagicMock()
         direct.connect.side_effect = ssl.SSLCertVerificationError("missing issuer")

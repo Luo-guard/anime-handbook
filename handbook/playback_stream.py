@@ -98,6 +98,7 @@ class Playback:
     url: str
     headers: dict
     resources: dict = field(default_factory=dict)
+    prefer_system_proxy: bool = False
 
 
 _PLAYBACKS: dict[str, Playback] = {}
@@ -121,7 +122,7 @@ def main_resource(playback: Playback) -> tuple[str, str]:
     return str(url), str(kind)
 
 
-def issue(url, kind, headers=None, *, expires=None):
+def issue(url, kind, headers=None, *, expires=None, prefer_system_proxy=False):
     public_url(url)
     now = time.time()
     until = min(now + 5400, expires) if expires is not None else now + 5400
@@ -133,7 +134,8 @@ def issue(url, kind, headers=None, *, expires=None):
             del _PLAYBACKS[old_token]
         if len(_PLAYBACKS) >= 48:
             del _PLAYBACKS[next(iter(_PLAYBACKS))]
-        playback = Playback(until, url, dict(headers or {}), {"main": (url, kind)})
+        playback = Playback(until, url, dict(headers or {}), {"main": (url, kind)},
+                            prefer_system_proxy=prefer_system_proxy)
         _PLAYBACKS[token] = playback
     return {"url": f"{PLAYBACK_PREFIX}stream/{token}/main", "format": kind}
 
@@ -223,7 +225,7 @@ def stream(handler, token, resource):
     if not _STREAM_SLOTS.acquire(blocking=False):
         raise RequestProblem("正在读取视频，请稍后重试", 503)
     try:
-        with request_public(url, headers=headers) as (response, final_url):
+        with request_public(url, headers=headers, prefer_system_proxy=playback.prefer_system_proxy) as (response, final_url):
             if response.status == 416:
                 handler.send_response(416)
                 if value := response.getheader("Content-Range"):

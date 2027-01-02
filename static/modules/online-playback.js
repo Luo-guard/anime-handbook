@@ -1,20 +1,21 @@
-// 链接入口不再绑死某一个站点：只要形态对得上，就按「已安装规则里谁认这个域名」去解析。
-// 站点换域名时改规则里的 baseURL 即可，前端跟着规则走。
-function isOnlinePlaybackLink(value) {
+// AGE 的目录用详情页 URL 作编号，播放页的后两段分别是线路和集数。
+function parseOnlinePlaybackLink(value) {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password
-      && /^\/anime\/[1-9]\d{0,8}(?:\/play\/[1-9]\d{0,8})?\/?$/.test(url.pathname);
-  } catch { return false; }
+    if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
+    const host = url.hostname;
+    if (host === "www.agedm.io" || host === "agedm.io") {
+      const match = /^\/(?:detail\/([1-9]\d{0,8})|play\/([1-9]\d{0,8})\/[1-9]\d{0,3}\/[1-9]\d{0,8})\/?$/.exec(url.pathname);
+      if (!match) return null;
+      return { host, ageId: match[1] || match[2], playPath: match[2] ? url.pathname.replace(/\/$/, "") : "" };
+    }
+    const match = /^\/anime\/([1-9]\d{0,8})(?:\/play\/([1-9]\d{0,8}))?\/?$/.exec(url.pathname);
+    return match ? { host, id: match[1], selected: match[2] } : null;
+  } catch { return null; }
 }
 
-function ruleForUrl(value) {
-  try {
-    const host = new URL(value).hostname.toLowerCase();
-    const hit = installed.find(rule => String(rule.host || "").toLowerCase() === host);
-    if (hit) return hit.id;
-  } catch { /* 不是合法网址就交给调用方报错 */ }
-  return "";
+function isOnlinePlaybackLink(value) {
+  return Boolean(parseOnlinePlaybackLink(value));
 }
 
 // 站点名就是「打开原网页」入口：有这个站点的搜索页就带上番名，否则回首页。
@@ -26,11 +27,6 @@ function ruleOpenUrl(rule, titles) {
   if (!template || !title) return base;
   const keyword = encodeURIComponent(title);
   return template.replaceAll("{keyword}", keyword).replaceAll("@keyword", keyword);
-}
-
-function samplePlaybackLink() {
-  const rule = installed.find(item => item.id === "xfdmnext") || installed[0];
-  return rule?.host ? `https://${rule.host}/anime/3435/play/203809` : "https://站点/anime/番剧编号/play/集编号";
 }
 
 // 播放代理地址里带着一次性令牌；下载要靠它复用同一份解析结果。
@@ -762,6 +758,11 @@ window.onlinePlayback = (() => {
     }
   }
 
+  function samplePlaybackLink() {
+    const rule = installed.find(item => item.id === "xfdmnext");
+    return "https://" + (rule?.host || "next.xifanacg.com") + "/anime/3435/play/203809";
+  }
+
   async function open(url, animeId = 0) {
     abortLookup();
     const controller = new AbortController();
@@ -771,31 +772,35 @@ window.onlinePlayback = (() => {
     status.textContent = "正在读取选集…";
     button.disabled = true;
     try {
-      if (!isOnlinePlaybackLink(url)) throw new Error("请输入番剧详情或单集播放链接（站点需已安装规则）。");
+      const link = parseOnlinePlaybackLink(url);
+      if (!link) throw new Error("请输入番剧详情或单集播放链接（站点需已安装规则）。");
       // 规则列表还没拉过（例如刚刷新页面就粘贴链接）时先取一次，否则认不出站点。
       if (!installed.length) {
-        try { installed = (await request("rules", {})).items || []; } catch { /* 取不到就走下面的报错 */ }
+        installed = (await request("rules", {}, controller.signal)).items || [];
       }
-      const [, id, selected] = /^\/anime\/(\d+)(?:\/play\/(\d+))?/.exec(new URL(url).pathname);
-      const rule = ruleForUrl(url);
-      if (!rule) {
+      const hit = installed.find(item => link.ageId ? item.id === "age" : item.host === link.host);
+      if (!hit) {
         throw new Error(`没有规则认这个网址（${new URL(url).hostname}）：先到「管理规则」里装一个，或确认链接没写错。`);
       }
-      const catalogue = await request("catalogue", { rule, anime: id }, controller.signal);
+      const id = link.ageId ? "https://" + hit.host + "/detail/" + link.ageId : link.id;
+      const catalogue = await request("catalogue", { rule: hit.id, anime: id }, controller.signal);
       if (controller.signal.aborted) return;
       if (animeId && (!$("#progressModal").open || state.progressAnime?.id !== animeId)) return;
-      const source = catalogue.sources.find(line => line.episodes.some(item => String(item.id) === selected))
-        || catalogue.sources[0];
-      const episode = source.episodes.find(item => String(item.id) === selected)
-        || source.episodes.find(item => item.playable !== false)
-        || source.episodes[0];
-      if (episode?.playable === false) {
+      const matches = item => {
+        if (link.playPath) return item.url && new URL(item.url).pathname.replace(/\/$/, "") === link.playPath;
+        return link.selected ? String(item.id) === link.selected : item.playable !== false;
+      };
+      const source = catalogue.sources.find(line => line.episodes.some(matches));
+      const episode = source?.episodes.find(matches);
+      if (!episode) throw new Error("该链接对应的线路或集数已不可用，请重新选集。");
+      if (episode.playable === false) {
         const error = new Error(`第 ${episode.number || "?"} 集：${episode.reason || "链接无法识别"}`);
         error.code = "episode_unplayable";
         throw error;
       }
       status.textContent = "";
       const anime = animeId ? state.progressAnime : null;
+      catalogue.title ||= anime?.display_name || anime?.name_cn || hit.name;
       const context = anime && onlineLocalEpisodeNumber(episode, source)
         ? { anime, target: mainPlaybackEpisode(anime, "", { providerEpisode: episode, source }) }
         : null;
@@ -1428,7 +1433,8 @@ window.onlinePlayback = (() => {
     try {
       const matches = new Map();
       const names = new Set(titles.map(normalizeTitle));
-      const isExact = item => [item.title, item.original].some(name => name && names.has(normalizeTitle(name)));
+      const isExact = item => [item.title, item.original, ...(item.aliases || [])]
+        .some(name => name && names.has(normalizeTitle(name)));
       for (const title of titles) {
         let result;
         try {
